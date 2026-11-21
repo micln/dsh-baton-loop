@@ -65,6 +65,25 @@ test('an unregistered directory keeps its own project bucket instead of disappea
   assert.deepEqual(api.workspaces().map(project => [project.title, project.path, project.count]), [['loose', loose, 1]])
 })
 
+test('an empty workspace registry keeps config.cwd as a project', async () => {
+  // A fresh web profile answers `workspaceRegistry.list()` with `[]`, not undefined.
+  // That empty list used to win over `config.cwd`, so the instance booted with zero
+  // projects and the first ingress died with "unresolved workspace" (real host,
+  // 2026-11-22). The registry being empty must not disable the configured directory.
+  const loose = join(fixture().root, 'empty-registry')
+  mkdirSync(loose, { recursive: true })
+  const { api, tools, agents } = await boot({ workspaces: [], config: { cwd: loose } })
+  const agent = fakeAgent('session-empty')
+  agent.session.header.cwd = loose
+  agents.set('session-empty', agent)
+
+  await callTool(tools, 'wb_issue_create', { title: 'first requirement on a fresh profile' }, agent)
+  const [issue] = api.listIssues({})
+  assert.equal(issue.workspaceId, null, 'no registered workspace owns it')
+  assert.equal(issue.workspacePath, loose)
+  assert.deepEqual(api.workspaces().map(project => [project.title, project.path, project.count]), [['empty-registry', loose, 1]])
+})
+
 test('the journey: pool -> assigned -> ready -> started on a fresh session', async () => {
   const created = []
   const { api, tools, agents } = await boot({ createHook: options => created.push(options.sessionId) })

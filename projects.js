@@ -114,7 +114,13 @@ function refreshProjects() {
   if (!runtime.store) return
   runtime.domainOwner.verify()
   const listed = listRegistryWorkspaces()
-  const workspaces = listed ?? (typeof config.cwd === 'string' && config.cwd !== '' ? [{ id: null, title: basename(config.cwd), path: config.cwd }] : undefined)
+  // An empty registry is the normal state of a fresh profile, not "no registry":
+  // treating it as authoritative left a brand-new instance with zero projects and
+  // the first ingress failed with "unresolved workspace" even though config.cwd
+  // names the directory. Only a `undefined` list (registry missing or broken)
+  // falls through here; an empty one keeps config.cwd as the sole project.
+  const known = Array.isArray(listed) && listed.length > 0 ? listed : undefined
+  const workspaces = known ?? (typeof config.cwd === 'string' && config.cwd !== '' ? [{ id: null, title: basename(config.cwd), path: config.cwd }] : undefined)
   if (!workspaces) {
     for (const project of runtime.projects.values()) project.error = 'workspace registry unavailable'
     runtime.status.lastProjectError = 'workspace registry unavailable'

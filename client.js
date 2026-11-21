@@ -4693,6 +4693,10 @@ window.__ModuleLoader__.load({
       HeadBar,
       /** Whether the runtime mirror matches the host manifest (drift detector). */
       descriptorDrift(hostDescriptors) {
+        // A RemoteNamespaceService exposes no public `descriptors`, so an empty or
+        // absent list means "nothing to compare" — not "the host agrees". Warning on
+        // it fired on every real boot (2026-11-22) and buried genuine drift.
+        if (!Array.isArray(hostDescriptors) || hostDescriptors.length === 0) return null
         const shape = descriptors => descriptors.map(descriptor => `${descriptor.method}:${descriptor.parameters.length}`).sort()
         const mine = shape(WORKBENCH_INVOCATIONS)
         const theirs = shape(hostDescriptors ?? [])
@@ -4876,7 +4880,8 @@ window.__ModuleLoader__.load({
         if (remote === undefined) return
         const slots = scope.get('slots')
         if (slots === undefined) return
-        const drift = core.descriptorDrift(remote.descriptors ?? [])
+        // Nothing to compare is not drift: see `core.descriptorDrift`.
+        const drift = core.descriptorDrift(remote.descriptors)
         if (drift !== null) console.warn('[workbench] wire descriptor drift:', drift)
         const t = scope.locale.bind(NS)
         const sessionShell = createSessionShell(scope)

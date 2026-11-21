@@ -192,4 +192,6 @@ test('descriptor drift is reported, not silently ignored', () => {
   const report = client.core.descriptorDrift(drifted)
   assert.notEqual(report, null)
   assert.equal(report.theirs.length, 2)
+  assert.equal(client.core.descriptorDrift([]), null, 'an unpublished list is not drift')
+  assert.equal(client.core.descriptorDrift(undefined), null)
 })

@@ -57,8 +57,23 @@
 - `pump` → `dispatch` → `schedulePump` → `pump` 是循环引用，抽取要靠晚绑定 getter，改动面覆盖整个 `apply` 装配顺序（上一轮已因 TDZ 踩过一次）。
 - 728 行只是软限制警告，收益是消警告，风险是唯一未经真实宿主验证的装配层。**结论：暂不抽**；要做先补一条真实宿主冒烟。
 
+### 5. 真实宿主冒烟（已做，并当场修掉一个真 bug）
+
+交接里最后一条「没做」是真实宿主验证。这次用隔离 `DSH_HOME` + 临时 web 模板 profile 跑通了，并固化成可复跑脚本 [`scripts/host-smoke.mjs`](../scripts/host-smoke.mjs)（零依赖，**PASS 20/20**）：
+
+- 建 profile → `dsh plugin add` → 写 entry 覆盖 → 启动 → 验装配（`apply → boot:ready`，`ready/service` 都为 true，无 `startup-*.log`）→ `/plugins/events` 有 client 行 → 入口 202 / 401 / duplicate → `.baton/{issues,events,owner.lock}` 真的落盘 → 改 profile 热重载 → `disabled:true` 卸载 → 恢复。**未出现** `domain 'baton' is already open` 或 `active Service "workbench" is unavailable`。
+- 面板另用一次手工无头 Chrome/CDP 验证：侧栏 `Baton Loop · 工作台` 行 → `main` 整页 `.wb-panel` 正常渲染，无插件侧报错。脚本不含浏览器。
+
+**冒烟抓到的缺陷（已修）**：
+
+1. `projects.js` 的 `refreshProjects()` 用 `listed ?? config.cwd` 兜底，但全新 web profile 的 `workspaceRegistry.list()` 返回 `[]`（不是 `undefined`）→ 插件 boot 成零项目 → 第一次 ingress 400 `project unavailable or invalid: unresolved workspace`。插件自身 `ready:true`、client 模块也在，**只有项目写入口坏**，stub 测试因为不给 registry 而没覆盖。现在空列表也走 `config.cwd`；回归双保险：`plugin-projects-journey.test.js` 的「an empty workspace registry keeps config.cwd as a project」（先红后绿验证过）+ 冒烟的 `cwd-only ingress`（不注册 workspace 也要 202）。
+2. `client.js` 的 `descriptorDrift(remote.descriptors ?? [])` 在宿主不公开 `descriptors` 时每次 boot 都 `console.warn`（`theirs:[]`）。真实浏览器 Console 里是纯噪声，还会淹没真漂移。现在 `core.descriptorDrift()` 把「空列表 = 无法比较」直接判为 null，`wire-contract.test.js` 增加两条断言。
+
+仍未覆盖：`desktop` profile、真实 GitHub webhook、真实 LLM turn / 验收闭环、整进程重启后的域持久性、面板渲染自动化、`strictStoragePath`。
+
 ## 下一步
 
-1. **真实宿主验证**（仍是最大缺口）：真实 Cordis 装配、插件重载/卸载、桌面 `desktop` profile。
-2. 若上游让 chunk 参与 rev 或监听，重开 `client.js` 拆分评估（实验脚本与结论见 `/tmp/chunk-probe/` 与上一节表）。
-3. `index.js` 继续增长、超过 800 行硬限制时，再按「先补真实宿主冒烟，再抽 dispatch/pump」的顺序处理。
+1. 每次改 host 半（`index.js` / `wire.js` / 入口）先跑 `node scripts/host-smoke.mjs`；它现在是真实宿主的第一道回归。
+2. `desktop` profile 与真实 LLM turn / 验收闭环仍未验证；要做时最好也基于 `scripts/host-smoke.mjs` 扩一个场景，而不是再手工拼一遍环境。
+3. 若上游让 chunk 参与 rev 或监听，重开 `client.js` 拆分评估（结论与证据见本文件「跟进记录」3，实验材料在 `/tmp/chunk-probe/`）。
+4. `index.js` 继续增长、超过 800 行硬限制时，再按「先补真实宿主冒烟，再抽 dispatch/pump」的顺序处理——现在冒烟有了，硬限制还没到。

@@ -60,6 +60,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 | `typert.js` | 宿主 Typert manifest | 是 |
 | `service.js` | `WorkbenchService extends TypertRemoteService`，动态 import 宿主包 | 否（需要宿主 typert） |
 | `client.js` | 浏览器 bundle：`main` 整页（`sidebar.panellist` 行选中它） | 是（`wire-*.test.js` 用 `new Function` 加载） |
+| `scripts/host-smoke.mjs` | 真实宿主冒烟：隔离 `DSH_HOME` + 临时 web profile，装插件、启动、验装配/入口/项目落盘/热重载/禁用恢复，自清理（**不进发布包**，`files` 不含 `scripts/`） | 它自己就是验证器：`node scripts/host-smoke.mjs` |
 
 ## 硬约束（踩过就知道）
 
@@ -93,6 +94,8 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
     机制：`restartHost(port)` 由宿主 `spawn` 一个 detached `node -e` 垫片（`RESTART_WAITER`），垫片轮询「端口不再应答」后再用**同一条命令行**（`process.execArgv + process.argv.slice(1)`）拉起新进程，旧进程 400ms 后 `process.exit(0)`。为什么不能先起新进程：监听 socket 要等旧进程退出才释放，先起只会 `EADDRINUSE`。两个拒绝原因各有文案：`not-dev` → `restartDenied`、`already-restarting` 与异常走 RPC 报错。**不要用 `process.versions.electron` 判「在桌面 App 里」**：本机的 `dsh` 是 `/usr/local/bin/dsh` 壳脚本，最终 exec 的是 `/Applications/DeepSeek Harness.app/…/MacOS/DeepSeek Harness`（`ELECTRON_RUN_AS_NODE=1`），所以终端起的实例也带着 electron 版本号——按它拒绝会让按钮在所有实例上都点不动（2026-11-21 19:50 实测：`restartHost` 直接回 `desktop-app`，PID 不变）。两个已知边界：新进程 `stdio: 'ignore'`（原来的终端输出接不上，管道的另一端可能已经关了，继承会 EPIPE），以及垫片失败时**不会**回滚——旧进程已经退出，只能人工重启。重启按钮的端到端见下方「重启按钮端到端」。
 
     **插件重载要释放存储域。** 运行中修改 profile 曾触发 `gateway/service-unavailable: ... active Service "workbench" is unavailable`；旧实现卸载时没有关闭 `baton` 域，隔离复现二次加载报 `domain 'baton' is already open`。现在 `openStore()` 持有域句柄，卸载先停止新操作、等待启动和在途操作及写入，再关闭域；启动失败也清理。真实 Cordis + DomainFacility 的隔离测试验证了两次加载、服务注册与域释放，尚未验证完整 Gateway 热重载；原故障日志也未确认，不能断言它是唯一原因。推荐通过设置页改开发模式，不要为了调试修改运行中的 profile。
+
+22. **空数组不是「未知」，`??` 挡不住它。** `projects.js` 的 `refreshProjects()` 曾写 `list ?? config.cwd 兜底`，但全新 web profile 的 `workspaceRegistry.list()` 返回 `[]`（不是 `undefined`），于是插件 boot 成「零项目」，第一次 ingress 直接 400 `project unavailable or invalid: unresolved workspace`（2026-11-22 真实宿主冒烟发现，单测没覆盖因为 stub 默认不给 registry）。规则：区分「没有注册表（`undefined`）」与「注册表是空的（`[]`）」，空列表必须走 `config.cwd` 兜底；这类回退用 `Array.isArray(x) && x.length > 0` 判断，别用 `??`/`||` 想当然。`plugin-projects-journey.test.js` 的「an empty workspace registry keeps config.cwd as a project」与 `scripts/host-smoke.mjs` 的「cwd-only ingress」双重钉死。
 
 ## 会话结束后的存活检测（liveness）
 
@@ -176,7 +179,22 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 
 ## 验证状态
 
-以下均为项目存储集成前的历史证据，不能推断新集成或迁移已验证。
+**最新一条（优先看）：真实宿主冒烟（2026-11-22，隔离 `DSH_HOME` + 临时 web profile，未碰用户的 `web`/`desktop`）**
+
+`node scripts/host-smoke.mjs`（20 项检查，零依赖）**PASS 20/20**，另做了一次手工冒烟；`dsh` 0.2.2-rc.5。
+
+| 项目 | 结果 |
+|---|---|
+| 装配 | trace 走完 `apply → boot:open-store → ingress → tools → service → ready`，`ready:true` / `service:true`，无 `startup-*.log` |
+| client 行 | `/plugins/events` 出现 `dsh-baton-loop` 与 rev |
+| HTTP 入口 | 正确 HMAC → 202 + eventId；错误签名 → 401 `bad signature`；同 `x-request-id` 重投 → `duplicate:true` |
+| 项目落盘 | `<workspace>/.baton/{issues,events,owner.lock}`；issue 文件 `version:1` + 记录，事件带 `dedupeKey` |
+| 面板 | 侧栏 `Baton Loop · 工作台` 行 → `main` 整页 `.wb-panel` 渲染，无插件侧报错（手工无头 Chrome/CDP，未进脚本） |
+| 热重载 / 禁用 / 恢复 | 改 profile 后 `status.dev` 当场生效、入口仍 202；`disabled:true` 时 SSE 行消失、status 不可用、宿主存活；恢复后回到 ready 并继续落盘。**未出现** `domain 'baton' is already open`、`active Service "workbench" is unavailable` |
+
+冒烟当场发现并修掉的缺陷：全新 web profile 的 `workspaceRegistry.list()` 返回 `[]`，旧代码的 `listed ?? config.cwd` 不回退 → boot 成零项目 → 第一次 ingress 400 `unresolved workspace`（见硬约束 22，单测 + 冒烟 `cwd-only ingress` 双重回归）；宿主不公开 `descriptors` 时 `wire descriptor drift` 每次 boot 都告警，也已改成「空列表 = 无法比较，不告警」。
+
+以下为更早的证据，不能推断新集成或迁移已验证。
 
 已实测（真实宿主，`dsh` 0.2.2-rc.5，profile `wbprobe`，headless）：
 
@@ -239,6 +257,10 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 - 真实 GitHub webhook 的签名校验（本机用 generic 入口验证投递链路）。
 - `workbench` domain 落盘后的跨重启持久性（本次每个场景都是冷启动一库，重启后没有重复验证）。
 - 多实例（desktop + web 同时跑）会双写总线，v1 假定单实例。
+- 面板渲染的**自动化**（脚本只覆盖 host 半；面板靠一次手工无头 Chrome）。
+- 真实 LLM turn / `wb_issue_submit` → 验收闭环（本次只观察到 `preset standard -> session-wb-*`，没驱动模型）。
+- 完整进程重启后的 `baton` 域持久性（冒烟只做插件热重载，不重启进程）。
+- `config.strictStoragePath` 替代后端。
 
 ## 设置（全局 / 项目，2026-11-21）
 
@@ -298,6 +320,8 @@ npm test                          # node --test，离线
 npm pack --dry-run                # 发布白名单核对
 WB_DEBUG=1 dsh --profile <p> ...  # 启动轨迹写 /tmp/wb-workbench-debug.log
 ```
+
+`node scripts/host-smoke.mjs` 是**真实宿主冒烟**（零参数、零依赖）：自建临时 `DSH_HOME` + web 模板 profile，`dsh plugin add` 本仓库、启动、验装配/client 行/入口签名与幂等/首投（未注册 workspace 也可）/项目 `.baton` 落盘/热重载/禁用卸载/恢复，最后自清理。`--keep` 保留现场，`--port` 指定端口。**改 host 半或入口逻辑后先跑它**，再叫人验证；它不覆盖面板渲染、真实 LLM turn、`desktop` profile、真实 GitHub webhook、进程重启持久性。
 
 临时验证 profile `wbprobe`（`$DSH_HOME/profiles/wbprobe`）曾用来跑真实启动，`bundles` 里同时装了 `dsh-baton-loop`、`wb-probe` 和 `dsh-headless`。注意 `dsh plugin add` 会**整体重写** `dsh.profile.bundles`，手工加过的 bundle 会被冲掉。
 
