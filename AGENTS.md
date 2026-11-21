@@ -11,7 +11,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 
 | 文件 | 内容 |
 |---|---|
-| [`docs/HANDOFF-2026-11-21-file-size-split.md`](docs/HANDOFF-2026-11-21-file-size-split.md) | 最新：单文件行数限制、测试文件与 `index.js` 拆分结果、`client.js` 暂不拆的依据与未验证项 |
+| [`docs/HANDOFF-2026-11-21-file-size-split.md`](docs/HANDOFF-2026-11-21-file-size-split.md) | 最新：单文件行数限制、测试文件与 `index.js` 拆分结果；**跟进记录**（2026-11-22）：chunk 热更新实测结论（`client.js` 不拆）、`AGENTS.md` 瘦身、git 基线、`dispatch`/`pump` 不抽的理由 |
 | [`docs/HANDOFF-2026-11-21-project-storage.md`](docs/HANDOFF-2026-11-21-project-storage.md) | 项目存储交接（§3–§5 的“尚未迁移/不可默认启动”已过时：见上文「存储位置与改名」的 2026-11-21 迁移与默认启动说明）：项目级存储需求、方案、未完成代码、迁移阻点及验证状态 |
 | [`docs/HANDOFF-2026-11-21.md`](docs/HANDOFF-2026-11-21.md) | 较早的插件开发和历史验证记录；与最新交接冲突时以后者为准 |
 
@@ -63,7 +63,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 
 ## 硬约束（踩过就知道）
 
-0. **单文件行数限制**：>600 行警告，>800 行失败（`size-limit.test.js`，随 `npm test` 运行）。历史超标文件（目前只剩 `client.js`）登记在该测试的 `LEGACY` 里，只许减不许增；降到 800 以内必须从 `LEGACY` 删除。新逻辑放新模块，不要往大文件里堆。`client.js` 受「浏览器 bundle 无 import、无构建」约束，宿主只支持兄弟 chunk（`client.<名>.js` + `require.async`），热更新是否覆盖 chunk 未实测，暂不拆，细节见 `docs/HANDOFF-2026-11-21-file-size-split.md`。
+0. **单文件行数限制**：>600 行警告，>800 行失败（`size-limit.test.js`，随 `npm test` 运行）。历史超标文件（目前只剩 `client.js`）登记在该测试的 `LEGACY` 里，只许减不许增；降到 800 以内必须从 `LEGACY` 删除。新逻辑放新模块，不要往大文件里堆。**`client.js` 已实测不拆**：宿主只支持兄弟 chunk（`client.<名>.js` + `require.async`），但热更新只按主文件 `{mtimeMs,ctimeMs,size}` 算 rev，**只改 chunk 不触发 rebuilt、同 rev 的 chunk 字节还会被服务端冻结**，必须 touch 主文件才生效（2026-11-22 隔离实例 + 无头 Chrome 实测）。拆的代价是唯一的开发热更新通道 + `core` 变异步 + 每个 chunk 都要进 `files`，收益只有行数，所以维持单文件。证据与备选方案见 `docs/HANDOFF-2026-11-21-file-size-split.md` 的「跟进记录」。
 1. **入口永不直接唤醒。** `handleIngress` 只归一化成事件并 append；唤醒只发生在 `dispatch` 里。
 2. **每次写事件都带 `bySessionId`。** 少了它，自触发闸门（`event.sourceSessionId ?? payload.bySessionId`）认不出「自己发的」，issue 创建会唤醒创建者自己。这是实际踩到的 bug。
 3. **读取状态前确保在途写入完成。** 旧实现曾以 `await runtime.store.flush()` 等待异步投影写入；项目存储集成须以状态文件为事实源，不得回放共享事件重建状态。
