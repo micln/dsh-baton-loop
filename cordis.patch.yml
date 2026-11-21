@@ -1,0 +1,4 @@
+- insert:
+    - id: workbench
+      name: dsh-baton-loop
+      config: {}

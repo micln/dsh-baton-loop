@@ -1,0 +1,304 @@
+/**
+ * Event bus kernel: envelope normalization, dedupe, sequence allocation,
+ * claim/lease, cursor advance, dead letter.
+ *
+ * Zero host imports on purpose: every rule here is unit-testable with
+ * `node --test` and a plain in-memory store. Host coupling lives in index.js.
+ *
+ * @module dsh-workbench/bus
+ */
+
+/** Payloads at or below this size are stored inline on the envelope. */
+export const MAX_PAYLOAD_INLINE = 16 * 1024
+
+/** Event types with a meaning the kernel knows about (v1, closed set). */
+export const EVENT_TYPES = Object.freeze([
+  'external.received',
+  'issue.created',
+  'issue.commented',
+  'issue.state_changed',
+  'task.dispatched',
+  'task.completed',
+  'task.failed',
+  'agent.idle',
+  'wake.decided',
+  'wake.suppressed',
+])
+
+/** Subjects the kernel validates: what an event is *about*. */
+const SUBJECT_KINDS = Object.freeze(['issue', 'task', 'session', 'external'])
+
+/** Total attempts one (event, subscription) pair gets before the dead letter. */
+export const MAX_ATTEMPTS = 3
+
+/** Stable, sortable event id; the sequence number detached from the envelope. */
+export function eventIdOf(seq) {
+  return `e${String(seq).padStart(12, '0')}`
+}
+
+/** Inverse of {@link eventIdOf}; throws on anything that is not one. */
+export function seqOfEventId(id) {
+  if (typeof id !== 'string' || !/^e\d{12}$/.test(id)) throw new Error(`invalid event id: ${id}`)
+  return Number(id.slice(1))
+}
+
+/**
+ * Dedupe key for a producer that has no idempotency key of its own.
+ * Deliberately structural (JSON with sorted keys) so the same body, sent
+ * twice, collapses.
+ * @param source - producer channel.
+ * @param type - event type.
+ * @param payload - event payload.
+ * @returns deterministic dedupe key.
+ */
+export function fallbackDedupeKey(source, type, payload) {
+  return `h:${source}:${type}:${hashString(stableStringify(payload))}`
+}
+
+/** Deterministic JSON: object keys sorted, no whitespace. */
+export function stableStringify(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null'
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`
+  const keys = Object.keys(value).sort()
+  return `{${keys.map(key => `${JSON.stringify(key)}:${stableStringify(value[key])}`).join(',')}}`
+}
+
+/** FNV-1a 32-bit, hex. Only used to keep dedupe keys short and stable. */
+export function hashString(text) {
+  let hash = 0x811c9dc5
+  for (let index = 0; index < text.length; index += 1) {
+    hash ^= text.charCodeAt(index)
+    hash = Math.imul(hash, 0x01000193) >>> 0
+  }
+  return hash.toString(16).padStart(8, '0')
+}
+
+/** Identity of the inbox message a wake will append. Stable across restarts. */
+export function deriveWakeMessageId(eventSeq, targetKey) {
+  return `wb-${hashString(`${eventSeq}|${targetKey}`)}`
+}
+
+/** Everything a wake needs to decide *whether* it may run, derived per event. */
+export function wakeTargetKey(decision) {
+  if (decision.mode === 'fresh') return `fresh:${decision.preset ?? 'default'}`
+  return `reuse:${decision.sessionId}`
+}
+
+/**
+ * Validate and normalize one producer-supplied event.
+ * Returns errors rather than throwing so the ingress can answer a webhook
+ * with a 400 instead of a 500.
+ * @param input - raw producer input.
+ * @param options - bus-owned fields (seq, timestamp).
+ * @returns normalized envelope plus a list of problems (empty on success).
+ */
+export function normalizeEvent(input, { seq, now }) {
+  const errors = []
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) {
+    return { errors: ['event must be an object'], event: undefined }
+  }
+  const type = input.type
+  if (typeof type !== 'string' || type.trim() === '') errors.push('type must be a non-empty string')
+  if (typeof input.source !== 'string' || input.source.trim() === '') errors.push('source must be a non-empty string')
+  if (typeof input.partition !== 'string' || input.partition.trim() === '') {
+    errors.push('partition must be a non-empty string (ordering and catch-up are per partition)')
+  }
+  const subject = input.subject
+  if (subject !== undefined) {
+    if (typeof subject !== 'object' || subject === null || Array.isArray(subject)) {
+      errors.push('subject must be an object when present')
+    } else {
+      if (!SUBJECT_KINDS.includes(subject.kind)) errors.push(`subject.kind must be one of ${SUBJECT_KINDS.join(', ')}`)
+      if (typeof subject.id !== 'string' || subject.id === '') errors.push('subject.id must be a non-empty string')
+    }
+  }
+  if (input.depth !== undefined) errors.push('depth is owned by the bus, not by producers')
+  if (input.seq !== undefined || input.id !== undefined) errors.push('id and seq are owned by the bus')
+
+  let payload = {}
+  if (input.payload !== undefined) {
+    if (input.payload === null || typeof input.payload !== 'object') errors.push('payload must be an object when present')
+    else payload = input.payload
+  }
+  const inline = JSON.stringify(payload).length <= MAX_PAYLOAD_INLINE
+  if (!inline && input.payloadRef === undefined) {
+    // Oversize payload without a spill reference would be silently truncated;
+    // refusing is the only honest option.
+    errors.push(`payload exceeds ${MAX_PAYLOAD_INLINE} characters; store it and pass payloadRef instead`)
+  }
+  if (errors.length > 0) return { errors, event: undefined }
+
+  const dedupeKey = typeof input.dedupeKey === 'string' && input.dedupeKey.trim() !== ''
+    ? input.dedupeKey
+    : fallbackDedupeKey(input.source, type, payload)
+
+  return {
+    errors: [],
+    event: {
+      id: eventIdOf(seq),
+      seq,
+      ts: now,
+      source: input.source,
+      type,
+      dedupeKey,
+      partition: input.partition,
+      subject: subject === undefined ? undefined : { kind: subject.kind, id: subject.id },
+      correlationId: input.correlationId,
+      causationId: input.causationId,
+      depth: 0,
+      payload: inline ? payload : {},
+      payloadRef: inline ? undefined : input.payloadRef,
+    },
+  }
+}
+
+/**
+ * Depth of a child event given its parent, and whether the cascade cap stops it.
+ * @param parentDepth - depth recorded on the causing event.
+ * @param maxDepth - configured cap.
+ * @returns child depth and the suppression verdict.
+ */
+export function cascadeDepth(parentDepth, maxDepth) {
+  const depth = Number.isInteger(parentDepth) ? parentDepth + 1 : 1
+  return { depth, suppressed: depth > maxDepth }
+}
+
+/**
+ * In-memory bus over a synchronous-ish store port. The store port is the only
+ * dependency; index.js adapts the host storage domain to it, tests pass a Map.
+ *
+ * Store port contract:
+ *   get(table, key) -> value | undefined
+ *   put(table, key, value) -> void
+ *   del(table, key) -> void
+ *   keys(table) -> string[]
+ *   entries(table) -> [key, value][]
+ *   update(table, key, fn) -> value
+ */
+export class Bus {
+  /** @param store - store port. @param config - bus limits and clock. */
+  constructor(store, config) {
+    this.store = store
+    this.maxDepth = config.maxDepth
+    this.now = config.now ?? (() => Date.now())
+    this.owner = config.owner ?? 'workbench'
+  }
+
+  /** Allocate the next global sequence number. */
+  nextSeq() {
+    const current = this.store.get('meta', 'seq')
+    const next = (current === undefined ? 0 : current.value) + 1
+    this.store.put('meta', 'seq', { value: next })
+    return next
+  }
+
+  /**
+   * Append one event. Idempotent by `dedupeKey`: the same key returns the
+   * event already stored, with `duplicate: true`.
+   * @param input - producer event.
+   * @returns stored event plus dedupe and cascade verdicts.
+   */
+  append(input) {
+    const dedupeProbe = typeof input?.dedupeKey === 'string' && input.dedupeKey !== ''
+      ? input.dedupeKey
+      : fallbackDedupeKey(input?.source, input?.type, input?.payload ?? {})
+    const seen = this.store.get('dedupe', dedupeProbe)
+    if (seen !== undefined) {
+      const stored = this.store.get('log', eventIdOf(seen.seq))
+      return { event: stored?.event, duplicate: true, errors: [] }
+    }
+
+    let seq = this.nextSeq()
+    const { errors, event } = normalizeEvent(input, { seq, now: this.now() })
+    if (event === undefined) {
+      // Roll the sequence back so refused events leave no hole behind.
+      this.store.put('meta', 'seq', { value: seq - 1 })
+      seq = undefined
+      return { event: undefined, duplicate: false, errors }
+    }
+
+    if (event.causationId !== undefined) {
+      const parent = this.store.get('log', event.causationId)
+      if (parent !== undefined) {
+        const cascade = cascadeDepth(parent.event.depth, this.maxDepth)
+        event.depth = cascade.depth
+        if (cascade.suppressed) {
+          this.store.put('dedupe', event.dedupeKey, { seq: event.seq })
+          this.store.put('log', event.id, { event: { ...event, suppressed: 'depth' } })
+          return { event, duplicate: false, errors: [], suppressed: 'depth' }
+        }
+      }
+    }
+
+    this.store.put('log', event.id, { event })
+    this.store.put('dedupe', event.dedupeKey, { seq: event.seq })
+    return { event, duplicate: false, errors: [] }
+  }
+
+  /** Events with a sequence number above `cursor`, oldest first. */
+  since(cursor, limit = 100) {
+    const out = []
+    for (const [, row] of this.store.entries('log')) {
+      if (row.event.seq > cursor) out.push(row.event)
+    }
+    out.sort((left, right) => left.seq - right.seq)
+    return out.slice(0, limit)
+  }
+
+  /** Current cursor of one subscription (0 when it never ran). */
+  cursorOf(subscriptionId) {
+    const row = this.store.get('cursors', subscriptionId)
+    return row === undefined ? 0 : row.seq
+  }
+
+  /**
+   * Claim one (subscription, event) pair under a lease.
+   * A live claim owned by somebody else refuses; an expired one is taken over.
+   * @returns true when the caller owns the work.
+   */
+  claim(subscriptionId, seq, ttlMs = 60_000) {
+    const key = `${subscriptionId}-${seq}`
+    const existing = this.store.get('claims', key)
+    if (existing !== undefined && existing.until > this.now() && existing.owner !== this.owner) return false
+    this.store.put('claims', key, { owner: this.owner, until: this.now() + ttlMs })
+    return true
+  }
+
+  /** Advance a subscription cursor and drop the claim it just finished. */
+  ack(subscriptionId, seq) {
+    this.store.put('cursors', subscriptionId, { seq })
+    this.store.del('claims', `${subscriptionId}-${seq}`)
+  }
+
+  /** Record one failed attempt; the third one moves the pair to the dead letter. */
+  fail(subscriptionId, seq, message) {
+    const key = `${subscriptionId}-${seq}`
+    const current = this.store.get('dead', key)
+    const attempts = (current === undefined ? 0 : current.attempts) + 1
+    const row = { attempts, lastError: String(message).slice(0, 500), at: this.now() }
+    if (attempts >= MAX_ATTEMPTS) {
+      this.store.put('dead', key, row)
+      this.ack(subscriptionId, seq)
+      return { attempts, dead: true }
+    }
+    this.store.put('dead', key, row)
+    this.store.del('claims', key)
+    return { attempts, dead: false }
+  }
+
+  /** Dead letters, oldest first. */
+  deadLetters() {
+    return this.store.entries('dead').map(([key, row]) => ({ key, ...row }))
+  }
+
+  /** Drop a dead letter so the pair can be replayed by hand. */
+  reviveDeadLetter(key) {
+    this.store.del('dead', key)
+    const separator = key.lastIndexOf('-')
+    const subscriptionId = key.slice(0, separator)
+    const seq = Number(key.slice(separator + 1))
+    // Rewind the cursor so the event is offered again.
+    if (this.cursorOf(subscriptionId) >= seq) this.store.put('cursors', subscriptionId, { seq: seq - 1 })
+    return true
+  }
+}

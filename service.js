@@ -1,0 +1,372 @@
+/**
+ * Remote surface: the host half of the issue panel.
+ *
+ * The browser bundle reaches these methods through the Typert gateway, so every
+ * method here is a thin wrapper over the same `api` the agent tools use. A
+ * comment typed in the panel and a comment sent by an agent produce the same
+ * event — the panel never writes state directly.
+ *
+ * `@deepseek-ai/dsh-typert-protocol` is loaded dynamically: a host without the
+ * typert loader (headless) still runs the bus and the tools, it just has no
+ * panel.
+ *
+ * @module dsh-workbench/service
+ */
+
+/**
+ * Build the Remote service class over one plugin api.
+ * @param api - the object `index.js` exposes to tools and to this surface.
+ * @returns the class to hand to `ctx.plugin`, or undefined when typert is absent.
+ */
+export async function loadWorkbenchService(api) {
+  let base
+  try {
+    ({ TypertRemoteService: base } = await import('@deepseek-ai/dsh-typert-protocol'))
+  } catch {
+    return undefined
+  }
+  if (typeof base !== 'function') return undefined
+
+  return class WorkbenchService extends base {
+    /**
+     * Cordis instantiates a plugin class as `(ctx, config)`, so the service key
+     * has to be passed by hand — the base class would otherwise register the
+     * plugin config object as its name.
+     */
+    constructor(ctx) {
+      super(ctx, 'workbench')
+    }
+
+    /** Bus status plus projection counts, for the panel header. */
+    status() {
+      const status = api.status()
+      const store = api.getStore()
+      return {
+        ready: status.ready === true,
+        ingress: status.ingress ?? {},
+        counts: {
+          issues: store === undefined ? 0 : store.entries('issues').length,
+          tasks: store === undefined ? 0 : store.entries('tasks').length,
+          events: store === undefined ? 0 : store.entries('log').length,
+          decisions: store === undefined ? 0 : store.entries('decisions').length,
+        },
+        deadLetters: api.deadLetters().length,
+        dev: status.dev === true,
+      }
+    }
+
+    /**
+     * Restart the host process. `wire.js` lives in the host half, so a panel
+     * hot-swapped onto an older host is exactly the case this exists for; the
+     * api refuses outside a linked development install.
+     */
+    restartHost(port) {
+      return api.restartHost(port)
+    }
+
+    /** Issues for the board, newest first, optionally one project only. */
+    listIssues(limit, workspace) {
+      const project = typeof workspace === 'string' && workspace !== '' ? workspace : undefined
+      const wakes = wakeCounts(api)
+      const items = api.listIssues({ workspace: project, limit: Math.min(limit ?? 50, 200) })
+        .map(issue => issueView(issue, wakes.get(issue.id)))
+      return { items, total: items.length }
+    }
+
+    /** Clear a block so the requirement returns to where it stopped. */
+    async unblockIssue(issueId, note) {
+      if (typeof issueId !== 'string' || issueId === '') throw new Error('issueId is required')
+      const issue = await api.unblockIssue(issueId, typeof note === 'string' ? note : '', api.humanActor)
+      return { issue: issueView(issue) }
+    }
+
+    /** Assign a requirement to an agent; the queue decides when it starts. */
+    async assignIssue(issueId, assignee) {
+      if (typeof assignee !== 'string' || assignee.trim() === '') throw new Error('assignee is required')
+      const issue = await api.assignIssue({ issueId, assignee: assignee.trim(), by: api.humanActor })
+      return issueView(issue)
+    }
+
+    /** Human verdict on a submitted requirement. */
+    async reviewIssue(issueId, verdict, body) {
+      if (typeof body === 'string' && body.trim() !== '') {
+        await api.addComment({ issueId, body: body.trim(), actor: api.humanActor })
+        await api.pumpNow()
+      }
+      const issue = await api.reviewIssue({ issueId, verdict, by: api.humanActor })
+      return issueView(issue)
+    }
+
+    /** Live agents, for the board's agent tab. */
+    agents() {
+      const items = api.agents()
+      return { items, total: items.length }
+    }
+
+    /** Global tool names a role policy may name. */
+    tools() {
+      return { items: api.tools() }
+    }
+
+    /** Provider/model catalog for the role picker. */
+    async models() {
+      return { items: await api.models() }
+    }
+
+    /** Bot methods share the existing role registry and session bindings. */
+    bots() { return this.roles() }
+
+    botSave(id, name, prompt, allow, deny, model, load, avatar) {
+      return { bot: this.roleSave(id, name, prompt, allow, deny, model, load, avatar).role }
+    }
+
+    botDelete(id) { return this.roleDelete(id) }
+
+    botBind(sessionId, botId) {
+      const { roleId, applied } = this.roleBind(sessionId, botId)
+      return { sessionId, botId: roleId, applied }
+    }
+
+    /** Role registry: named agents with a prompt and an optional tool policy. */
+    roles() {
+      const items = api.listRoles()
+      return { items, total: items.length }
+    }
+
+    /** Create or replace a role; tools arrive as comma separated names. */
+    roleSave(id, name, prompt, allow, deny, model, load, avatar) {
+      const split = text => typeof text === 'string' ? text.split(',').map(part => part.trim()).filter(part => part !== '') : []
+      const budget = Number.isFinite(load) && load >= 1 ? Math.floor(load) : 3
+      const role = api.saveRole({ id, name, avatar, prompt, allow: split(allow), deny: split(deny), model, load: budget })
+      return { role }
+    }
+
+    /** Remove a role and its bindings. */
+    roleDelete(id) {
+      if (typeof id !== 'string' || id === '') throw new Error('id is required')
+      return { removed: api.deleteRole(id) }
+    }
+
+    /** Bind a session to a role (empty unbinds) and apply the policy now. */
+    roleBind(sessionId, roleId) {
+      if (typeof sessionId !== 'string' || sessionId === '') throw new Error('sessionId is required')
+      if (typeof roleId !== 'string') throw new Error('roleId is required')
+      const bound = api.bindRole(sessionId, roleId)
+      return { sessionId, roleId: bound ?? '', applied: api.applyRolePolicy(sessionId) }
+    }
+
+    /** Close a requirement and free the slot it holds. */
+    closeIssue(issueId, note) {
+      if (typeof issueId !== 'string' || issueId === '') throw new Error('issueId is required')
+      return { issue: api.closeIssue(issueId, note) }
+    }
+
+    /** Create a requirement from the panel, optionally starting a chosen agent on it. */
+    async createIssue(title, body, workspace, assignee, autoAssign) {
+      if (typeof title !== 'string' || title.trim() === '') throw new Error('title is required')
+      return { issue: await api.createIssue({ title, body, workspace, assignee, autoAssign }) }
+    }
+
+    /** Team board of one lead session. */
+    teamTasks(sessionId) {
+      if (typeof sessionId !== 'string' || sessionId === '') throw new Error('sessionId is required')
+      return api.teamTasks(sessionId)
+    }
+
+    /** Projects that own requirements, with counts, for the board's project switcher. */
+    workspaces() {
+      const items = api.workspaces()
+      return { items, total: items.length }
+    }
+
+    /** Every workspace the host knows, for the compose picker on a fresh board. */
+    workspaceOptions() {
+      return api.workspaceOptions()
+    }
+
+    /** Settings tab: global layer plus one project's overrides. */
+    settings(workspace) {
+      return api.settings({ workspace })
+    }
+
+    /** Save one settings layer; project values go to the workspace directory. */
+    saveSettings(scope, workspace, values, revision) {
+      if (typeof scope !== 'string' || scope === '') throw new Error('scope is required')
+      return api.saveSettings({ scope, workspace, values, revision })
+    }
+
+    /** One issue with its comment stream and the decisions that mention it. */
+    getIssue(issueId) {
+      const issue = api.getIssue(issueId)
+      if (issue === undefined) throw new Error(`no such issue: ${issueId}`)
+      return {
+        issue: issueView(issue, wakeCounts(api).get(issue.id)),
+        comments: issue.comments.map(comment => ({
+          id: comment.id,
+          actor: comment.actor,
+          body: comment.body,
+          seq: comment.seq,
+          ts: comment.ts ?? null,
+        })),
+        decisions: decisionsAbout(api, issueId).map(decisionView),
+      }
+    }
+
+    /** Human comment: exactly the event an agent's `wb_issue_comment` writes. */
+    async addComment(issueId, body) {
+      if (typeof body !== 'string' || body.trim() === '') throw new Error('comment body is required')
+      return api.addComment({ issueId, body: body.trim(), actor: api.humanActor })
+    }
+
+    /** Human edit of a requirement's own text; an empty title keeps the current one. */
+    async updateIssue(issueId, title, body) {
+      if (typeof body !== 'string') throw new Error('issue body is required')
+      return api.updateIssue({ issueId, title: typeof title === 'string' ? title : '', body })
+    }
+
+    /** Dispatch a task from the panel. */
+    async dispatchTask(prompt, mode, issueId) {
+      if (typeof prompt !== 'string' || prompt.trim() === '') throw new Error('prompt is required')
+      return api.dispatchTask({
+        issueId: typeof issueId === 'string' && issueId !== '' ? issueId : undefined,
+        prompt: prompt.trim(),
+        mode: mode === 'fresh' ? 'fresh' : 'reuse',
+        bySessionId: api.humanActor,
+      })
+    }
+
+    /** Newest bus events, oldest first within the page. */
+    busTail(limit) {
+      const store = api.getStore()
+      const rows = store === undefined ? [] : store.entries('log').map(([, row]) => row.event)
+      const tail = rows.sort((left, right) => right.seq - left.seq).slice(0, Math.min(limit ?? 20, 200))
+      return { items: tail.reverse().map(eventView) }
+    }
+
+    /** Wake decisions, including the gates that stopped a wake. */
+    listDecisions(limit, includeSuppressed) {
+      return { items: api.listDecisions({ includeSuppressed: includeSuppressed === true, limit: Math.min(limit ?? 20, 200) }).map(decisionView) }
+    }
+  }
+}
+
+/**
+ * Delivered wakes per issue, from the decision log.
+ *
+ * `issue.wakeCount` is a projection of the issue events themselves, and issue
+ * comments never carry a wake payload — the bus decides afterwards, in a
+ * decision row. Reading the decisions is therefore the only honest count; the
+ * projection value is only a fallback for a store without a decision log.
+ *
+ * @param api - plugin api.
+ * @returns Map of issue id to delivered wake count.
+ */
+export function wakeCounts(api) {
+  const counts = new Map()
+  const store = api.getStore()
+  if (store === undefined) return counts
+  const issueOfSeq = new Map()
+  for (const [, row] of store.entries('log')) {
+    const event = row.event
+    if (event === undefined) continue
+    const holder = event.partition?.startsWith('issue:')
+      ? event.partition.slice('issue:'.length)
+      : event.subject?.kind === 'issue' ? event.subject.id : undefined
+    if (typeof holder === 'string' && holder !== '') issueOfSeq.set(event.seq, holder)
+  }
+  for (const [, row] of store.entries('decisions')) {
+    const decision = row.decision
+    if (decision === undefined || decision.suppressed === true) continue
+    if (decision.mode === undefined || decision.mode === 'none') continue
+    const issueId = issueOfSeq.get(decision.seq)
+    if (issueId === undefined) continue
+    counts.set(issueId, (counts.get(issueId) ?? 0) + 1)
+  }
+  return counts
+}
+
+/**
+ * Wake decisions whose event belongs to this issue, oldest first.
+ * @param api - plugin api.
+ * @param issueId - issue to filter on.
+ * @returns decision rows.
+ */
+function decisionsAbout(api, issueId) {
+  const store = api.getStore()
+  if (store === undefined) return []
+  const seqs = new Set()
+  for (const [, row] of store.entries('log')) {
+    const event = row.event
+    if (event === undefined) continue
+    if (event.partition === `issue:${issueId}` || event.subject?.id === issueId) seqs.add(event.seq)
+  }
+  return api.listDecisions({ includeSuppressed: true, limit: 200 })
+    .filter(row => seqs.has(row.seq))
+    .sort((left, right) => left.seq - right.seq)
+    .slice(-20)
+}
+
+/** Panel-shaped issue row; keeps `body` short so one issue cannot flood the list. */
+export function issueView(issue, wakeCount) {
+  return {
+    id: issue.id,
+    title: issue.title,
+    body: typeof issue.body === 'string' ? issue.body.slice(0, 2000) : '',
+    state: issue.state,
+    labels: [...issue.labels],
+    assignee: issue.assignee,
+    // False means "parked in the pool on purpose", so the panel can explain it
+    // instead of showing a bare "unassigned" pill.
+    autoAssign: issue.autoAssign !== false,
+    mainSessionId: issue.mainSessionId,
+    // The session the requirement is being worked in: the panel needs it to tell
+    // "someone is on it" from "the worker session died and left the slot taken".
+    leadSessionId: issue.leadSessionId ?? null,
+    sessionOrigin: issue.sessionOrigin ?? null,
+    // Why a human is needed: a block reason is only useful next to the state.
+    blockedReason: issue.blockedReason ?? null,
+    // Where `issue.unblocked` sends it back to, so the panel can say so.
+    resumeState: issue.resumeState ?? null,
+    workspaceId: issue.workspaceId ?? null,
+    workspaceTitle: issue.workspaceTitle ?? null,
+    workspacePath: issue.workspacePath ?? null,
+    commentCount: issue.comments.length,
+    taskCount: issue.tasks.length,
+    // The real count comes from the decision log (see wakeCounts); the folded
+    // projection never sees the bus's wake decision.
+    wakeCount: Number.isFinite(wakeCount) ? wakeCount : issue.wakeCount,
+    createdAt: issue.createdAt,
+    updatedAt: issue.updatedAt,
+  }
+}
+
+/** Panel-shaped bus event. */
+function eventView(event) {
+  return {
+    id: event.id,
+    seq: event.seq,
+    ts: event.ts,
+    source: event.source,
+    type: event.type,
+    partition: event.partition,
+    subjectKind: event.subject?.kind ?? null,
+    subjectId: event.subject?.id ?? null,
+    depth: event.depth,
+    payload: event.payload ?? {},
+  }
+}
+
+/** Panel-shaped wake decision. */
+function decisionView(row) {
+  return {
+    seq: row.seq,
+    eventId: row.eventId ?? null,
+    type: row.type,
+    level: row.level,
+    mode: row.mode,
+    sessionId: row.sessionId ?? null,
+    reason: row.reason ?? '',
+    suppressed: row.suppressed ?? null,
+    decidedAt: row.decidedAt ?? null,
+  }
+}

@@ -1,0 +1,221 @@
+# dsh-baton-loop (Baton Loop · Workbench)
+
+**Your super workbench. Why should it be only a chat box?**
+
+A durable event bus, GitHub-style issues with a comment stream, and explicit wake decisions for your DeepSeek Harness agents. A requirement is a relay baton: hand it to an agent, take it back for acceptance.
+
+**Project storage integration is in progress.** The storage model below describes the intended integration; migration and end-to-end verification are not yet complete.
+
+English | [中文](README.zh.md)
+
+DSH already knows how to run an agent in a session. It does not know *what* should wake an agent and *who* is waiting for the result. This plugin adds that middle layer:
+
+- **Ingress never wakes anything.** A webhook, a script, or a human comment becomes a bus event and stops there.
+- **A consumer decides.** Rules and the issue's own session decide whether an event wakes an agent, in which session, and with which preset. Every decision — including the ones that wake nobody — is recorded.
+- **Issues outlive sessions.** An issue collects comments from humans and agents in one ordered stream; tasks are the dispatches that try to move it forward.
+
+## What you get
+
+| Surface | What it does |
+|---|---|
+| `wb_issue_create` | Open an issue: title, body, labels, optional primary session, optional project. |
+| `wb_issue_comment` | Comment on an issue, optionally changing state, labels, or assignee. |
+| `wb_issue_get` / `wb_issue_list` | Read one issue with its comment tail, or list issues by project, state or label. |
+| `wb_task_dispatch` | Dispatch a task to a reused session or a fresh one with an agent preset. |
+| `wb_task_complete` | Close a task; completion returns to the session that dispatched it. |
+| `wb_bus_emit` / `wb_bus_tail` | Emit an arbitrary event onto the bus / read the newest events. |
+| Issue board | A full page in the shell (`main` panel) reached from a sidebar row: issue list, comment stream, comment box and wake decisions. |
+| HTTP ingress | `POST /workbench/ingress/generic` and `POST /workbench/ingress/github` (optional HMAC; GitHub signs with `x-hub-signature-256`). |
+
+The panel and the HTTP ingress need a host with a web server (the `web` and `desktop` profiles). In a headless profile the bus, the tools, and the storage still work — the plugin is built to install anywhere and degrade quietly.
+
+The board is a shell page, not a floating drawer: it registers a `main` panel and a `sidebar.panellist` row under the same id, so clicking the row opens it in the centre column next to the shipped Plugins page. Add `?wbdebug=1` to the app URL to trace where the client half stopped.
+
+### Projects
+
+An issue belongs to the project (DSH workspace) it was filed for: the tool resolves the session cwd against the workspace registry and selects the deepest owning workspace. In the panel, choose the workspace explicitly; the follow-up session starts there. An unregistered directory can also form its own project bucket.
+
+Sessions follow their project in the sidebar too. The host only groups a session it was told about at creation time, so the board attaches the sessions it starts, and sweeps older ones, to the workspace that owns their working directory. Attachments are exact-path matches: a session started in a subdirectory is left alone rather than registering that subdirectory as a new workspace. It runs in small batches after boot (`workspaceSyncBatch`) and repeats every `workspaceSyncMs`, so a machine that already owes hundreds of attachments fills them in over a few minutes instead of all at once.
+
+The board keeps project switching at the right end of the same toolbar as the state
+filters: your three most recently used projects stay pinned as one-click chips, and
+hovering the project control opens the full list (`全部项目 · 7`, `dsh-suite · 3`,
+`未归属 · 2`) so a single click switches. Both the panel
+(`listIssues(limit, workspace)`, `workspaces()`) and `wb_issue_list({ workspace })` filter
+on it. `wb_issue_create({ workspace })` files an issue under another project on purpose.
+The selected project is remembered across reloads, so rows keep hiding the redundant
+label instead of silently falling back to "all projects".
+
+### Project data and sharing
+
+The integration stores versioned JSON records under each project: `.baton/issues/<id>.json` and `.baton/tasks/<id>.json` hold current business state; `.baton/events/<id>.json` holds event history; `.baton/settings.json` holds project overrides. The state files, not event history, are authoritative. Shared events are not replayed to reconstruct state or wake agents, and external edits do not invent events. Event identities are distinct from machine-local bus sequence numbers.
+
+Project data can be exchanged through Git, but Git is not a coordination service. Partial synchronization of related state and event files is unsafe; review and synchronize project data together. The intended runtime rereads external additions and changes and applies state rules; deletion stops tracking and scheduling new work, without terminating existing sessions. Invalid JSON or conflict markers must be reported without overwriting the last valid snapshot; execution must stop where valid state cannot be established. Resolve Git conflicts manually. Locking, backups, atomic replacement and verification apply to individual files, not a transaction across files. Locks only coordinate cooperating writers: an editor or Git can race between a check and replacement. Pause project writers during manual edits and Git operations; a failed operation can leave partial changes requiring inspection and recovery.
+
+Project-file updates can leave backups inside `.baton/`, including previous sensitive content; lock and temporary files can also appear there. Migrated historical events may retain paths from the old machine in their payload or subject. Review project files for privacy before sharing them through Git, and, as appropriate, ignore backups, locks and temporary files without deleting data needed for recovery.
+
+Complete host sessions, local cursors, leases, deduplication and other runtime state stay on the machine; sharing project files does not transfer a session or coordinate multiple machines. Session-origin labels may include `user@hostname#agentName`, can be exposed by Git, and are not security identities. If a referenced session is unavailable, inspect its origin and follow the existing recovery policy; do not assume a replacement session is created.
+
+### Migration
+
+Migration from the old local store and `.agents/baton-loop.json` is intended as a one-time offline operation, not automatic startup conversion or long-term dual-format support. **Integration and migration remain under review; do not treat these steps as a verified production migration.** Stop all old and new writers and Git synchronization before planning or applying. Old versions do not honor the locks or cutover marker; do not restart them after cutover. Preserve the old data, establish ownership, and check counts, content and associations. Global bots, global settings and machine-local runtime state stay in the original domain.
+
+Legacy domains (`baton`, `workbench`) are imported once, offline, by the lean script `migrate-lean.mjs` (stop every DSH instance that loads the plugin first). Records that cannot be attributed to the chosen project (other projects, tasks without an issue, unattributable events) are skipped and counted, not forced through; on conflicting issue ids the newer `updatedAt` wins. Sources are copied to `<source>.pre-project-<timestamp>` before writing; existing project files are never overwritten.
+
+```sh
+node migrate-lean.mjs --project <abs-project> --source <abs-domain-dir> [--source <abs-domain-dir> ...] --domain <abs-host-baton-domain-dir>   # dry-run
+# repeat with --apply to write .baton/{issues,tasks,events} and the cutover marker (meta/projectStorageV1) in --domain
+```
+
+The older strict `migration.js` / `strict-import.js` are unfinished drafts and are not used.
+
+## The panel, in one minute
+
+The sidebar row sits with the other global pages. The title, tabs and actions share one compact header, wrapping when space is tight. The issue page is split in two:
+
+- **Left: the issue list.** Each row carries its state, how many comments it has, how many wakes it caused, and its labels. The segmented control on top filters by state and shows how many issues sit in each state (every state except *Accepted*); the recent-project chips and the hover-to-open project menu sit at the right end of the same row. Once a project is selected, rows drop the redundant project label.
+- **The "Needs me" filter is a cross-state to-do list.** It collects everything waiting on you — issues to accept, blocked issues, and in-progress issues whose follow-up session is gone, idle, or was never bound. Rows in that list also say *session ended*, *session idle* or *no worker session*, so a requirement that stopped moving is visible without opening it.
+- **Right: the selected issue.** A header with state, owner, bound session and wake count; the body rendered as Markdown; one activity timeline that merges comments (human comments are blue, agent comments green) with wake decisions in time order; and a compact one-line comment box pinned to the bottom, so a long body never pushes it away. The comment box stays white and quiet: focus it and the hint and send button unfold; type more and the box grows to a cap. Enter sends, Shift+Enter adds a line.
+- **Session ids are links, not raw ids.** Wherever the detail refers to a session — the bound worker, a decision target, an agent comment — it shows that session's title and opens it in the main view on click. Agent activity also names the bot that wrote it ("steward"), and your own comments read "you" instead of a duplicated "human human".
+- **The acceptance card is the one thing that must stand out.** It is a soft amber card marked "Needs you" and replaces the comment box while acceptance is pending. Accept is available without a note; entering a note also reveals Reject. Enter rejects with the note, and Shift+Enter adds a line.
+- **Search, keyboard and density.** The toolbar starts with a search box (title, body, project, owner, labels) and a compact/comfortable density toggle at the right end. `/` focuses search, `j`/`k` move through the visible list, `Enter` reopens the current issue, and `Esc` inside the search box clears and blurs it. Shortcuts stay out of inputs, selects and contenteditable fields.
+- **"Needs me" rows can be finished in place.** In that filter only, an issue awaiting acceptance shows *Accept* and a blocked issue shows *Unblock*; one click calls `remote.reviewIssue` / `remote.unblockIssue` without opening the detail. Other filters do not show these buttons.
+- **Drafts survive.** Comment text and acceptance notes are stored per issue in `dsh-baton-loop:drafts:v1` (at most 40 entries, 4000 characters each), so switching issues or reloading keeps them; sending or rejecting clears the field.
+- **Consecutive wakes collapse.** Adjacent L2/L3/L4 delivery decisions merge into one "auto-wakes × N · #first–#last" row that expands to the individual events; a single event is never collapsed, and suppressed decisions stay separate.
+
+The line between the panes is draggable: drag it to resize the list (both panes keep a 240px floor), double-click it or focus it and press `Home` to go back to the default width. The width is remembered on this machine. `←` / `→` move it 24px at a time, `End` takes it to the widest.
+
+**Pick up where you left off.** If the workbench was the visible page, it reopens after a reload or DSH restart. The selected project, issue, tab, state filter and search text are remembered locally, as are drafts, density and pane width. Switching to a conversation or another page clears the workbench's last-view preference. On wide windows, clicking the workbench's sidebar entry collapses an expanded sidebar, and the collapsed state is remembered. The shell's automatic collapse in narrow windows is not recorded as a preference.
+
+## An issue's journey
+
+Create an issue (pool) → assign it to a bot (ready, queued by capacity) → the bot works in a dedicated session (in progress, optionally development or testing) → submit for human acceptance → accept or reject (back to in progress) → continue toward merge or release after acceptance.
+
+**Recovery after interruption.** The workbench periodically checks stalled in-progress issues and dispatched tasks, and tries to continue in the original session rather than creating another. Already queued messages are woken first. The original session and its preset must still be available; older records without a reliable session binding, or repeated failures, require human attention. After the retry limit, an issue may still occupy a concurrency slot; inspect it and close it manually if appropriate. Session messages and workbench records cannot be committed atomically, so execution exactly once cannot be guaranteed after an abrupt exit. Check the original session before intervening.
+
+See [the issue journey](../docs/workbench-user-journey.md) for details and the tool list.
+
+Two things that are not obvious from the layout:
+
+- **A comment is what wakes an agent — and it never starts one.** If the issue has a bound session, a comment wakes that session. If it has none, the comment is recorded and the bus logs an *unrouted* decision — visible in the same activity timeline, so nothing silently disappears. Posting a comment also never promotes other requirements: it cannot claim a pooled issue, start a queued one, or revive a stalled session.
+- **The requirement text is editable in place.** Click the body to rewrite it; `⌘/Ctrl+Enter` saves, `Esc` cancels, and links inside the text still open instead of starting an edit. The save is an `issue.updated` event: it shows up in the activity timeline, changes no workflow state, and wakes nobody. An empty body is a valid edit; the title is never touched from here.
+- **Issues are opened two ways: a human uses "＋ 新建需求" in the top bar, an agent calls `wb_issue_create`.** The panel opens a right-side drawer that asks for a title, a body and a **workspace** (required), plus an "agent to follow up" picker: the default *automatic assignment* hands the issue to an available agent, *no agent* leaves it in the pool until you assign it, and naming a bot queues it for work when capacity is available. On an empty panel the card explains the three steps and copies a ready-to-paste prompt, so a fresh install has an obvious next move.
+
+## Bots
+
+A bot is a globally shared named definition, not a DSH session: it has a prompt, concurrency capacity, optional model and tool policy. The panel's **Bots** tab edits these properties. Project-level bots are not supported in this integration; they may be considered in the future. Project settings can select a global bot. Historical internal fields and storage keys may still say `role`; they are not a separate bot namespace.
+
+A bot can have an avatar (one emoji or character); otherwise its name's first character is used. The editor offers a palette, and the avatar's hover/focus card shows the bot's details. Tool restrictions can only remove available tools; MCP and skills are not separated by bot. If restriction fails, Baton does not wake the session, but a failed host creation hook does not prove that independent external calls to that session are blocked.
+
+The bot tools are `wb_bot_list`, `wb_bot_save`, and `wb_bot_bind`; binding takes `sessionId` and optional `botId`.
+
+A delivered decision reads `#seq event type · level → target`: the level is a phrase ("producer named the session", "task completion", "requirement session", "rule", "unrouted"), the event type says which step it was (requirement created, assigned, started, submitted…), and the target is the session title — or "unknown session" when the decision carries no session id, never an empty shell. A suppressed one shows `#seq event type` and a "blocked: gate" pill naming the gate that stopped it (cascade depth, quiet hours, budget, concurrent wakes, the session waking itself, or nothing matched), plus a plain-words outcome where one exists, e.g. "→ nothing could be woken: no follower session or matching rule yet". These sequence numbers are local; wake counts and their display need verification after the storage integration.
+
+## Settings
+
+The panel's **Settings** tab edits the same knobs the profile config exposes, in two layers. The layer picker is a flat row of tabs: **Global** first, then one tab per workspace, so switching projects takes one click instead of opening a dropdown.
+
+- **Global** — applies to every requirement and lives in this instance's storage, so it survives restarts without editing a profile.
+- **Project** — applies only to requirements of one workspace and is stored in `<workspace>/.baton/settings.json`. Only overrides are stored; the remaining fields inherit the global layer. Overridden fields have a reset control, and clearing all overrides restores inheritance. The project file can be shared with the repository.
+
+Every field carries a one-line explanation under its input, because a bare label does not tell you what the knob does. The fields are the auto-assignment target (first available bot, off, or a named bot), the queue limit per bot, the session preset for wake sessions (a single-choice dropdown built from the host's preset roster), the revival limit and cooldown, the wake budget per requirement, the maximum cascade depth, the concurrent-wake cap, and the liveness heartbeat interval (0 turns it off). Depth, the concurrent-wake cap, and the heartbeat are global-only: they describe the instance rather than one project.
+
+The global layer is local to the instance. Project settings are shared files; a revision detects stale project-setting forms, which must be reloaded after a conflict. Inspect errors and resolve conflicts before continuing. Concurrent external or multi-client edits are not a distributed transaction.
+
+## Install
+
+```sh
+dsh plugin --profile <profile> add /absolute/path/to/dsh-baton-loop
+```
+
+Restart the instance for the host half to load. The client half hot-reloads on later edits.
+
+To try it without touching a real profile:
+
+```sh
+dsh plugin --profile scratch add /absolute/path/to/dsh-baton-loop
+dsh --profile scratch --dump-config | grep workbench
+```
+
+## Use
+
+Agents use the tools; humans use the panel (or the tools, in a headless profile).
+
+1. An agent opens an issue: `wb_issue_create` with a title and body.
+2. A human comments in the panel. The comment is an `issue.commented` event. The consumer decides: an issue with a primary session wakes that session; an issue without one records an unrouted decision and wakes nobody.
+3. The woken agent reads the comment (`wb_issue_get`), dispatches work (`wb_task_dispatch`), and reports back (`wb_task_complete`).
+4. Every wake, every suppression, and every dead letter stays visible in the decision log.
+
+### Waking on a timer
+
+The bus has no scheduler of its own on purpose: DSH already schedules, and a second
+timer would only race it. Two recipes cover both kinds of timed wake.
+
+1. **Inside DSH** — a schedule task delivers its prompt to a session; that turn calls
+   `wb_bus_emit` (optionally with `payload.wake` to name the destination) and the
+   event enters the bus like any other. The task's own session can be the judge:
+   let it decide whether the event deserves a wake.
+2. **Outside DSH** — `launchd`/`cron` posts to `POST /workbench/ingress/generic`.
+   The route only normalizes and appends; the decision still happens in the bus.
+
+### Configuration
+
+Machine-local state (bus log, cursors, bots, global settings) lives in the host's `baton` storage domain; project business data lives in `<project>/.baton/`. `config.strictStoragePath` is an optional, unfinished alternative backend.
+
+```yaml
+workbench:
+  maxDepth: 3              # wake cascades deeper than this are suppressed
+  maxConcurrentWakes: 3    # global gate on simultaneous wakes
+  workspaceSyncMs: 60000   # sweep that attaches straggler sessions to their workspace; 0 = off
+  workspaceSyncBatch: 40   # attachments per sweep
+  perIssueWakeBudget: 20   # wakes per issue before the gate closes
+  quietHours: '23:00-08:00'
+  ingress:
+    generic: { secret: 'env:WB_INGRESS_SECRET', maxBodyBytes: 1048576 }
+    github: { secret: 'env:WB_GITHUB_SECRET' }
+  notify:
+    outbound: []           # [{ url, secret? }] POSTed on task completion
+  agentDefaults: {}        # { provider, model, reasoningEffort } for fresh-session dispatch;
+                           # defaults to the harness model selection when omitted
+  rules: []                # seeded subscriptions, see below
+```
+
+Everything except `quietHours`, `ingress`, `notify`, `rules` and the model defaults can also be edited in the panel's Settings tab; stored values win over the profile. The project layer in `<workspace>/.baton/settings.json` overrides per-project knobs for that workspace only.
+
+A rule is data, not code:
+
+```yaml
+rules:
+  - id: github-issue-assigned
+    when: { source: github, type: external.received, partition: 'issue:*' }
+    wake: { mode: reuse, sessionId: session-abc }
+```
+
+## Development
+
+```sh
+npm test          # node --test, no network, no install needed
+npm pack --dry-run
+```
+
+Layout: `index.js` (host plugin: wiring, bus pump, dispatch, boot/dispose) with its parts in `emit-event.js` (single event write path), `projects.js` (`.baton/` snapshots), `settings-api.js`, `roles.js`, `queue.js`, `liveness.js`, `agent-sessions.js`, `wake.js` / `wake-message.js`, `queries.js`, `commands-api.js`, `ingress-http.js`, `plugin-config.js`, `restart.js`; `workspace-sync.js` (keeps sessions grouped under the workspace that owns their cwd), `bus.js` (envelope, claim/lease, cursors, dead letters), `policy.js` (decision chain + gates), `issue.js` (issue/task state-machine helpers), `store.js` (storage-domain tables with a synchronous shadow), `tools.js` (the sixteen tools), `commands.js` (payload builders shared by tools and panel), `service.js` + `wire.js` + `typert.js` (the Remote surface), `client.js` (browser bundle).
+
+`WB_DEBUG=1` writes a boot trace to `/tmp/wb-workbench-debug.log`.
+
+Editing the host half (`wire.js`, `index.js`) only takes effect after a restart, and a `dsh web` started from a terminal has no supervisor, so the panel can relaunch its own host: turn on **Settings → Development mode** and a **Restart DSH** button appears next to Refresh — no file edit, no restart of the running host (the switch is a global setting). The same key can be set as `devMode: true` in the workbench entry's config; prefer the Settings page to avoid editing the profile by hand. On unload, the plugin waits for in-flight operations and closes its storage domain so its name can be reused on reload. This does not guarantee that other plugins or host configuration reloads succeed. It spawns a detached shim that waits for the old process to release the port, relaunches the same command line, and the page reloads onto the new process. Off by default — the button is a development switch, not a property of a local install (linked installs are the normal case). Two boundaries: the new process stops writing to the old terminal, and a failed relaunch does not roll back — restart by hand.
+
+## Status
+
+The project-storage and bot terminology integration is in progress; its migration, recovery, concurrent-edit and end-to-end behavior must be verified before release. Earlier host/browser experiments covered the previous implementation and do not establish the new storage guarantees. See `AGENTS.md` for historical evidence and remaining gaps.
+
+## Uninstall
+
+```sh
+dsh plugin --profile <profile> remove dsh-baton-loop
+```
+
+Uninstalling the plugin does not mean project files or local data have been removed. Project data lives under each workspace's `.baton/`; global bot definitions, settings and local runtime state use the local `baton` storage domain. Review and back up data before any manual removal.
+
+## License
+
+MIT

@@ -1,0 +1,152 @@
+/**
+ * Read-only queries behind the panel and the tools: issues, workspaces, live
+ * agents, team boards, tasks, decisions and dead letters.
+ *
+ * Extracted from index.js; behaviour is unchanged.
+ */
+import { basename } from 'node:path'
+
+/** Stable key for grouping issues by project: workspace id, else the path, else a single bucket. */
+export function workspaceIdOf(issue) {
+  if (typeof issue?.workspaceId === 'string' && issue.workspaceId !== '') return issue.workspaceId
+  if (typeof issue?.workspacePath === 'string' && issue.workspacePath !== '') return issue.workspacePath
+  return '(none)'
+}
+
+/**
+ * @param {object} deps
+ * @param {object} deps.ctx plugin context (`get('agentTeams')`, `agents`).
+ * @param {object} deps.runtime plugin runtime.
+ * @param {() => void} deps.refreshProjects re-read project snapshots.
+ * @param {() => (Array<object>|undefined)} deps.listRegistryWorkspaces registered workspaces, if any.
+ * @param {(cwd: string) => object} deps.describeWorkspace which project a directory belongs to.
+ * @param {(sessionId: string) => (string|null)} deps.roleOf role bound to a session.
+ */
+export function createQueries({ ctx, runtime, refreshProjects, listRegistryWorkspaces, describeWorkspace, roleOf }) {
+  const methods = {
+    listIssues({ state, label, limit, workspace } = {}) {
+      refreshProjects()
+      const rows = (runtime.store?.entries('issues') ?? []).map(([, row]) => row.issue)
+      const filtered = rows
+        .filter(issue => state === undefined || issue.state === state)
+        .filter(issue => label === undefined || issue.labels.includes(label))
+        .filter(issue => workspace === undefined || workspace === null || workspaceIdOf(issue) === workspace)
+        .sort((left, right) => right.updatedAt - left.updatedAt)
+      return filtered.slice(0, limit ?? 20)
+    },
+    /** Projects seen in the issue store, with their issue counts. */
+    workspaces() {
+      const byKey = new Map()
+      for (const [, row] of runtime.store?.entries('issues') ?? []) {
+        const issue = row.issue
+        const key = workspaceIdOf(issue)
+        const current = byKey.get(key)
+        if (current === undefined) {
+          byKey.set(key, { id: issue.workspaceId ?? null, title: issue.workspaceTitle ?? basename(issue.workspacePath ?? '') ?? key, path: issue.workspacePath ?? null, count: 1 })
+        } else current.count += 1
+      }
+      return [...byKey.values()].sort((left, right) => right.count - left.count)
+    },
+    /**
+     * Every workspace the host knows, not only those that already own an issue:
+     * the compose picker has to work on a fresh board. Buckets only issues have
+     * seen (a directory no workspace owns) are appended, so nothing selectable
+     * today disappears from the picker.
+     */
+    workspaceOptions() {
+      const issues = (runtime.store?.entries('issues') ?? []).map(([, row]) => row.issue)
+      const registered = listRegistryWorkspaces()
+      if (registered === undefined) {
+        const items = methods.workspaces()
+        return { items, total: items.length }
+      }
+      const counts = new Map()
+      for (const issue of issues) {
+        const key = workspaceIdOf(issue)
+        counts.set(key, (counts.get(key) ?? 0) + 1)
+      }
+      const items = registered.map(workspace => ({
+        id: workspace.id,
+        title: workspace.title,
+        path: workspace.path,
+        // Legacy issues carry the path but no id: both keys count.
+        count: (counts.get(workspace.id) ?? 0) + (counts.get(workspace.path) ?? 0),
+      }))
+      const ownedIds = new Set(registered.map(workspace => workspace.id))
+      const ownedPaths = new Set(registered.map(workspace => workspace.path))
+      const extras = new Map()
+      for (const issue of issues) {
+        const path = issue.workspacePath
+        if (typeof path !== 'string' || path === '' || ownedPaths.has(path)) continue
+        if (ownedIds.has(issue.workspaceId)) continue
+        const current = extras.get(path)
+        if (current === undefined) {
+          extras.set(path, { id: issue.workspaceId ?? null, title: issue.workspaceTitle ?? basename(path), path, count: 1 })
+        } else current.count += 1
+      }
+      items.push(...[...extras.values()].sort((left, right) => right.count - left.count))
+      return { items, total: items.length }
+    },
+    /** Live agents (one per running session), with the project and team each belongs to. */
+    agents() {
+      const teams = ctx.get('agentTeams')
+      return ctx.agents.list().map(agent => {
+        const header = agent.session?.header ?? {}
+        const project = describeWorkspace(header.cwd)
+        let team
+        try {
+          team = teams === undefined ? undefined : teams.isEnabled(agent)
+        } catch {
+          team = undefined
+        }
+        return {
+          sessionId: agent.id,
+          status: agent.status ?? null,
+          preset: header.agentPreset ?? null,
+          cwd: header.cwd ?? null,
+          workspaceTitle: project.workspaceTitle,
+          workspacePath: project.workspacePath,
+          role: roleOf(agent.id),
+          team: typeof team === 'boolean' ? team : null,
+        }
+      })
+    },
+    /** Team board of one lead session; empty when the session is not live or teams are off. */
+    teamTasks(sessionId) {
+      const teams = ctx.get('agentTeams')
+      const agent = ctx.agents.get(sessionId)
+      if (teams === undefined || agent === undefined) return { enabled: false, items: [] }
+      try {
+        return {
+          enabled: teams.isEnabled(agent),
+          items: teams.listTasks(agent).map(task => ({
+            id: task.id,
+            subject: task.subject,
+            status: task.status,
+            owner: task.ownerName ?? task.ownerId ?? null,
+            ready: task.ready,
+            blockedBy: task.blockedBy.length,
+          })),
+        }
+      } catch (error) {
+        return { enabled: false, items: [], error: error?.message ?? String(error) }
+      }
+    },
+    getTask(id) {
+      refreshProjects()
+      return runtime.store?.get('tasks', id)?.task
+    },
+    listDecisions({ includeSuppressed, limit } = {}) {
+      const rows = (runtime.store?.entries('decisions') ?? [])
+        .map(([, row]) => row.decision)
+        .filter(row => includeSuppressed === true || row.suppressed === undefined)
+        .sort((left, right) => right.seq - left.seq)
+      return rows.slice(0, limit ?? 20)
+    },
+    deadLetters() {
+      return runtime.bus === undefined ? [] : runtime.bus.deadLetters()
+    },
+  }
+
+  return methods
+}

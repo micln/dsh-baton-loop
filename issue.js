@@ -1,0 +1,364 @@
+/**
+ * Issue and task aggregates: pure folds from bus events into snapshots.
+ *
+ * Apply new local events to the current snapshot. Project state files are the
+ * source of truth; shared history must not be replayed over external edits.
+ * `node --test` covers the fold alone.
+ *
+ * @module dsh-workbench/issue
+ */
+
+/**
+ * Requirement lifecycle.
+ *
+ * pool → ready → in_progress → awaiting_acceptance → accepted → closed
+ *                ↓ blocked ↺            ↓ rejected ↺ in_progress
+ *
+ * `open` and `done` are the pre-journey names kept as aliases so snapshots
+ * written by the earlier version still fold and render.
+ */
+export const ISSUE_STATES = Object.freeze([
+  'pool',
+  'ready',
+  'in_progress',
+  'blocked',
+  'awaiting_acceptance',
+  'accepted',
+  'closed',
+])
+
+/** States the panel may still meet in older snapshots. */
+export const LEGACY_ISSUE_STATES = Object.freeze({ open: 'pool', done: 'accepted' })
+
+/** Task lifecycle. */
+export const TASK_STATES = Object.freeze(['queued', 'running', 'done', 'failed', 'cancelled'])
+
+/** Legal issue transitions; anything else is refused, not silently applied. */
+export const ISSUE_TRANSITIONS = Object.freeze({
+  pool: Object.freeze(['pool', 'ready', 'in_progress', 'blocked', 'closed']),
+  ready: Object.freeze(['ready', 'in_progress', 'pool', 'blocked', 'closed']),
+  in_progress: Object.freeze(['in_progress', 'ready', 'blocked', 'awaiting_acceptance', 'accepted', 'closed']),
+  blocked: Object.freeze(['blocked', 'ready', 'in_progress', 'closed']),
+  awaiting_acceptance: Object.freeze(['awaiting_acceptance', 'accepted', 'in_progress', 'closed']),
+  accepted: Object.freeze(['accepted', 'in_progress', 'closed']),
+  closed: Object.freeze(['closed', 'pool']),
+  // legacy names, so an old snapshot can still move forward
+  open: Object.freeze(['open', 'pool', 'ready', 'in_progress', 'blocked', 'accepted', 'closed']),
+  done: Object.freeze(['done', 'accepted', 'in_progress', 'closed']),
+})
+
+/** Legal task transitions. */
+export const TASK_TRANSITIONS = Object.freeze({
+  queued: Object.freeze(['queued', 'running', 'done', 'failed', 'cancelled']),
+  running: Object.freeze(['running', 'done', 'failed', 'cancelled']),
+  done: Object.freeze([]),
+  failed: Object.freeze([]),
+  cancelled: Object.freeze([]),
+})
+
+/** Whether `from -> to` is allowed by the given transition table. */
+export function canTransition(table, from, to) {
+  if (!Array.isArray(table[from])) return false
+  return table[from].includes(to)
+}
+
+/** An issue with no comments and no tasks. */
+export function emptyIssue(id, { title, body, labels, assignee, mainSessionId, by, ts, workspaceId, workspaceTitle, workspacePath, leadSessionId, autoAssign }) {
+  return {
+    id,
+    title,
+    body: body ?? '',
+    labels: [...(labels ?? [])],
+    assignee: assignee ?? null,
+    // Whether the automatic assigner may claim this issue. `false` parks it in
+    // the pool until a human (or an agent) assigns it explicitly; older events
+    // never carried the field, so anything but an explicit `false` means "yes".
+    autoAssign: autoAssign !== false,
+    mainSessionId: mainSessionId ?? null,
+    // The project an issue belongs to. `workspaceId` is the DSH workspace id
+    // when the directory is registered, otherwise the issue still carries the
+    // path so nothing is lost for an unregistered directory.
+    workspaceId: workspaceId ?? null,
+    workspaceTitle: workspaceTitle ?? null,
+    workspacePath: workspacePath ?? null,
+    state: 'pool',
+    phase: null,
+    leadSessionId: leadSessionId ?? null,
+    sessionOrigin: null,
+    acceptedBy: null,
+    acceptedAt: null,
+    blockedReason: null,
+    blockedAt: null,
+    resumeState: null,
+    comments: [],
+    tasks: [],
+    wakeCount: 0,
+    createdAt: ts,
+    updatedAt: ts,
+    createdBy: by ?? null,
+  }
+}
+
+/** A task in its initial queued state. */
+export function emptyTask(id, { issueId, preset, mode, sessionId, sessionOrigin, prompt, initiator, ts }) {
+  return {
+    id,
+    issueId,
+    preset: preset ?? null,
+    mode,
+    sessionId: sessionId ?? null,
+    sessionOrigin: sessionOrigin ?? null,
+    prompt,
+    state: 'queued',
+    result: null,
+    summary: '',
+    initiator: initiator ?? null,
+    wakeSeq: 0,
+    createdAt: ts,
+    updatedAt: ts,
+  }
+}
+
+/**
+ * Fold one event into an issue snapshot.
+ * Unknown events return the snapshot untouched, so a newer producer cannot
+ * corrupt an older reader.
+ * @param issue - current snapshot or undefined.
+ * @param event - bus event.
+ * @returns new snapshot (never mutates the input).
+ */
+export function foldIssue(issue, event) {
+  const { type, payload } = event
+  const ts = event.ts
+  if (type === 'issue.created') {
+    return {
+      ...emptyIssue(payload.issueId, {
+        title: payload.title,
+        body: payload.body,
+        labels: payload.labels,
+        assignee: payload.assignee,
+        mainSessionId: payload.mainSessionId,
+        autoAssign: payload.autoAssign,
+        workspaceId: payload.workspaceId,
+        workspaceTitle: payload.workspaceTitle,
+        workspacePath: payload.workspacePath,
+        by: payload.by,
+        ts,
+      }),
+      createdAt: ts,
+      updatedAt: ts,
+    }
+  }
+  if (issue === undefined) return issue
+
+  if (type === 'issue.commented') {
+    const comments = payload.comment === undefined ? issue.comments : [
+      ...issue.comments,
+      {
+        id: payload.comment.id,
+        actor: payload.comment.actor,
+        body: payload.comment.body,
+        ts,
+        seq: event.seq,
+      },
+    ]
+    const state = payload.state !== undefined && canTransition(ISSUE_TRANSITIONS, issue.state, payload.state)
+      ? payload.state
+      : issue.state
+    return {
+      ...issue,
+      comments,
+      state,
+      phase: issue.state === 'in_progress' && (payload.phase === 'dev' || payload.phase === 'test') ? payload.phase : issue.phase,
+      assignee: payload.assignee === undefined ? issue.assignee : payload.assignee,
+      labels: payload.labels === undefined ? issue.labels : [...payload.labels],
+      wakeCount: issue.wakeCount + (payload.wake === true ? 1 : 0),
+      updatedAt: ts,
+    }
+  }
+  if (type === 'issue.assigned') {
+    const assignee = typeof payload.assignee === 'string' && payload.assignee !== '' ? payload.assignee : issue.assignee
+    const state = issue.state === 'pool' || issue.state === 'open' ? 'ready' : issue.state
+    return { ...issue, assignee, state, updatedAt: ts }
+  }
+  if (type === 'issue.started') {
+    if (!canTransition(ISSUE_TRANSITIONS, issue.state, 'in_progress')) return issue
+    return {
+      ...issue,
+      state: 'in_progress',
+      phase: payload.phase ?? 'dev',
+      leadSessionId: payload.sessionId ?? issue.leadSessionId,
+      sessionOrigin: payload.sessionOrigin ?? (payload.sessionId && payload.sessionId !== issue.leadSessionId ? null : issue.sessionOrigin ?? null),
+      assignee: payload.assignee ?? issue.assignee,
+      updatedAt: ts,
+    }
+  }
+  if (type === 'issue.phase') {
+    if (issue.state !== 'in_progress') return issue
+    return { ...issue, phase: payload.phase === 'test' ? 'test' : 'dev', updatedAt: ts }
+  }
+  if (type === 'issue.blocked') {
+    if (!canTransition(ISSUE_TRANSITIONS, issue.state, 'blocked')) return issue
+    return {
+      ...issue,
+      state: 'blocked',
+      blockedReason: typeof payload.reason === 'string' ? payload.reason : '',
+      blockedAt: ts,
+      // Remember where to resume: a blocked requirement goes back to the step it
+      // was interrupted at, which is `in_progress` when it already had a session.
+      // A second block on an already-blocked requirement must keep the first
+      // answer: overwriting it with 'blocked' lost the real resume point and the
+      // requirement came back to the queue instead of its session.
+      resumeState: issue.state === 'blocked' ? issue.resumeState ?? 'ready' : issue.state,
+      updatedAt: ts,
+    }
+  }
+  if (type === 'issue.relocated') {
+    // A requirement's project is metadata, not a state step: relocating must not
+    // change its state, and it must never wake anyone.
+    const workspaceId = typeof payload.workspaceId === 'string' && payload.workspaceId !== ''
+      ? payload.workspaceId
+      : issue.workspaceId
+    const workspaceTitle = typeof payload.workspaceTitle === 'string' && payload.workspaceTitle !== ''
+      ? payload.workspaceTitle
+      : issue.workspaceTitle
+    const workspacePath = typeof payload.workspacePath === 'string' && payload.workspacePath !== ''
+      ? payload.workspacePath
+      : issue.workspacePath
+    return { ...issue, workspaceId, workspaceTitle, workspacePath, updatedAt: ts }
+  }
+  if (type === 'issue.updated') {
+    // Editing the card is metadata: state, assignee and the comment stream stay
+    // as they are, and nobody is woken for a typo fix. An empty title keeps the
+    // current one, so a caller that only rewrites the body cannot wipe the title.
+    const title = typeof payload.title === 'string' ? payload.title.trim() : ''
+    const body = typeof payload.body === 'string' ? payload.body : undefined
+    if (title === '' && body === undefined) return issue
+    return {
+      ...issue,
+      title: title === '' ? issue.title : title,
+      body: body === undefined ? issue.body : body,
+      updatedAt: ts,
+    }
+  }
+  if (type === 'issue.unblocked') {
+    if (issue.state !== 'blocked') return issue
+    // `resumeState` is where the block interrupted it. A requirement that never
+    // started goes back to the queue instead of jumping into work: the queue is
+    // the thing that decides when it starts.
+    const target = issue.resumeState === 'in_progress' ? 'in_progress' : 'ready'
+    if (!canTransition(ISSUE_TRANSITIONS, issue.state, target)) return issue
+    return {
+      ...issue,
+      state: target,
+      blockedReason: null,
+      blockedAt: null,
+      resumeState: null,
+      updatedAt: ts,
+    }
+  }
+  if (type === 'issue.submitted') {
+    if (!canTransition(ISSUE_TRANSITIONS, issue.state, 'awaiting_acceptance')) return issue
+    return { ...issue, state: 'awaiting_acceptance', phase: null, updatedAt: ts }
+  }
+  if (type === 'issue.reviewed') {
+    const accept = payload.verdict === 'accept'
+    const next = accept ? 'accepted' : 'in_progress'
+    if (!canTransition(ISSUE_TRANSITIONS, issue.state, next)) return issue
+    return {
+      ...issue,
+      state: next,
+      acceptedBy: accept ? (payload.by ?? 'human') : null,
+      acceptedAt: accept ? ts : null,
+      updatedAt: ts,
+    }
+  }
+  // Closing is how a stuck requirement releases its agent's slot: without it an
+  // in-progress requirement that never gets submitted blocks the queue forever.
+  if (type === 'issue.closed') {
+    if (!canTransition(ISSUE_TRANSITIONS, issue.state, 'closed')) return issue
+    return {
+      ...issue,
+      state: 'closed',
+      closedBy: payload.by ?? 'human',
+      closedAt: ts,
+      closedNote: typeof payload.note === 'string' && payload.note !== '' ? payload.note : null,
+      updatedAt: ts,
+    }
+  }
+  if (type === 'issue.state_changed') {
+    if (!canTransition(ISSUE_TRANSITIONS, issue.state, payload.state)) return issue
+    return { ...issue, state: payload.state, updatedAt: ts }
+  }
+  if (type === 'task.dispatched') {
+    return {
+      ...issue,
+      tasks: [...issue.tasks, payload.taskId],
+      state: issue.state === 'open' || issue.state === 'pool' || issue.state === 'ready' ? 'in_progress' : issue.state,
+      updatedAt: ts,
+    }
+  }
+  return issue
+}
+
+/**
+ * Fold one event into a task snapshot.
+ * @param task - current snapshot or undefined.
+ * @param event - bus event.
+ * @returns new snapshot, or undefined when the event does not concern it.
+ */
+export function foldTask(task, event) {
+  const { type, payload } = event
+  if (type === 'task.dispatched') {
+    if (task !== undefined) return task
+    return emptyTask(payload.taskId, {
+      issueId: payload.issueId,
+      preset: payload.preset,
+      mode: payload.mode,
+      sessionId: payload.sessionId,
+      sessionOrigin: payload.sessionOrigin,
+      prompt: payload.prompt,
+      initiator: payload.initiator,
+      ts: event.ts,
+    })
+  }
+  if (task === undefined) return task
+  if (type === 'task.completed' || type === 'task.failed') {
+    const next = type === 'task.completed' ? 'done' : 'failed'
+    if (!canTransition(TASK_TRANSITIONS, task.state, next)) return task
+    return {
+      ...task,
+      state: next,
+      result: type === 'task.completed' ? 'done' : 'failed',
+      summary: payload.summary ?? '',
+      updatedAt: event.ts,
+    }
+  }
+  if (payload?.taskId !== undefined && payload.taskId !== task.id) return task
+  return task
+}
+
+/**
+ * Rebuild an issue snapshot from scratch by replaying its events.
+ * Used by tests and by the audit view to prove the projection and the log agree.
+ * @param events - events of one issue, oldest first.
+ * @returns final snapshot.
+ */
+export function replayIssue(events) {
+  let issue
+  for (const event of events) issue = foldIssue(issue, event)
+  return issue
+}
+
+/** Rebuild a task snapshot from scratch by replaying its events. */
+export function replayTask(events) {
+  let task
+  for (const event of events) task = foldTask(task, event)
+  return task
+}
+
+/** Comment tail of an issue, newest last. */
+export function commentTail(issue, limit = 20) {
+  if (issue === undefined) return []
+  return issue.comments.slice(Math.max(0, issue.comments.length - limit))
+}

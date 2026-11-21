@@ -1,0 +1,91 @@
+{
+  "name": "dsh-baton-loop",
+  "version": "0.1.0",
+  "description": "Baton Loop: a durable event bus that hands requirements to agents, then takes them back for acceptance.",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./typert": "./typert.js",
+    "./locale/*.json": "./locale/*.json"
+  },
+  "files": [
+    "index.js",
+    "bus.js",
+    "ingress.js",
+    "policy.js",
+    "issue.js",
+    "store.js",
+    "project-files.js",
+    "domain-owner.js",
+    "migration.js",
+    "strict-storage.js",
+    "strict-import.js",
+    "tools.js",
+    "commands.js",
+    "service.js",
+    "wire.js",
+    "settings.js",
+    "typert.js",
+    "roles.js",
+    "liveness.js",
+    "projects.js",
+    "agent-sessions.js",
+    "wake.js",
+    "wake-message.js",
+    "ingress-http.js",
+    "queries.js",
+    "settings-api.js",
+    "commands-api.js",
+    "restart.js",
+    "plugin-config.js",
+    "emit-event.js",
+    "queue.js",
+    "workspace-sync.js",
+    "session-retire.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "README.md",
+    "README.zh.md",
+    "AGENTS.md"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "baton-loop",
+    "event-bus",
+    "issues",
+    "agents"
+  ],
+  "engines": {
+    "node": "^22.19.0 || >=24.0.0",
+    "dsh": ">=0.2.0 <0.4.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/micln/dsh-baton-loop.git"
+  },
+  "license": "MIT",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": []
+    }
+  },
+  "peerDependencies": {
+    "@deepseek-ai/dsh-typert-protocol": "*"
+  },
+  "peerDependenciesMeta": {
+    "@deepseek-ai/dsh-typert-protocol": {
+      "optional": true
+    }
+  }
+}

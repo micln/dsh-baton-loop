@@ -1,0 +1,342 @@
+# dsh-baton-loop（Baton Loop）— agent notes
+
+包名 `dsh-baton-loop`，显示名 **Baton Loop**；界面标签补上「工作台」这两个字的语义（侧栏行与面板标题都是 `Baton Loop · 工作台`，英文 `Baton Loop · Workbench`），因为只写 Baton Loop 用户看不出这是干什么的。改标签要同时改 `client.js` 的 `title` **与** `entry`（侧栏行读 `entry`）以及两份 `locale/*.json` 的 `meta.title`。
+Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench`，工具前缀是 `wb_*`，本地存储域为 `baton`。项目存储和机器人术语集成仍在进行；不得把旧实现的验证或迁移结果当成新实现已验证。
+
+面向后续维护者（人和 agent）。用户文档在 `README.md` / `README.zh.md`，本文件只写结构、命令、硬约束、已验证/未验证的边界。
+
+设计方案原文：`../docs/workbench-bus-design.md`（v1.2）。这份 AGENTS.md 记录**实现偏离设计的地方**和**验证到哪一步**。
+
+## 交接与进度（先读这里找到「现在到哪」）
+
+| 文件 | 内容 |
+|---|---|
+| [`docs/HANDOFF-2026-11-21-file-size-split.md`](docs/HANDOFF-2026-11-21-file-size-split.md) | 最新：单文件行数限制、测试文件与 `index.js` 拆分结果、`client.js` 暂不拆的依据与未验证项 |
+| [`docs/HANDOFF-2026-11-21-project-storage.md`](docs/HANDOFF-2026-11-21-project-storage.md) | 项目存储交接（§3–§5 的“尚未迁移/不可默认启动”已过时：见上文「存储位置与改名」的 2026-11-21 迁移与默认启动说明）：项目级存储需求、方案、未完成代码、迁移阻点及验证状态 |
+| [`docs/HANDOFF-2026-11-21.md`](docs/HANDOFF-2026-11-21.md) | 较早的插件开发和历史验证记录；与最新交接冲突时以后者为准 |
+
+专题文档（不属于交接，长期有效）：
+
+| 文件 | 内容 |
+|---|---|
+| [`docs/PANEL-CLIENT.md`](docs/PANEL-CLIENT.md) | 面板（`client.js`）的结构与 UI 约定：布局、CSS 类、字号 token、持久化键、Markdown 渲染器、项目切换、搜索与快捷键。改 UI 前必读 |
+
+规则：交接文档一律放本目录 `docs/`，命名 `HANDOFF-<YYYY-MM-DD>.md`，并在上表加一行索引；**不要写进 `/tmp`**（下次找不到）。进度类和一次性结论写这里，稳定约定写下面的「硬约束」与「需求旅程」。**本文件必须留在 65536 字节以内**：它是每次会话的注入预算，超了尾部会被静默截断（2026-11-21 实测 68345 字节被截到 65135，`命令` 之后的章节全丢）。体积大的专题拆到 `docs/` 并在上面两张表建索引。
+
+## 存储位置与改名（2026-11-21）
+
+项目存储设计见 `docs/superpowers/specs/2026-11-21-baton-project-storage-design.md`；集成仍在进行，以下是目标和维护边界，不是已完成验证的承诺。
+
+- `<workspace>/.baton/issues/<id>.json`、`<workspace>/.baton/tasks/<id>.json` 是版本化业务状态事实源；`<workspace>/.baton/events/<id>.json` 是历史，不得回放成状态或唤醒。共享事件标识不能依赖本机 seq。`.baton/settings.json` 是项目设置覆盖层。
+- 全局机器人和全局设置保留在本机 `baton` storage domain；完整宿主会话、游标、租约、去重、决策及其他运行态不随项目共享。浏览器偏好和草稿在本机 localStorage。
+- 运行中重读外部新增、修改和删除；按状态规则处理，不补造事件。删除停止跟踪及安排新工作，不终止已有会话。无效 JSON 或冲突标记应报告并保留最后有效快照；不能确认有效状态时停止执行。Git 冲突由用户处理。
+- 同级临时文件、锁、备份、原子替换与回读只作用于相应单文件，不是跨文件事务；锁只协调合作写入者，外部编辑器或 Git 可能在检查与 rename 之间竞态。手工编辑和 Git 操作期间暂停项目写入；失败要报告可能的局部提交，供人工检查恢复。项目设置 RPC 使用包含项目文件 revision 和全局设置摘要的 revision 检测陈旧表单，发生冲突应重新读取；它不能排除不遵守协议的外部写入者竞态。
+- 项目文件更新可能在 `.baton/` 内留下包含旧敏感内容的备份，也可能出现锁和临时文件。迁移后的历史事件可能在 payload 或 subject 中保留旧机器路径；通过 Git 共享前审查项目文件的隐私内容，按需忽略备份、锁及临时文件，不要删除恢复所需数据。
+- 会话来源可用 `user@hostname#agentName` 标记，可能随 Git 公开，不是安全身份；旧来源未知。不可用时提示并沿用原会话恢复策略，不自动创建替代会话。
+- 默认启动：未配置 `config.strictStoragePath` 时用宿主 `ctx.storageDomain`（`inject` 含 `storageDomain`）打开 `baton` 域，不再需要 `domainLockPath`（无域级文件锁，宿主域本身单次打开）；项目目录仍有 `.baton/owner.lock`。`strictStoragePath` 是可选、未完成的替代后端，`strict-storage.js`/`domain-owner.js` 仅它使用。Git 部分同步相关状态/事件不安全；手工编辑或同步期间应停写。
+- 迁移（2026-11-21 二八原则）：`migrate-lean.mjs` 离线导入指定项目（见 README），不能归属的记录跳过；`migration.js` / `strict-import.js` 是未完成严格草稿，不使用。已迁移 `dsh-suite` 项目（31 issue / 7 task / 279 event），旧域已备份为 `<域>.pre-project-<时间戳>`，`baton` 域写入了 `meta/projectStorageV1` 切换标记。其他项目（`data/automation`、`dsh-mcp-autoload`）、4 条无 issue 的 task、1 条死信 `dispatch-209`、无法归属的事件未迁移，保留在旧域备份中。真实宿主联调尚未做。
+
+## 结构
+
+| 文件 | 职责 | 能否脱离宿主测试 |
+|---|---|---|
+| `index.js` | 宿主插件：Cordis `apply` 装配（把下列模块用 `createXxx({...依赖})` 接起来）、总线推进循环、dispatch、对外 api、boot/dispose | 通过 `plugin-*.test.js` 的 stub ctx（夹具 `plugin-fixture.js`） |
+| `plugin-config.js` / `restart.js` | `DEFAULTS` + `normalizeConfig`；面板「重启 DSH」的垫片与 `restartHost` | 是（经 `plugin-*.test.js`） |
+| `emit-event.js` | 单事件写入路径：项目文件（intent→事件→issue/task）→本地总线，失败隔离到项目 | 同上 |
+| `projects.js` / `settings-api.js` | 项目归属与 `.baton/` 快照刷新、`projectAvailable` 闸门、`knob()`；设置两层与两个面板 RPC | 同上 |
+| `roles.js` / `queue.js` / `liveness.js` | 机器人（角色）与工具策略；自动认领与按并发启动；停滞续跑 | 同上 |
+| `agent-sessions.js` / `wake.js` / `wake-message.js` | 会话创建/续接与预设挂载；一次唤醒的投递；唤醒文案 | 同上 |
+| `queries.js` / `commands-api.js` / `ingress-http.js` | 面板只读查询；写命令（指派/建单/评论…）；HTTP 入口与出站通知 | 同上 |
+| `workspace-sync.js` / `session-retire.js` | 会话挂入工作区；需求收尾后退役会话 | 有专属测试 |
+| `bus.js` | 信封归一化、去重、seq、claim/lease、游标、死信、级联深度 | 是（`bus.test.js`） |
+| `policy.js` | 决策链 L-target/L0/L1/L2/L3/L4 + 闸门顺序 | 是（`policy.test.js`） |
+| `issue.js` | issue/task 状态机与事件处理辅助函数；共享历史不得回放覆盖状态文件 | 是（`issue.test.js`） |
+| `store.js` | storage-domain 表封装 + 同步影子（未落盘的写立刻可读） | 是（plugin-*.test 用内存 stub） |
+| `tools.js` | 16 个 agent 工具（手写 ToolDefinition，不 import 宿主） | 是 |
+| `ingress.js` | 入口签名规则（GitHub/通用 header、HMAC 常量时间比较），不碰总线 | 是（`ingress.test.js`） |
+| `commands.js` | comment/dispatch/completion 载荷构造，工具与面板共用 | 是 |
+| `settings.js` | 设置字段表 + 全局/项目两层归一化 + 项目配置文件读写 | 是（`settings.test.js`） |
+| `wire.js` | Remote 契约（invocation 描述符） | 是（`wire-*.test.js` 与 client 镜像对比，夹具 `wire-fixture.js`） |
+| `typert.js` | 宿主 Typert manifest | 是 |
+| `service.js` | `WorkbenchService extends TypertRemoteService`，动态 import 宿主包 | 否（需要宿主 typert） |
+| `client.js` | 浏览器 bundle：`main` 整页（`sidebar.panellist` 行选中它） | 是（`wire-*.test.js` 用 `new Function` 加载） |
+
+## 硬约束（踩过就知道）
+
+0. **单文件行数限制**：>600 行警告，>800 行失败（`size-limit.test.js`，随 `npm test` 运行）。历史超标文件（目前只剩 `client.js`）登记在该测试的 `LEGACY` 里，只许减不许增；降到 800 以内必须从 `LEGACY` 删除。新逻辑放新模块，不要往大文件里堆。`client.js` 受「浏览器 bundle 无 import、无构建」约束，宿主只支持兄弟 chunk（`client.<名>.js` + `require.async`），热更新是否覆盖 chunk 未实测，暂不拆，细节见 `docs/HANDOFF-2026-11-21-file-size-split.md`。
+1. **入口永不直接唤醒。** `handleIngress` 只归一化成事件并 append；唤醒只发生在 `dispatch` 里。
+2. **每次写事件都带 `bySessionId`。** 少了它，自触发闸门（`event.sourceSessionId ?? payload.bySessionId`）认不出「自己发的」，issue 创建会唤醒创建者自己。这是实际踩到的 bug。
+3. **读取状态前确保在途写入完成。** 旧实现曾以 `await runtime.store.flush()` 等待异步投影写入；项目存储集成须以状态文件为事实源，不得回放共享事件重建状态。
+4. **`pumpNow()` 是排空循环**，不能只 await 一次 `pumpPromise`：boot 阶段可能残留旧 promise，导致新事件永不被处理。
+5. **去重用预检查，不用 catch。** `inbox` 对重复 id 是抛错（`message "<id>" is already pending`），抛错会污染失败计数；唤醒前先用 `wake:<messageId>` 元数据判重。
+6. **唤醒用 `agent.followup`**（会置 running），不是 `inbox.append`（已实测不唤醒空闲 agent）。唤醒后立刻拿 `whenIdle()`，再 `sessions.flush`（快 agent 可能先跑完）。
+7. **可选服务一律 `ctx.get()`，绝不进 `inject`。** `inject` 是硬依赖，缺一个整个插件停在 PENDING。
+8. **对外提供服务必须先 `ctx.provide(name)` 再 `ctx.set(name, …)`**：Cordis 会抛 `cannot set property "workbenchStatus" without provide`。这是实际踩到的启动失败。
+9. **wire 契约双写**：`wire.js` 与 `client.js` 里的镜像必须逐字段一致，`wire-contract.test.js` 用 deepEqual 钉死。改一边必须改另一边。
+10. **路由 handler 必须整体 try/catch。** 宿主不为插件的 HTTP handler 兜异常，一次未捕获异常直接把整个进程干掉（实测：`dsh: fatal load failure: ReferenceError: ...`，进程退出、后续请求 `Connection refused`）。`handleIngress` 现在包一层，失败回 500 并记 `status.lastIngressError`。
+11. **不要 resume 自己刚 create 的会话。** 宿主对 `agents.create()` 出来的会话仍持有写句柄，此时 `agents.resume({resumeSessionId})` 抛 `session "…" is already owned by an active write handle`；`ctx.agents.get()` 又看不到它。早先 `startIssue` 发 `issue.started` 带 `wake:{mode:'reuse'}`,于是每次开局都死信，需求照样被投影成 `in_progress` —— 就是用户问的「假进行中」。`runtime.ownedAgents` 记住自建句柄，`reuseAgent` 先查它；启动恢复必须以当前状态和可靠的本机会话关联为依据，不得回放共享历史触发唤醒。
+12. **人在详情页写评论，绝不能顺带开工或复活塞。** `addComment` 在 emit 之前把 `runtime.suppressPromotions` 加一，`pumpNow({ promote: false })` 期间 `pump()` 跳过 `pumpAssignments()` / `pumpQueues()` / `reconcileStalledIssues()`。否则评论触发的泵会把池中需求自动认领、把排队需求启动、把停滞需求换新会话——用户看到的现象就是「点发送，起了一个新会话」。评论本身仍按 L2 唤醒已绑定的跟进会话，`mode: reuse`；没有绑定时只记录。`plugin-compose-tasks.test.js` 的「a comment never starts or revives a session as a side effect」钉死。加评论相关逻辑时别把 promotion 放回来。
+13. **pump 必须排空本机新产生的待处理事件。** 旧实现中 `startIssue()` 在 pump 尾部发 `issue.started`；`schedulePump()` 在 `pumpPromise` 未清空时直接 return，单遍 pump 会遗漏后续处理。旧 `pump()` 用 `PUMP_PASSES=6` 和 `hasUnprocessedEvents()` 排空；集成后仍需验证排空机制，且不得把共享历史当作待派发事件回放。
+14. **唤醒文案是闭环的一部分。** `wakeMessageText()` 对 `issue.started` 必须写明「做完调用 `wb_issue_submit`、卡住调用 `wb_issue_block`」——不写，agent 做完就停在那儿，需求永远停在「进行中」，`issue.submitted` 永远不会出现。改唤醒逻辑时别把这句删掉。
+15. **续跑必须保留原会话。** `agentPresets.select()` 对已开始的会话抛 `This session has already started`；恢复时从 session 日志重建实际 preset，并在 `agents.resume({ setup })` 的 setup 中调用 `agentPresets.mount()`，不要新建替代会话。宿主消息与工作台记录无法原子提交，不得宣称恰好执行一次；持久化或关联不明时保守停止并提示人工处理。
+16. **人的命令不要靠 payload 哈希去重。** 总线默认用 `fallbackDedupeKey(source, type, payload)`，同一条命令重复发（同一个需求再被阻塞后再次解除、指派给同一个机器人）payload 一样 → 哈希一样 → **第二次被当成重复事件吞掉**，面板还显示成功。所以 `assignIssue` / `closeIssue` / `unblockIssue` / `reviewIssue` 都带 `dedupeKey: commandKey(type, issueId)`（`c:<type>:<id>:<uuid>`）：命令的身份是「这一次调用」，不是它的内容。只有外部入口（HTTP）才用 `x-request-id` 之类的调用方幂等键。
+17. **重复阻塞不能覆盖真实恢复点。** `issue.blocked` 折叠时 `resumeState` 只在第一次（`issue.state !== 'blocked'`）写入原状态；已经在 blocked 时再阻塞一次要保留旧 `resumeState`，否则 `resumeState` 变成 `'blocked'`，解除后需求被送回队列而不是回到在做的那一步。
+18. **通知出站与唤醒闸门解耦。** `task.completed` 的 outbound 通知在闸门之前发：unrouted / 预算 / 静默时段拦的是唤醒，不是通知。
+19. **HMR 换包时旧模块副本还在跑，草稿不能靠「空表单就删键」清理。** 宿主每 500ms 轮询 client bundle 的 `{mtimeMs,ctimeMs,size}`，任何 agent 改 `client.js` 都会热替换 bundle；替换后的几毫秒里旧副本自己的 `set()` 仍会执行。它把「新建需求表单是空的」理解成「没有草稿」去 `removeItem`，正好擦掉新副本刚存下的那句话——用户报的就是「打一半字不见了」。**清除必须是显式的**（`persistCompose(storage, state, clear=true)` 只在关闭/创建成功后调用），空表单只跳过写入，绝不删键。三个持久化键：`dsh-baton-loop:compose:v1` / `:selection:v1` / `:role-draft:v1`。
+
+20. **client 热更新会跑在旧宿主上，RPC 加参数要先假设宿主还是旧签名。** `wire.js`（含 `typert.js` 里的 manifest）是 host 半，只有重启宿主才重新加载；`client.js` 却会当场热替换。于是「客户端已经是 5 参数 `createIssue`、宿主还是 4 参数 descriptor」是常态，网关 `assertExactArguments()` 直接拒绝多出来的字段：`gateway/arguments-invalid: ... args fields do not match the descriptor: unexpected "autoAssign"`（2026-11-21 用户建需求时实测）。规则：**给 RPC 加参数时，客户端要能被旧宿主拒绝后降级**——`submitCompose` 先按新签名调用，捕获到 `staleCreateSignature(error)`（消息里同时有 `arguments-invalid` 与参数名）时改用旧签名重试；`autoAssign:false` 这种**旧签名表达不出来**的选项不许静默降级，必须留在抽屉里报错（`composeHeldNeedsRestart`）。网关的参数校验发生在执行之前，所以重试不会建出两条需求。此外：`scope.remote.<ns>` 是 `RemoteNamespaceService`，**没有公开 `descriptors`**（`apply` 里的 `core.descriptorDrift(remote.descriptors ?? [])` 因此永远不会命中，只能当兜底占位），别用 deserialized spec 猜能力。抽屉里的错误必须自己渲染一行 `state.error`（页面头的错误条被 backdrop 盖住，用户看不到）。
+
+21. **「重启 DSH」按钮是显式开关，不能按路径猜「开发模式」。** host 半（`wire.js` / `index.js`）改完不重启就不生效，终端起的 `dsh web` 又没有守护进程，所以面板可以自己重启进程。**但开启条件必须是配置项 `devMode: true`**（工作台 entry 的 `config`），不能用「模块路径不含 `/node_modules/`」推断：本地 `link:` 安装是常态，路径推断把按钮塞给了普通实例，用户当场质疑「这个需求是别的工作台提的，也不是开发模式，为什么会有按钮？」。所以 `devInstall()` 已删，`dev` 只等于 `config.devMode === true`（`DEFAULTS.devMode = false`）。
+
+    **开关同时是设置项**（2026-11-21 追加）：`devMode` 也是 `SETTINGS_FIELDS` 里的全局布尔（`kind: 'bool'`，`scope: 'global'`），所以在面板「设置 → 开发模式」勾选即可，`applyGlobalSettings()` 会把值写进 `config.devMode`，`status().dev` 当场变、按钮立刻出现/消失，**不需要重启**。多会话并行时，用这个入口比手改 profile 更安全（见本条第 4 段的插件重载说明）。项目层不允许覆盖它（`projectFields()` 只收 `scope: 'both'`）。
+
+    机制：`restartHost(port)` 由宿主 `spawn` 一个 detached `node -e` 垫片（`RESTART_WAITER`），垫片轮询「端口不再应答」后再用**同一条命令行**（`process.execArgv + process.argv.slice(1)`）拉起新进程，旧进程 400ms 后 `process.exit(0)`。为什么不能先起新进程：监听 socket 要等旧进程退出才释放，先起只会 `EADDRINUSE`。两个拒绝原因各有文案：`not-dev` → `restartDenied`、`already-restarting` 与异常走 RPC 报错。**不要用 `process.versions.electron` 判「在桌面 App 里」**：本机的 `dsh` 是 `/usr/local/bin/dsh` 壳脚本，最终 exec 的是 `/Applications/DeepSeek Harness.app/…/MacOS/DeepSeek Harness`（`ELECTRON_RUN_AS_NODE=1`），所以终端起的实例也带着 electron 版本号——按它拒绝会让按钮在所有实例上都点不动（2026-11-21 19:50 实测：`restartHost` 直接回 `desktop-app`，PID 不变）。两个已知边界：新进程 `stdio: 'ignore'`（原来的终端输出接不上，管道的另一端可能已经关了，继承会 EPIPE），以及垫片失败时**不会**回滚——旧进程已经退出，只能人工重启。重启按钮的端到端见下方「重启按钮端到端」。
+
+    **插件重载要释放存储域。** 运行中修改 profile 曾触发 `gateway/service-unavailable: ... active Service "workbench" is unavailable`；旧实现卸载时没有关闭 `baton` 域，隔离复现二次加载报 `domain 'baton' is already open`。现在 `openStore()` 持有域句柄，卸载先停止新操作、等待启动和在途操作及写入，再关闭域；启动失败也清理。真实 Cordis + DomainFacility 的隔离测试验证了两次加载、服务注册与域释放，尚未验证完整 Gateway 热重载；原故障日志也未确认，不能断言它是唯一原因。推荐通过设置页改开发模式，不要为了调试修改运行中的 profile。
+
+## 会话结束后的存活检测（liveness）
+
+- `in_progress` 只是工作流状态（占一个并发槽），**不代表会话还活着**。会话跑完/崩掉后必须有人检查，否则需求永远「进行中」且槽位永不释放（用户 2026-11-21 报的「假进行中」）。
+- `pump()` 收尾检查停滞的进行中需求和已派发子任务：有可靠会话 ID 时只在原会话续跑，已排队消息优先唤醒；会话或预设不可用、绑定不明时不能猜测或换新会话。按 `reliveCooldownMs` 冷却，受 `reliveLimit` 限制；具体诊断写入 `runtime.status.lastRelive` / `lastTaskRecovery`，但尚未在面板显示。子任务新派发时持久化原会话 ID；旧记录没有可靠关联时需人工处理。待处理消息的唤醒结果不明后，不自动重复尝试，需人工检查。
+- **心跳**：停滞的需求自己不会产生事件，所以 `apply()` 里按 `config.reliveSweepMs`（默认 30s，0 = 关）起一个 `setInterval` → `pumpNow()`（`unref()`，dispose 时 `clearInterval`）。没有它队列/复活只在「恰好有别的流量」时才动。
+- **复活预算**：达到上限后停止自动续跑并记录诊断，不自动把需求改成 blocked；需求仍可能占用并发槽，需人工检查原会话并处理。
+- 面板按 `remote.agents()` 的 live 列表显示 `会话在运行` / `会话空闲` / `会话已结束 …<short>`（见 `sessionStatus()`），并提供「结束这条需求」（`closeIssue`）。
+- 教训：`liveSessionIds()` 要同时看 `ctx.agents.list()` 与 `runtime.ownedAgents` 的键——本插件刚 create 的会话在 `list()` 里出现有时间差。
+
+## 会话归属工作区（Workspace）
+
+唤醒建出来的会话必须挂到需求所属 Workspace，否则侧栏把它归到「未分组」。**根因在宿主**：`WorkspaceRegistry.create(path)` 给目录建的是**空**工作区，不扫描已有会话；`bootstrap()` 只把「首次使用时已存在」的会话分组写入；会话控制器只在建会话请求**带 `workspaceId`** 时才 `attachSession()`。所以插件自己建、或在别处新建的会话，不主动挂就永远不进分组。
+
+实现全在 `workspace-sync.js`（`index.js` 只留 `createWorkspaceSync(...)` + `workspaceSync.start()/stop()`）：
+
+- 注册表读法：先 `ctx.get('workspaceRegistry')`（有 `list`），再退回 `ctx.inject` 缓存的 `runtime.workspaceRegistry`；读到 `is closed` 就清缓存重来（scope 会在 app 重新组合时关闭）。
+- `owningWorkspacePath(cwd)`：`realpathSync(cwd)` 与注册表里 `workspace.path` **完全相等**才算归属。**不要顺手把子目录注册成新工作区**：宿主 `attachSession()` 本来就会拒绝（`cannot attach session '…': its cwd resolves to '…'`），而静默扩充用户的工作区列表更糟。
+- `attach(sessionId, cwd)` 幂等：`create` → `sessionIds.includes` → `attachSession`，成功 trace `workspace:attach <id> -> <path>`；失败写 `runtime.status.lastWorkspaceError` + trace，**不再静默 return**。`runtime.disposed` 时不续写（卸载途中的 `create` 返回 `'aborted'`）。
+- 三轮来源：活会话（`ctx.get('sessions').list()`）→ 需求 lead 会话（`issues()` + `issueEligible`，用 `issue.workspacePath ?? issue.cwd ?? config.cwd`）→ 磁盘存量（`ctx.get('sessionPersistence').list()`，按 `header.createdAt` 新→旧，只读首帧 header）。存量整轮 0 新挂才置 `storedDone`，否则每分钟继续补。
+- 预算与节流：`config.workspaceSyncBatch`（默认 40）/轮、`config.workspaceSyncMs`（默认 60s，0 = 只跑启动那一轮）。一次挂几百条会给侧栏和存储带来大量写事件，所以必须分批；启动那一轮由 `config.workspaceReconcileDelayMs` 延时（0 = 立刻，`plugin-dispose.test.js` 依赖这个语义）。
+- `sweep()` 把 pass 赋给 `runtime.reconcilePromise`：`finish()` 会等它再释放 project owner，所以卸载与同步不会互相踩。
+- 诊断：`runtime.status.lastWorkspaceSync = { live, leads, stored, at }`，失败在 `lastWorkspaceError`。测试在 `workspace-sync.test.js`（只挂一次、子目录不挂、批量、存量排空、失败重试、无注册表降级、start/stop、非规范路径 realpath）。
+
+## 需求旅程（状态机）
+
+`pool → ready → in_progress → awaiting_acceptance → accepted`（`blocked` / `closed` 旁支），
+`open`/`done` 是旧数据的别名。完整旅程文档：`../docs/workbench-user-journey.md`。
+
+- **「进行中」是工作流状态，不是存活状态**：会话可能建了没跑、跑完没人提交。面板详情显示跟进会话的存活 pill（靠 `remote.agents()` 的 live 列表判断），也提供「结束这条需求」按钮；停滞时的自动续跑与失败边界见上面的 liveness。
+- **并发上限**：每个机器人一条 `load`（默认 3 = `agentLoadDefault`，大总管出厂 3）。`pumpQueues()` 的判定是
+  `role.load ?? config.agentLoad[owner] ?? config.agentLoadDefault`。**并发满了，需求就停在「待开始」，
+  这是队列不是丢单**——面板会写明「正在跑 N 个 / 上限 M」。改机器人并发调 `wb_bot_save({load})`，
+  保存后会立刻重排队列（`saveRole` 末尾 `schedulePump()`）。
+- 老库里的机器人没有 `load` 字段：boot 时 `seedRoles()` 按 id 补齐（缺 load 的按出厂值写回），
+  不覆盖用户已设的值。
+- **指派**：`api.assignIssue` / `wb_issue_assign` / 面板指派卡 → 发 `issue.assigned`，`pool → ready`。
+- **排队与启动**：`pumpQueues()` 在每个 pump 收尾跑一次；owner 当前 `in_progress` 数小于机器人的负载上限时调用 `startIssue()`：**新建该需求专属会话**
+  （`createAgent`，预设 = owner）→ 发 `issue.started`（带 `wake: {mode:'reuse', sessionId}`）→ `in_progress`、`phase='dev'`。
+- **提交/验收**：`issue.submitted` → `awaiting_acceptance`（`phase` 清空）；`issue.reviewed` accept → `accepted`
+  （记 `acceptedBy/acceptedAt`），reject → 回 `in_progress`。
+- **唤醒目标**：issue 事件优先打 `leadSessionId`（跟进人），没有才退回 `mainSessionId`（建单人）。
+- **子任务回执**：`task.completed` / `task.failed` 走 L0 回到派发者，owner 不用轮询。
+- **阶段**：`wb_issue_comment({ phase })` 在 `in_progress` 里切 `dev` / `test`，状态不变。
+
+
+## 全局机器人（bot）
+
+机器人是全局共享的具名定义，不是 DSH 会话；本次集成暂不支持项目级机器人，未来可能考虑支持。机器人含头像 `avatar`、提示词、并发容量 `load`、可选 model 和工具策略。历史内部字段、键与函数仍可保留 `role` 命名，不能擅自改掉兼容字段。
+
+机器人页（面板「机器人」tab）的表单控件全部来自宿主实况，不要手输：
+
+- **工具**是勾选网格：名字来自 `remote.tools()` → 宿主 `ctx.tools.definitions()`；这样勾得到的是宿主报告的工具名。没有 tools 服务（headless/极端裁剪）时返回空数组，页面显示「宿主没有报告可用工具」。新机器人默认全部勾选；编辑历史机器人时保留其原有策略，具体保存边界见下方「机器人页的工具勾选」，不提供白名单/黑名单切换。
+- **模型**是下拉：`remote.models()` → `ctx.get('llm')` 的 `listProviders()` + `listModels(provider.id)`；首项「默认模型」= 空串（跟随会话）。`llm` 是可选服务，缺失时只剩默认项。
+- **正在进行的需求**：不额外请求，直接用面板已有的 `issues` 按 `assignee === role.id && state === 'in_progress'` 过滤；`ready` 的显示为「排队中」。
+- 两个目录都是一次性加载（`state.catalog` 标记），刷新按钮才会重取；工具/模型集合变化不频繁，每次刷新都全量拉会白等两轮 RPC。
+
+- 存储：机器人放 `rules` 表的 `role_<id>` 行；会话绑定放 `meta` 的 `roleOf_<sessionId>`。**键会过 per-record 清洗器**（`:` 变哈希后缀），所以按行内容辨别（`row.role` / `row.value.role`），不能按键前缀。
+- 头像 `avatar`：一个 emoji 或一个字，`normalizeAvatar()` 去换行/制表符、trim、截到 16 字符；空串是合法值（表示用名字首字），只有 `undefined` 才被 `seedRoles()` 回填出厂头像（steward `🧭`）。纯函数 `roleAvatarText` / `roleOptionLabel` / `roleCardInfo` 在 `client.js` 并挂在 `core` 上。
+- 生效：`agent.ctx.tools.restrict({allow|deny})`，只能在**该 agent 自己的 ctx** 上调，否则抛 `requires a scoped context`。三个重放点：`agent/created` 钩子、每次 `wake()` 前、`wb_bot_bind` 当下。
+- 只能减不能加：restrict 是全局工具的黑/白名单；要给机器人加工具必须靠预设 composition（方案 A）或 scoped 注册。
+- 工具限制失败时须报告错误，Baton 自己不唤醒该会话；`agent/created` hook 的失败不能证明外部独立调用会话也被阻止，不能宣称全局权限 fail-closed。
+- 机器人提示词：绑定会话的每次唤醒都把 `role.prompt` 拼在唤醒消息前面。
+- 工具：`wb_bot_list` / `wb_bot_save` / `wb_bot_bind`（工具总数 16）。`wb_bot_save` 的 `load` 缺省取 `agentLoadDefault`（3），`avatar` 可选（空 = 名字首字）。
+- 局限：MCP 是全局 fleet + 项目级挂载，技能靠目录扫描，**都不按机器人**；要按机器人分必须改 `dsh-mcp-autoload` 与技能加载层。
+
+### 14. 唤醒会话必须 `select` 预设，`create()` 不会挂载 composition
+
+`ctx.agents.create({ meta: { agentPreset } })` 只把 preset 名写进会话头，**不挂载它的插件组合**。结果唤醒会话只拿到全局注册的工具（`working_directory`、mnemon、acp、`wb_*`），没有 `bash`/`write`/`edit`，模型会如实回「本会话没有写文件能力」并把需求标 blocked。创建后立刻 `ctx.get('agentPresets')?.select(agent, preset)`（会话还空白时必须调用）才会挂上 `tool-bash`/`tool-fs`/… 默认预设 id 为 `standard`（见 `dsh-bundle-web-app` 的 `agent-preset-registry` `config.default`）。
+
+### 15. 泵里绝不等待被唤醒的那个 turn
+
+`wake()` 里 `await agent.whenIdle()` 会等到整轮结束；而这一轮里的任何 `wb_*` 工具都会 `await pumpNow()`，它需要同一个泵把当前事件跑完 —— 两边互等，实例卡死到重启。`wake()` 只做有界等待（`config.wakeFlushTimeoutMs`，默认 2s），只为把唤醒消息落进会话日志。
+
+### 机器人页的工具勾选（2026-11-21 改版）
+
+- UI 只有勾选框及全选/全不选按钮，不提供 allow/deny 模式切换。没有既有策略时默认勾选宿主当前报告的全部工具。
+- `selectedTools()` 展示时非空 `role.allow` 优先；否则用当前工具目录减 `role.deny`。新旧 `wb_role_*` / `wb_bot_*` 名称按别名匹配。
+- 未修改工具勾选时，`rolePolicyForSave()` 原样保留原 `allow` 和 `deny`，不能把历史非空 allow 转成 deny，否则可能放权。修改勾选时，原 allow 非空则仍以 allow 保存，保留目录中不可见的历史项及原 deny；若可见项全不选则拒绝保存，因为空 allow 被宿主解释为不限制。
+- 原 allow 为空时，修改勾选以 deny 保存，保留目录中不可见的历史 deny；全不选仅禁止当前目录中的工具，未来新工具默认可用。空目录或勾选后工具目录变化时不能安全保存策略更改；未改工具时保留原策略，不因空目录推导出更宽权限。原策略丢失、机器人 ID 与草稿不符或策略已被并发修改时须重新读取，不静默覆盖。
+
+## 验证状态
+
+以下均为项目存储集成前的历史证据，不能推断新集成或迁移已验证。
+
+已实测（真实宿主，`dsh` 0.2.2-rc.5，profile `wbprobe`，headless）：
+
+- 插件在真实 Cordis 树里 ACTIVE，启动轨迹走完 `apply → store.open → ingress → tools → service → ready`；
+- 工具注册成功（旧实现后增至 16 个：需求 create/assign/comment/submit/review/block/unblock/get/list、task dispatch/complete、bus emit/tail 和当时的角色工具；新公开名称为 `wb_bot_*`）；
+- headless 下 `ingress.http = "unavailable"`（优雅降级，不是报错）；
+- `service = true`：Typert Remote 服务在宿主里挂起来了。
+
+旧实现曾单元测试（历史记录 **170 项全绿**，`npm test`，不代表本次集成已测试）：信封/去重/深度/claim/死信、决策链、闸门、投影、工具契约（16 个）、宿主机集成（stub ctx 驱动整个 apply）、原会话恢复、页面状态与侧栏交互、client 镜像契约、locale 双语对齐。新恢复逻辑和侧栏点击尚未在真实宿主及 GUI 验证。
+
+已实测（真实宿主 + 真实浏览器，scratch profile `wbweb`，未碰用户的 `web` profile）：
+
+- 侧栏 `sidebar.panellist` 出现「工作台」行，点开是 `main` 整页；`listIssues` / `getIssue` / `addComment` / `dispatchTask` 四个 Remote 往返全部成功；
+- HTTP 入口 `POST /workbench/ingress/generic` 返回 202 + eventId，同 `x-request-id` 重投返回 `duplicate:true`，事件进入投影与面板决策日志；
+- 派发到 fresh 会话真的建出 `session-wb-*` 并把唤醒消息投进 inbox（该 turn 因缺 provider/model 报错，随后改为从 `agentDefaultModel` 取默认模型）。
+
+端到端验证（2026-11-20，scratch profile `wbverify`：`dsh-base` + `dsh-web-app` + `wb-probe`（假 LLM provider）+ `dsh-baton-loop`，模型走 `probe-fake`，无需 key）：
+
+| 阶段 | 结果 |
+|---|---|
+| 启动 | 实例起在 :63320，`config.agentDefaults` 生效 |
+| GitHub 入口签名 | 正确签名 → 202 + eventId；错误签名 → 401 `bad signature` |
+| fresh 派发 | 202 → 建出 `session-wb-*` → 唤醒消息进 inbox → turn 跑完（`turn/end {kind:'completed'}`，模型输出 `pong-from-probe`）|
+| 出站通知 | `task.completed` → 本地 sink 收到 1 条 POST |
+| 重启持久性 | 重启后 decision 数不变（3→3），历史不被重放成新唤醒 |
+
+真实模型端到端（2026-11-21，用户的 `web` profile，:3080，真 key、真模型）：
+
+| 阶段 | 证据 |
+|---|---|
+| 建需求 | `POST /workbench/ingress/generic` `issue.created` → `e…45` |
+| 指派 | `issue.assigned` → `e…46`，队列有空位 → `issue.started` `e…47` |
+| 开局 | 新建 `session-wb-…e4223ada`，`preset standard -> …`（`mountPreset` 生效）|
+| 干活 | 该会话真实 ReAct：`bash` 写 `/tmp/e2e-live/HELLO.md`（内容 `hello from workbench`）|
+| 提交 | `wb_issue_submit` → `issue.submitted` `e…48` → `awaiting_acceptance` |
+| 验收 | `issue.reviewed` accept → `e…49` → `accepted`、`acceptedBy=human`、无死信 |
+
+三态建需求端到端（2026-11-21，scratch profile `wbe2e`：`web` profile clonefile 一份 + 隔离 `DSH_HOME`，全新 baton 库，不碰用户的 `web` profile；无头 Chrome + CDP 驱动）：
+
+| 阶段 | 证据 |
+|---|---|
+| 面板 | 点侧栏行开 `main` 整页，刷新链路 9 个 Remote 全 200 |
+| 抽屉 | 智能体下拉恰好三项：`'' 自动分配` / `'@none' 不分配（留在需求池）` / `steward 🧭 大总管` |
+| 创建（不分配） | 选 `@none` 后创建成功，notice「需求已创建，留在需求池。」，无 `arguments-invalid`（5 参调用被宿主接受）|
+| 落盘 | `listIssues` 返回 `autoAssign:false`、`state:'pool'`、`assignee:null`；同一宿主 `autoAssignRole='auto'`（本会认领给 steward）——说明 `pumpAssignments` 的跳过生效 |
+| 详情 | 中性 callout「不自动分配：需求会留在需求池，直到你选一个智能体跟进。」 |
+
+重启按钮端到端（2026-11-21，scratch profile `wbre`，同样隔离 `DSH_HOME`，无头 Chrome + CDP）：
+
+| 阶段 | 证据 |
+|---|---|
+| 按钮出现 | 入口配置 `devMode: true` → `status.dev === true`，面板头部出现「重启 DSH」（title 写明行为）；未配置时按钮不渲染 |
+| 点击 | 旧宿主进程 PID 65693 退出，垫片等到端口释放后用同一命令行拉起新进程 PID 66006（PPID 1，detached） |
+| 页面自动回来 | 客户端轮询本机同源 `/`，新进程应答后 `location.reload()`；刷新后 `.wb-panel` 正常、头部无错误、`status.dev` 仍是 true |
+| 已验证边界 | 新进程不再写原来的终端日志（`stdio: 'ignore'`）；垫片失败的回滚路径没有构造出来（要模拟端口永不被释放） |
+
+**尚未验证（不要当成已完成）**：
+
+- 桌面 App（`desktop` profile）里跑同一条链路：本次只在 `web` profile 验证；App 窗口的宿主如果被重启，会走 App 自己的 `fatal-recovery` 弹窗。
+- 真实 GitHub webhook 的签名校验（本机用 generic 入口验证投递链路）。
+- `workbench` domain 落盘后的跨重启持久性（本次每个场景都是冷启动一库，重启后没有重复验证）。
+- 多实例（desktop + web 同时跑）会双写总线，v1 假定单实例。
+
+## 设置（全局 / 项目，2026-11-21）
+
+面板第三个 tab「设置」编辑同一组旋钮，分两层：
+
+- **全局**：`meta` 表的 `settingsGlobal` 键（键名不能带冒号——per-record 清洗器会把非法字符换成哈希后缀，读的时候按键前缀找不到）。启动时 `applyGlobalSettings()` 把它折进 `config`，所以预算/队列/心跳的读取点不用关心来源。
+- **项目**：`<workspace>/.baton/settings.json`，保存项目覆盖字段，其余继承全局。旧 `.agents/baton-loop.json` 只作为离线迁移来源，不是新存储的实时备份或并行事实源。
+- 外部更改、冲突与单文件写入边界见上面的「存储位置与改名」；设置集成仍在进行，错误处理和并发保障应以最终实现及验证为准。
+
+字段与 scope（`settings.js` 的 `SETTINGS_FIELDS` 是唯一事实源）：
+
+| 字段 | scope | 范围 |
+|---|---|---|
+| `autoAssignRole` | 全局 + 项目 | `auto`（第一个机器人）/ `none`（不认领）/ 机器人 id |
+| `agentLoadDefault` | 全局 + 项目 | 1–20 |
+| `wakePreset` | 全局 + 项目 | 文本，≤200 |
+| `reliveLimit` | 全局 + 项目 | 1–50 |
+| `reliveCooldownMs` | 全局 + 项目 | 0–86400000 |
+| `perIssueWakeBudget` | 全局 + 项目 | 1–1000 |
+| `maxDepth` | 仅全局 | 1–32 |
+| `maxConcurrentWakes` | 仅全局 | 1–64 |
+| `reliveSweepMs` | 仅全局 | 0–86400000，0 = 关心跳 |
+| `devMode` | 仅全局 | 布尔；`true` 时面板头部出现「重启 DSH」（设置页可勾，profile 的 `config.devMode` 也认） |
+
+消费点统一走 `knob(issue, key)`（项目层优先、否则 `config`）：`dispatch()` 的 `maxDepth`/`perIssueWakeBudget`、`pumpQueues()` 的 `agentLoadDefault`、`createAgent()` 的 `wakePreset`、`reconcileStalled*()` 的 `reliveCooldownMs`/`reliveLimit`、`pumpAssignments()` 的 `autoAssignTarget(issue)`。**加新的按项目旋钮时把读取点改成 `knob()`，不要直接读 `config`。**
+
+- `reliveSweepMs` 默认 30s（`DEFAULTS` 里新增）；改成 0 时 `restartSweep()` 清掉 interval 不再起。心跳只在 `applyGlobalSettings()` 之后启动，否则存下来的间隔不会生效。
+- `autoAssignRole` 的三态：`undefined` = 第一个机器人，`null` = 关闭，字符串 = 指定机器人 id。`normalizeSettings`/`applyGlobalSettings` 负责在 `'auto'`/`'none'` 与 `undefined`/`null` 之间翻译，别在别处再写一份。
+- 契约：`settings(workspace)` 与 `saveSettings(scope, workspace, values, revision)` 两个 RPC；`values` 是 JSON 字符串，项目保存使用读取结果中的 revision，全局保存传空串。`wire.js` 与 `client.js` 镜像须逐字段一致；以集成后的 `wire.test.js` 验证，不以旧结果代替。
+- 面板（2026-11-21 用户改版后）：作用域是**一层平铺的 tab**——第一个是「全局」，后面每个工作区一个 tab（`.wb-seg` 行，点哪个就 `loadSettings(remote,t,key)` 拉哪层），**不要再退回「两个按钮 + 项目下拉」**（用户原话：直接展开成一层 tab 页）。`state.settingsWorkspace` 是唯一的作用域来源（空串 = 全局），`settingsLayer` 字段已删。
+- 表单每一项 = 标题 + 控件 + 一句说明（`SETTINGS_HELP` → `settingsHelp*` 文案，en/zh 两套）。**加字段必须同时加说明**：用户报过「除了标题什么都没有，看不懂」。
+- `wakePreset` 是**原生单选框**（`<select>` 下拉，**不要用 radio / checkbox**——用户明确说「原生的 check box 太难用了」），选项来自宿主 `agentPresets.list()`（`settings()` 返回 `presets: [{id,name,description,broken}]`）；宿主没报告预设或值不在列表里时退回文本框/额外选项，不要当能力探测失败就报错。用户明确否掉了手填文本框。
+- 项目层里被覆盖的字段显示「已覆盖」pill + ↺ 重置按钮：`settingsOverridden(global, project, key, draft)`（`core` 导出）判定「文件里有这个键 且 表单值仍与全局不同」；点 ↺ 把表单值写成全局值，保存时 diff 自然把该键从文件删掉，等于恢复继承。用户把值改回全局值时标记会自动消失，这是预期行为，不是没生效。
+- 纯函数 `settingsFormValues(global, project, layer)` 与 `settingsWorkspaceKey(item)` 也挂在 `core` 上；`tabOf()` 是三个 tab 的唯一归一化入口（`readSelection`/`persistSelection`/`draftSignature` 都用它）。
+- 旧实现的设置测试曾覆盖归一化、作用域、差异、损坏文件及项目自动认领；新路径和错误处理须随本次集成重新核验。空覆盖写入空 settings 对象，不删除文件；无法读取有效基线或遇到不支持字段时不得覆盖。
+
+## 面板（client 半）结构
+
+**改 `client.js` 的 UI 之前必读 [`docs/PANEL-CLIENT.md`](docs/PANEL-CLIENT.md)**：组件布局、CSS 类名、字号 token、持久化键、Markdown 渲染器、项目切换菜单、搜索与快捷键等完整约定都在那里（2026-11-21 从本文件移出，因为 AGENTS.md 超过宿主 65536 字节注入预算会被截断）。这里只留最容易踩死的硬点：
+
+- **整页走 `main` 槽**：`slots.register({ name: 'main', key: PANEL_ID })` + `sidebar.panellist` 同一 id；**不要注册 `sidebar` 本座**（会替换整个导航列），也不要拿 `shell.overlay` 装整页（用户明确否掉）。
+- **`layout` 是可选服务**：用 `scope.inject(['layout'], …)`，不进硬 `inject`；`remote.workbench` 只能在 `ctx.inject(['remote.workbench'], …)` 里读，且 `inject` 列表必须含 `remote`。
+- **样式只引宿主主题 token**（`--dsw-alias-*` / `--dsw-specific-*`；`--dsh-color-*` 是旧名取不到值）并带 fallback；`<style>` 注入做引用计数（`liveInstalls`），归零才 remove。
+- **字号只允许 10/12/14/16/18/19**（`typography.test.js` 钉死），正文与输入框跟随 `--dsh-content-font-size`；曾把 71 处字号整体 +1，被用户当场否掉。
+- **token 规则必须列出所有 portal 根**：`.wb-panel, .wb-backdrop, .wb-avatar-pop, .wb-avatar-card`，漏一个那个浮层的字号就回落成 14px。
+- **页脚同时只有一个输入框**：`showsCommentBox(issue)` 判定，`awaiting_acceptance` 只显示验收卡；验收默认只有「通过验收」，写批注后才出现「打回」（`reviewButtons(note)`）。
+- **设置项用原生 `<select>`**：用户明确嫌 checkbox/radio 难用（`wakePreset`）；项目切换与头像预设是另一套交互，见 docs。
+- **`projectKey()` 顺序必须是 `workspaceId → workspacePath → id → path`**：先取 `path` 会让所有项目 chip 点不出内容。
+- **草稿清除必须显式**：空表单只跳过写入，绝不 `removeItem`（硬约束 19）。
+- **正文阅读态不要边框**：用户要求「像文档、不像输入框」；点开才切 `textarea`，`⌘/Ctrl+Enter` 保存。
+- **文案走 `DICTS` en/zh 两套**，标签用 `tokenLabel(t, prefix, value)` 拼键，不要手写 `${prefix}${value}`（`L-target` 会错拼成 `levelL-target`）。
+
+## 命令
+
+```sh
+npm test                          # node --test，离线
+npm pack --dry-run                # 发布白名单核对
+WB_DEBUG=1 dsh --profile <p> ...  # 启动轨迹写 /tmp/wb-workbench-debug.log
+```
+
+临时验证 profile `wbprobe`（`$DSH_HOME/profiles/wbprobe`）曾用来跑真实启动，`bundles` 里同时装了 `dsh-baton-loop`、`wb-probe` 和 `dsh-headless`。注意 `dsh plugin add` 会**整体重写** `dsh.profile.bundles`，手工加过的 bundle 会被冲掉。
+
+## 面板入口与诊断
+
+- **UI 是 `main` 整页，不是浮层抽屉**：`slots.register({ name: 'main', key: PANEL_ID })` 注册页面本体，`slots.register({ name: 'sidebar.panellist', id: PANEL_ID })` 注册选它的侧栏行；行和页面用同一个 id，点击由 shell 自己派发 `layout.selectPanel(id)`。这是宿主「插件」「插件市场」页的同一套做法（见 `ui-plugin-manager` / `dsh-market`），页面因此长在 shell 自己的分栏里，而不是盖在会话上的一整块自造深色区域。
+- **侧栏行图标是手绘的「桌面 + 显示器」工作台字形**：`PanelIcon` 直接返回内联 `<svg viewBox="0 0 16 16">`（1px `currentColor` 描边、圆角连接），尺寸跟 shell 传的 16（展开）/18（窄栏）走；**不要把图标包在自己的 wrapper 里**，宿主按行内直接子元素对齐。不依赖 primitives：宿主图标集没有工作台语义的字形（checklist 像待办、四宫格像应用、gauge 像仪表盘），用户明确说看不出是工作台。`sidebar.test.js` 钉死 svg 结构、viewBox、尺寸透传与默认 16。
+- **不要注册 `sidebar` 本座**：它是 `single` + `replaceRisk: shadows-shipped-ui`，注册即替换整个导航列（工作区/会话列表一起消失）。
+- **不要自己画全屏浮层当页面**：`shell.overlay` 只能做浮层（toast、浮窗），拿它装整页会得到「另一个 app」的观感——用户明确否掉过这版。整页一律走 `main`。
+- 会话 UI 的座位在会话挂载后才声明，所以用 `slots.inject(seat, register)` 等声明；直接 `register` 会抛 `slot "<name>" is not declared`。
+- `remote.workbench` 只能在 `ctx.inject(['remote.workbench'], scope => …)` 里读，在插件 ctx 上直接读会抛 `cannot get property "remote" without inject`；`inject` 列表还必须包含 `remote`。
+- Typert 服务类必须自己写 `constructor(ctx) { super(ctx, 'workbench') }`：Cordis 以 `(ctx, config)` 实例化，基类会把 config 当成服务名，面板就会报 `active Service "workbench" is unavailable`。
+- 存储 per-record 键必须匹配 `/^[a-zA-Z0-9_-]+$/`：`decisions`/`claims`/`dedupe`/`meta` 的键里带冒号会让整次 flush 失败且错误被吞掉（`store.lastWriteError`）。`store.js` 的 `toPathKey` 统一做可读前缀 + sha1 后缀转换，**不要绕过 Store 直接写 host 表**。
+- 面板入口不可见时用 `?wbdebug=1` 打开页面，诊断信息会以 `[data-wb-debug]` 节点显示在左下角（平时不产生任何节点）。
+- fresh 会话需要 provider/model：`agentOptionsFor()` 先读 `ctx.get('agentDefaultModel').currentSelection()`，再被 `config.agentDefaults` 覆盖；两者都没有就抛 `no provider/model`。
+
+## 已知偏离设计文档的地方
+
+- 设计里的「L-judge 批量裁判」与「审计视图」属于 M5/M6，本次没做（只留了 `rules` 播种位）。
+- 设计里的通知三选项，实现了 (a) 写回发起者会话 + (b) `notify.outbound` HTTP POST；(c) macOS osascript 没做。
+- schedule 桥接没有做独立模块：定时触发走 `POST /workbench/ingress/generic`（launchd/cron 自己 curl），因为 DSH 自带 schedule 已经能直接投递会话，再包一层只会增加耦合。
+
+## 发布注意事项
+
+- `repository.url` 里的 owner 仍是占位（`micln`），发版前要确认。
+- 不本地 `npm publish`（token 被 2FA 策略禁用），走 CI 的 Trusted Publishing。
+- `@deepseek-ai/dsh-typert-protocol` 是 optional peer：本仓库为本地开发用 `npm i --no-save` 装过一份，不要提交 `node_modules`。
+
+## 项目归属（分项目）
+
+issue 的「项目」= DSH 工作区（`workspaceRegistry`），不是自造的目录字段：
+
+- 建 issue 时把 `payload.cwd`（建单会话的 cwd）经 `describeWorkspace()` 解析成
+  `{workspaceId, workspaceTitle, workspacePath}` 供当前运行时使用；共享状态不得把旧机器绝对路径作为项目归属；**取最深匹配**（子目录
+  里的工作区不能被父工作区抢走，`/code/suite/plugin` 归 `plugin` 而不是 `suite`）。
+- `workspaceRegistry` 是可选服务（`ctx.get`）：headless 没有它时退化为
+  `{workspaceId: null, workspaceTitle: 目录名, workspacePath: cwd}`，仍然可分项目，只是没 id。
+- 旧数据迁移须离线明确归属；不得依赖回放历史事件猜测归属。
+- 面板：`listIssues(limit, workspace)` + `workspaces()`（`{id,title,path,count}`）；项目切换在工具栏右端
+  （最近 3 个项目按钮 + 悬停菜单），`全部项目` 的 key 是空串（网关注解要求每个声明参数都传值）。
+- **`projectTitle()` 不能读 `entry.title`**：issue 自己的 title 就是需求标题，读了会把 issue
+  标题当项目名渲染（已踩过）。项目名只读 `workspaceTitle`，再退回 `workspacePath` 的末段。

@@ -1,0 +1,597 @@
+/**
+ * The eight model-facing tools. They are the only way an agent touches the
+ * workbench: every call becomes one bus event, and the wake decision stays on
+ * the bus side (a tool never wakes anything by itself).
+ *
+ * Tool definitions are built by hand rather than through `defineTool` so the
+ * plugin carries no host import; the shape is the documented `ToolDefinition`.
+ *
+ * @module dsh-workbench/tools
+ */
+
+import { randomUUID } from 'node:crypto'
+
+/** Permissive output schema: the tool runtime validates values as lossless JSON. */
+const ANY_OBJECT = Object.freeze({ type: 'object', additionalProperties: true })
+
+/** Render one validated value as the single model-facing text block. */
+function render(_args, value) {
+  return [{ type: 'text', text: JSON.stringify(value) }]
+}
+
+/** Assemble one ToolDefinition. */
+function tool(name, description, parameters, execute, options = {}) {
+  return {
+    name,
+    description,
+    parameters,
+    output: { schema: ANY_OBJECT, render },
+    execute,
+    ...options,
+  }
+}
+
+/** Validate a string argument without depending on the older schema helpers. */
+function requireString(args, field) {
+  const value = args[field]
+  if (typeof value !== 'string' || value.trim() === '') throw new Error(`${field} must be a non-empty string`)
+  return value
+}
+
+/** Globally unique identity for an aggregate shared between projects and machines. */
+function newId(prefix) {
+  return `${prefix}-${randomUUID()}`
+}
+
+/** A deliberate command is identified by its invocation, not its payload. */
+function commandKey(type, subjectId) {
+  return `c:${type}:${subjectId}:${randomUUID()}`
+}
+
+/**
+ * Register every tool on the mounting scope.
+ * @param ctx - host context (needs `tools`).
+ * @param api - bus access object owned by index.js.
+ */
+export function registerTools(ctx, api) {
+  const registered = []
+  /** Record the definition name on its way to the registry. */
+  const register = definition => {
+    registered.push(definition.name)
+    ctx.tools.register(definition)
+  }
+  const actorOf = (exec) => {
+    const agent = exec?.agent
+    return {
+      sessionId: agent?.session?.id ?? null,
+      agentId: agent?.id ?? null,
+      cwd: agent?.session?.header?.cwd ?? api.config.cwd,
+    }
+  }
+
+  register(tool(
+    'wb_issue_create',
+    'Create a workbench issue: the durable requirement card every agent and human can comment on. '
+      + 'Returns the issue id. Use it when the request outlives one turn.',
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        title: { type: 'string', description: 'One-line requirement title.' },
+        body: { type: 'string', description: 'Full requirement text, Markdown allowed.' },
+        labels: { type: 'array', items: { type: 'string' }, description: 'Free-form labels.' },
+        assignee: { type: 'string', description: 'Preset or agent name expected to own it.' },
+        workspace: {
+          type: 'string',
+          description: 'Project (workspace id) for the issue. Defaults to the workspace of the calling session cwd.',
+        },
+        mainSessionId: {
+          type: 'string',
+          description: 'Session that should receive comments and state changes. Defaults to the calling session.',
+        },
+      },
+      required: ['title'],
+    },
+    async (args, exec) => {
+      const actor = actorOf(exec)
+      const issueId = newId('issue')
+      const event = await api.emit({
+        source: 'tool',
+        type: 'issue.created',
+        dedupeKey: commandKey('issue.created', issueId),
+        partition: `issue:${issueId}`,
+        subject: { kind: 'issue', id: issueId },
+        payload: {
+          issueId,
+          title: requireString(args, 'title'),
+          body: args.body ?? '',
+          labels: args.labels ?? [],
+          assignee: args.assignee,
+          mainSessionId: args.mainSessionId ?? actor.sessionId ?? undefined,
+          by: actor.sessionId,
+          bySessionId: actor.sessionId ?? undefined,
+          cwd: actor.cwd,
+          ...(typeof args.workspace === 'string' && args.workspace !== ''
+            ? api.describeWorkspaceById(args.workspace)
+            : api.describeWorkspace(actor.cwd)),
+        },
+      })
+      await api.pumpNow()
+      return { issueId, eventId: event.event.id, state: api.getIssue(issueId)?.state ?? 'pool' }
+    },
+    { isConcurrencySafe: () => true, presentCall: args => ({ card: 'generic', title: 'Create issue', kind: 'write', rawInput: args.title }) },
+  ))
+
+  register(tool(
+    'wb_issue_assign',
+    'Assign a requirement to an agent (a preset name). The requirement leaves the pool and waits in '
+      + 'ready until that agent has a free slot; then it starts in its own session.',
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        issueId: { type: 'string', description: 'Requirement id.' },
+        assignee: { type: 'string', description: 'Agent/preset name that will own the requirement.' },
+      },
+      required: ['issueId', 'assignee'],
+    },
+    async (args, exec) => {
+      const actor = actorOf(exec)
+      const issue = await api.assignIssue({
+        issueId: requireString(args, 'issueId'),
+        assignee: requireString(args, 'assignee'),
+        by: actor.sessionId,
+      })
+      return { issueId: issue.id, state: issue.state, assignee: issue.assignee }
+    },
+    { isConcurrencySafe: () => true, presentCall: args => ({ card: 'generic', title: 'Assign requirement', kind: 'write', rawInput: args.assignee }) },
+  ))
+
+  register(tool(
+    'wb_issue_submit',
+    'Submit the requirement you own for human acceptance. Use it when the work (including any test '
+      + 'round) is done; the requirement moves to awaiting acceptance.',
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        issueId: { type: 'string', description: 'Requirement id.' },
+        summary: { type: 'string', description: 'What was done, for the reviewer.' },
+      },
+      required: ['issueId'],
+    },
+    async (args, exec) => {
+      const actor = actorOf(exec)
+      const issueId = requireString(args, 'issueId')
+      const event = await api.emit({
+        source: 'tool',
+        type: 'issue.submitted',
+        dedupeKey: commandKey('issue.submitted', issueId),
+        partition: `issue:${issueId}`,
+        subject: { kind: 'issue', id: issueId },
+        payload: { issueId, by: actor.sessionId, bySessionId: actor.sessionId ?? undefined, summary: args.summary },
+      })
+      await api.pumpNow()
+      return { issueId, state: api.getIssue(issueId)?.state ?? 'unknown', eventId: event.event.id }
+    },
+    { isConcurrencySafe: () => true, presentCall: args => ({ card: 'generic', title: 'Submit requirement', kind: 'write', rawInput: args.issueId }) },
+  ))
+
+  register(tool(
+    'wb_issue_review',
+    'Accept or reject a submitted requirement. Acceptance finishes it; rejection sends it back to '
+      + 'in progress with a comment explaining what is missing.',
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        issueId: { type: 'string', description: 'Requirement id.' },
+        verdict: { type: 'string', enum: ['accept', 'reject'], description: 'accept moves to accepted; reject reopens the work.' },
+        body: { type: 'string', description: 'Review note recorded as a comment.' },
+      },
+      required: ['issueId', 'verdict'],
+    },
+    async (args, exec) => {
+      const actor = actorOf(exec)
+      const issueId = requireString(args, 'issueId')
+      if (typeof args.body === 'string' && args.body.trim() !== '') {
+        await api.addComment({ issueId, body: args.body.trim(), actor: actor.sessionId ?? api.humanActor })
+        await api.pumpNow()
+      }
+      const issue = await api.reviewIssue({ issueId, verdict: args.verdict, by: actor.sessionId ?? api.humanActor })
+      return { issueId, state: issue.state, acceptedBy: issue.acceptedBy ?? null }
+    },
+    { isConcurrencySafe: () => true, presentCall: args => ({ card: 'generic', title: 'Review requirement', kind: 'write', rawInput: args.verdict }) },
+  ))
+
+  register(tool(
+    'wb_issue_block',
+    'Mark a requirement blocked and say why. The owner is woken with the reason; '
+      + 'work on it waits until someone unblocks it.',
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        issueId: { type: 'string', description: 'Requirement id.' },
+        reason: { type: 'string', description: 'What is blocking it, and what would unblock it.' },
+      },
+      required: ['issueId', 'reason'],
+    },
+    async (args, exec) => {
+      const actor = actorOf(exec)
+      const issueId = requireString(args, 'issueId')
+      const reason = requireString(args, 'reason')
+      const event = await api.emit({
+        source: 'tool',
+        type: 'issue.blocked',
+        dedupeKey: commandKey('issue.blocked', issueId),
+        partition: `issue:${issueId}`,
+        subject: { kind: 'issue', id: issueId },
+        payload: { issueId, reason, by: actor.sessionId, bySessionId: actor.sessionId ?? undefined, summary: `需求受阻：${reason}` },
+      })
+      await api.pumpNow()
+      return { issueId, state: api.getIssue(issueId)?.state ?? 'blocked', eventId: event.event.id }
+    },
+    { isConcurrencySafe: () => true, presentCall: args => ({ card: 'generic', title: 'Block requirement', kind: 'write', rawInput: args.reason }) },
+  ))
+
+  register(tool(
+    'wb_issue_unblock',
+    'Clear a block so the requirement goes back to where it stopped (in progress, or the queue).',
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        issueId: { type: 'string', description: 'Requirement id.' },
+        note: { type: 'string', description: 'What changed, for the comment stream.' },
+      },
+      required: ['issueId'],
+    },
+    async (args, exec) => {
+      const actor = actorOf(exec)
+      const issueId = requireString(args, 'issueId')
+      const event = await api.emit({
+        source: 'tool',
+        type: 'issue.unblocked',
+        dedupeKey: commandKey('issue.unblocked', issueId),
+        partition: `issue:${issueId}`,
+        subject: { kind: 'issue', id: issueId },
+        payload: { issueId, note: args.note, by: actor.sessionId, bySessionId: actor.sessionId ?? undefined, summary: '需求已解除阻塞' },
+      })
+      await api.pumpNow()
+      return { issueId, state: api.getIssue(issueId)?.state, eventId: event.event.id }
+    },
+    { isConcurrencySafe: () => true },
+  ))
+
+  register(tool(
+    'wb_issue_comment',
+    'Append one comment to a workbench issue, optionally moving its state or labels. '
+      + 'Comments are append-only and shared by humans and agents.',
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        issueId: { type: 'string', description: 'Target issue id.' },
+        body: { type: 'string', description: 'Comment text.' },
+        state: { type: 'string', enum: ['open', 'in_progress', 'blocked', 'done', 'closed'], description: 'New state when the comment changes it.' },
+        labels: { type: 'array', items: { type: 'string' }, description: 'Replacement label set when present.' },
+        assignee: { type: 'string', description: 'New assignee when present.' },
+        phase: { type: 'string', enum: ['dev', 'test'], description: 'Set the working stage while the requirement is in progress.' },
+      },
+      required: ['issueId', 'body'],
+    },
+    async (args, exec) => {
+      const actor = actorOf(exec)
+      const issueId = requireString(args, 'issueId')
+      const issue = api.getIssue(issueId)
+      if (issue === undefined) throw new Error(`no such issue: ${issueId}`)
+      const comment = { id: newId('c'), actor: actor.sessionId ?? api.humanActor, body: requireString(args, 'body') }
+      const event = await api.emit({
+        source: 'tool',
+        type: 'issue.commented',
+        dedupeKey: commandKey('issue.commented', issueId),
+        // `phase` rides on the comment so an agent can move itself from dev to
+        // test without a second tool and a second wake.
+        partition: `issue:${issueId}`,
+        subject: { kind: 'issue', id: issueId },
+        payload: {
+          issueId,
+          comment,
+          state: args.state,
+          labels: args.labels,
+          assignee: args.assignee,
+          phase: args.phase,
+          bySessionId: actor.sessionId ?? undefined,
+        },
+      })
+      await api.pumpNow()
+      return { issueId, commentId: comment.id, eventId: event.event.id, state: api.getIssue(issueId)?.state }
+    },
+    { presentCall: args => ({ card: 'generic', title: 'Comment on issue', kind: 'write', rawInput: args.issueId }) },
+  ))
+
+  register(tool(
+    'wb_issue_get',
+    'Read one workbench issue: metadata, state, and the most recent comments (oldest first).',
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        issueId: { type: 'string', description: 'Issue id.' },
+        commentLimit: { type: 'integer', description: 'How many trailing comments to include; defaults to 20.' },
+      },
+      required: ['issueId'],
+    },
+    async (args) => {
+      const issueId = requireString(args, 'issueId')
+      const issue = api.getIssue(issueId)
+      if (issue === undefined) throw new Error(`no such issue: ${issueId}`)
+      const limit = Number.isInteger(args.commentLimit) && args.commentLimit > 0 ? args.commentLimit : 20
+      return {
+        issue: {
+          id: issue.id,
+          title: issue.title,
+          body: issue.body,
+          state: issue.state,
+          labels: issue.labels,
+          assignee: issue.assignee,
+          mainSessionId: issue.mainSessionId,
+          tasks: issue.tasks,
+          createdAt: issue.createdAt,
+          updatedAt: issue.updatedAt,
+        },
+        comments: issue.comments.slice(Math.max(0, issue.comments.length - limit)),
+        commentCount: issue.comments.length,
+      }
+    },
+    { isConcurrencySafe: () => true, presentCall: () => ({ card: 'generic', title: 'Read issue', kind: 'read' }) },
+  ))
+
+  register(tool(
+    'wb_issue_list',
+    'List workbench issues, newest activity first. Filter by project, state or label.',
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        state: { type: 'string', enum: ['open', 'in_progress', 'blocked', 'done', 'closed'] },
+        label: { type: 'string' },
+        workspace: { type: 'string', description: 'Project (workspace id) to list; omit for every project.' },
+        limit: { type: 'integer', description: 'Page size, default 20, max 100.' },
+      },
+    },
+    async (args) => {
+      const limit = Number.isInteger(args.limit) ? Math.min(Math.max(args.limit, 1), 100) : 20
+      const items = api.listIssues({ state: args.state, label: args.label, workspace: args.workspace, limit })
+      return {
+        count: items.length,
+        items: items.map(issue => ({
+          id: issue.id,
+          title: issue.title,
+          state: issue.state,
+          labels: issue.labels,
+          comments: issue.comments.length,
+          updatedAt: issue.updatedAt,
+        })),
+      }
+    },
+    { isConcurrencySafe: () => true, presentCall: () => ({ card: 'generic', title: 'List issues', kind: 'read' }) },
+  ))
+
+  register(tool(
+    'wb_task_dispatch',
+    'Dispatch one task: a single run for one agent. Reuse an existing session or open a fresh one; '
+      + 'the wake path is decided on the bus, not here.',
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        prompt: { type: 'string', description: 'What the worker must do.' },
+        issueId: { type: 'string', description: 'Issue this task belongs to, when any.' },
+        mode: { type: 'string', enum: ['reuse', 'fresh'], description: 'reuse (default) continues a session; fresh opens one.' },
+        sessionId: { type: 'string', description: 'Session to reuse; defaults to the issue main session, then the caller.' },
+        preset: { type: 'string', description: 'Agent preset for a fresh session.' },
+      },
+      required: ['prompt'],
+    },
+    async (args, exec) => {
+      const actor = actorOf(exec)
+      const mode = args.mode === 'fresh' ? 'fresh' : 'reuse'
+      const issue = args.issueId === undefined ? undefined : api.getIssue(requireString(args, 'issueId'))
+      const sessionId = args.sessionId ?? issue?.mainSessionId ?? actor.sessionId ?? undefined
+      return api.dispatchTask({
+        issueId: args.issueId,
+        prompt: requireString(args, 'prompt'),
+        preset: args.preset,
+        mode,
+        sessionId,
+        initiator: { sessionId: actor.sessionId, agentId: actor.agentId },
+        bySessionId: actor.sessionId ?? undefined,
+      })
+    },
+    { presentCall: args => ({ card: 'generic', title: 'Dispatch task', kind: 'write', rawInput: args.prompt }) },
+  ))
+
+  register(tool(
+    'wb_task_complete',
+    'Close a dispatched task with a summary. Completion returns to the session that dispatched it.',
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        taskId: { type: 'string', description: 'Task id returned by wb_task_dispatch.' },
+        summary: { type: 'string', description: 'One-paragraph outcome.' },
+        status: { type: 'string', enum: ['done', 'failed'], description: 'Defaults to done.' },
+        notify: { type: 'boolean', description: 'Whether the dispatcher should be woken; defaults to true.' },
+      },
+      required: ['taskId', 'summary'],
+    },
+    async (args, exec) => {
+      const actor = actorOf(exec)
+      const taskId = requireString(args, 'taskId')
+      const task = api.getTask(taskId)
+      if (task === undefined) throw new Error(`no such task: ${taskId}`)
+      const failed = args.status === 'failed'
+      const event = await api.emit({
+        source: 'tool',
+        type: failed ? 'task.failed' : 'task.completed',
+        partition: `task:${taskId}`,
+        subject: { kind: 'task', id: taskId },
+        payload: {
+          taskId,
+          issueId: task.issueId,
+          summary: args.summary ?? '',
+          notify: args.notify !== false,
+          bySessionId: actor.sessionId ?? undefined,
+        },
+      })
+      await api.pumpNow()
+      return { taskId, eventId: event.event.id, state: api.getTask(taskId)?.state }
+    },
+    { presentCall: args => ({ card: 'generic', title: 'Complete task', kind: 'write', rawInput: args.taskId }) },
+  ))
+
+  register(tool(
+    'wb_bus_emit',
+    'Append one raw event to the workbench bus. The bus decides afterwards whether anyone is woken.',
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        type: { type: 'string', description: 'Event type, e.g. external.received or issue.commented.' },
+        partition: { type: 'string', description: 'Ordering key; events in one partition stay in order.' },
+        source: { type: 'string', description: 'Producer label; defaults to tool.' },
+        payload: { type: 'object', additionalProperties: true, description: 'Event body.' },
+        subject: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            kind: { type: 'string', enum: ['issue', 'task', 'session', 'external'] },
+            id: { type: 'string' },
+          },
+          required: ['kind', 'id'],
+        },
+        dedupeKey: { type: 'string', description: 'Idempotency key; a repeat key is a no-op.' },
+        causationId: { type: 'string', description: 'Event id that caused this one; the bus derives depth from it.' },
+      },
+      required: ['type', 'partition'],
+    },
+    async (args, exec) => {
+      const actor = actorOf(exec)
+      const event = await api.emit({
+        source: args.source ?? 'tool',
+        type: requireString(args, 'type'),
+        partition: requireString(args, 'partition'),
+        subject: args.subject,
+        payload: { ...(args.payload ?? {}), bySessionId: actor.sessionId ?? undefined },
+        dedupeKey: args.dedupeKey,
+        causationId: args.causationId,
+      })
+      await api.pumpNow()
+      return { eventId: event.event.id, seq: event.event.seq, duplicate: event.duplicate, depth: event.event.depth }
+    },
+    { presentCall: args => ({ card: 'generic', title: 'Emit bus event', kind: 'write', rawInput: args.type }) },
+  ))
+
+  register(tool(
+    'wb_bus_tail',
+    'Inspect the workbench bus: recent wake decisions, dead letters, and the newest events.',
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        limit: { type: 'integer', description: 'How many decisions and events to return; default 20.' },
+        includeSuppressed: { type: 'boolean', description: 'Include wakes that a gate suppressed.' },
+      },
+    },
+    async (args) => {
+      const limit = Number.isInteger(args.limit) ? Math.min(Math.max(args.limit, 1), 200) : 20
+      return {
+        decisions: api.listDecisions({ includeSuppressed: args.includeSuppressed === true, limit }),
+        deadLetters: api.deadLetters().slice(-limit),
+        status: api.status(),
+      }
+    },
+    { isConcurrencySafe: () => true, presentCall: () => ({ card: 'generic', title: 'Bus tail', kind: 'read' }) },
+  ))
+
+  register(tool(
+    'wb_bot_list',
+    'List the named bots this workbench knows: id, name, prompt, model, and the tool policy each one carries.',
+    { type: 'object', additionalProperties: false, properties: {} },
+    async () => ({
+      bots: api.listRoles().map(role => ({
+        id: role.id,
+        name: role.name,
+        avatar: role.avatar ?? '',
+        model: role.model,
+        prompt: role.prompt,
+        allow: role.allow,
+        deny: role.deny,
+        load: role.load,
+      })),
+    }),
+    { isConcurrencySafe: () => true, presentCall: () => ({ card: 'generic', title: 'Bots', kind: 'read' }) },
+  ))
+
+  register(tool(
+    'wb_bot_save',
+    'Create or replace a named bot. `allow` keeps only those tools, `deny` removes them; use one or the other.',
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        id: { type: 'string', description: 'Bot id, e.g. dev / test / lead.' },
+        name: { type: 'string', description: 'Display name; defaults to the id.' },
+        avatar: { type: 'string', description: 'One emoji or one character shown in compact places; empty uses the first character of the name.' },
+        prompt: { type: 'string', description: 'Bot prompt, prepended to every wake of a bound session.' },
+        model: { type: 'string', description: 'Optional provider/model for sessions created for this bot.' },
+        allow: { type: 'array', items: { type: 'string' }, description: 'Keep only these global tools.' },
+        deny: { type: 'array', items: { type: 'string' }, description: 'Remove these global tools.' },
+        load: { type: 'number', description: 'How many requirements this agent may run at once; default 1.' },
+      },
+      required: ['id'],
+    },
+    async (args) => {
+      const role = api.saveRole({
+        id: requireString(args, 'id'),
+        name: args.name,
+        avatar: args.avatar,
+        prompt: args.prompt,
+        model: args.model,
+        allow: args.allow,
+        deny: args.deny,
+        load: args.load,
+      })
+      await api.pumpNow()
+      return { botId: role.id, name: role.name, avatar: role.avatar, allow: role.allow, deny: role.deny, load: role.load }
+    },
+    { presentCall: args => ({ card: 'generic', title: 'Save bot', kind: 'write', rawInput: args.id }) },
+  ))
+
+  register(tool(
+    'wb_bot_bind',
+    'Bind a session to a bot (or clear it). Check `applied`: `failed` means the policy could not be applied and the binding may already be saved; `no-agent` means it was not applied because the session is unavailable. '
+      + 'Baton attempts the policy before its own wakes and does not wake on failure; sessions operated independently are not guaranteed to be restricted. The prompt is prepended on Baton wakes.',
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        sessionId: { type: 'string', description: 'Target session / agent id.' },
+        botId: { type: 'string', description: 'Bot id; omit or empty to clear the binding.' },
+      },
+      required: ['sessionId'],
+    },
+    async (args) => {
+      const sessionId = requireString(args, 'sessionId')
+      api.bindRole(sessionId, args.botId)
+      const applied = api.applyRolePolicy(sessionId)
+      await api.pumpNow()
+      return { sessionId, botId: api.roleOf(sessionId), applied }
+    },
+    { presentCall: args => ({ card: 'generic', title: 'Bind bot', kind: 'write', rawInput: args.sessionId }) },
+  ))
+
+  return registered
+}

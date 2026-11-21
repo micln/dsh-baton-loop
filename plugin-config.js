@@ -1,0 +1,85 @@
+/**
+ * Plugin configuration: every knob's default, and the normalization that
+ * coerces bad values instead of crashing a host.
+ *
+ * Extracted from index.js; behaviour is unchanged.
+ */
+
+/** Defaults for every configured knob. */
+export const DEFAULTS = Object.freeze({
+  maxDepth: 3,
+  maxConcurrentWakes: 3,
+  perIssueWakeBudget: 20,
+  quietHours: Object.freeze([]),
+  cwd: undefined,
+  rulesSeed: Object.freeze([]),
+  auditEvents: false,
+  retryDelayMs: 2_000,
+  /** Upper bound on waiting for a wake to settle before the flush. */
+  wakeFlushTimeoutMs: 2_000,
+  factoryRetry: Object.freeze({ attempts: 40, delayMs: 250 }),
+  ingress: Object.freeze({ github: undefined, generic: undefined }),
+  notify: Object.freeze({ outbound: Object.freeze([]) }),
+  agentDefaults: Object.freeze({}),
+  /**
+   * Preset a wake session is composed from. A session created without one gets
+   * no composition at all — only globally registered tools — so the agent could
+   * not even write a file. `standard` is the full coding preset.
+   */
+  wakePreset: 'standard',
+  /** How long the boot waits before attaching already-started sessions to Workspaces. */
+  workspaceReconcileDelayMs: 20_000,
+  /** How often live sessions are re-checked for missing workspace membership (0 = off). */
+  workspaceSyncMs: 60_000,
+  /** Attachments written per sweep; a busy machine may owe hundreds. */
+  workspaceSyncBatch: 40,
+  /**
+   * Opt-in development mode: the panel grows a "Restart DSH" button that
+   * relaunches this process so host-half edits load. Off by default — a normal
+   * instance must not offer to kill itself.
+   */
+  devMode: false,
+  /**
+   * A requirement in progress whose follower session died must not stay
+   * "in progress" forever: it holds a concurrency slot while nothing works on
+   * it. Each cooldown window the plugin re-wakes that requirement; after
+   * `reliveLimit` tries it blocks the requirement so a human sees it.
+   */
+  reliveCooldownMs: 60_000,
+  reliveLimit: 3,
+  /**
+   * Heartbeat that pumps stalled work: nothing else would create an event once
+   * every requirement sat still. 0 disables it. Editable in the panel's
+   * settings tab; `restartSweep()` re-arms the timer when it changes.
+   */
+  reliveSweepMs: 30_000,
+  // How many requirements one agent may run at once; ready ones queue behind.
+  agentLoadDefault: 3,
+  agentLoad: Object.freeze({}),
+})
+
+/** Fill defaults and coerce obviously wrong values instead of crashing a host. */
+export function normalizeConfig(raw) {
+  const config = raw ?? {}
+  const positive = (value, fallback) => (Number.isInteger(value) && value > 0 ? value : fallback)
+  return {
+    ...DEFAULTS,
+    ...config,
+    maxDepth: positive(config.maxDepth, DEFAULTS.maxDepth),
+    agentLoadDefault: positive(config.agentLoadDefault, DEFAULTS.agentLoadDefault),
+    reliveCooldownMs: Number.isInteger(config.reliveCooldownMs) && config.reliveCooldownMs >= 0
+      ? config.reliveCooldownMs
+      : DEFAULTS.reliveCooldownMs,
+    reliveLimit: positive(config.reliveLimit, DEFAULTS.reliveLimit),
+    reliveSweepMs: Number.isInteger(config.reliveSweepMs) && config.reliveSweepMs >= 0
+      ? config.reliveSweepMs
+      : DEFAULTS.reliveSweepMs,
+    agentLoad: config.agentLoad !== null && typeof config.agentLoad === 'object' ? { ...config.agentLoad } : {}, 
+    maxConcurrentWakes: positive(config.maxConcurrentWakes, DEFAULTS.maxConcurrentWakes),
+    perIssueWakeBudget: positive(config.perIssueWakeBudget, DEFAULTS.perIssueWakeBudget),
+    quietHours: Array.isArray(config.quietHours) ? config.quietHours : [],
+    rulesSeed: Array.isArray(config.rulesSeed) ? config.rulesSeed : [],
+    ingress: { ...DEFAULTS.ingress, ...(config.ingress ?? {}) },
+    notify: { ...DEFAULTS.notify, ...(config.notify ?? {}) },
+  }
+}

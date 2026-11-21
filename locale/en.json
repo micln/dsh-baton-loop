@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Baton Loop · Workbench",
+    "description": "Hand a requirement to an agent, then take it back for acceptance: a durable event bus with explicit wake decisions."
+  }
+}
