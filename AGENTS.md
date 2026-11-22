@@ -11,7 +11,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 
 | 文件 | 内容 |
 |---|---|
-| [`docs/HANDOFF-2026-11-21-file-size-split.md`](docs/HANDOFF-2026-11-21-file-size-split.md) | 最新：单文件行数限制、测试文件与 `index.js` 拆分结果；**跟进记录**（2026-11-22）：chunk 热更新实测结论（`client.js` 不拆）、`AGENTS.md` 瘦身、git 基线、`dispatch`/`pump` 不抽的理由 |
+| [`docs/HANDOFF-2026-11-21-file-size-split.md`](docs/HANDOFF-2026-11-21-file-size-split.md) | 最新：单文件行数限制、测试文件与 `index.js` 拆分结果；**跟进记录**（2026-11-22）：chunk 热更新实测结论（逻辑块不拆）、纯数据块拆到 `client.dicts.js`/`client.styles.js`（4792 行）、`AGENTS.md` 瘦身、git 基线、`dispatch`/`pump` 不抽的理由 |
 | [`docs/HANDOFF-2026-11-21-project-storage.md`](docs/HANDOFF-2026-11-21-project-storage.md) | 项目存储交接（§3–§5 的“尚未迁移/不可默认启动”已过时：见上文「存储位置与改名」的 2026-11-21 迁移与默认启动说明）：项目级存储需求、方案、未完成代码、迁移阻点及验证状态 |
 | [`docs/HANDOFF-2026-11-21.md`](docs/HANDOFF-2026-11-21.md) | 较早的插件开发和历史验证记录；与最新交接冲突时以后者为准 |
 
@@ -20,6 +20,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 | 文件 | 内容 |
 |---|---|
 | [`docs/PANEL-CLIENT.md`](docs/PANEL-CLIENT.md) | 面板（`client.js`）的结构与 UI 约定：布局、CSS 类、字号 token、持久化键、Markdown 渲染器、项目切换、搜索与快捷键。改 UI 前必读 |
+| [`docs/VALIDATION.md`](docs/VALIDATION.md) | 验证状态与证据（真实宿主冒烟、真实模型端到端、三态建需求、重启按钮）；结论按日期看，未验证项在文末 |
 
 规则：交接文档一律放本目录 `docs/`，命名 `HANDOFF-<YYYY-MM-DD>.md`，并在上表加一行索引；**不要写进 `/tmp`**（下次找不到）。进度类和一次性结论写这里，稳定约定写下面的「硬约束」与「需求旅程」。**本文件必须留在 65536 字节以内**：它是每次会话的注入预算，超了尾部会被静默截断（2026-11-21 实测 68345 字节被截到 65135，`命令` 之后的章节全丢）。体积大的专题拆到 `docs/` 并在上面两张表建索引。
 
@@ -64,9 +65,9 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 
 ## 硬约束（踩过就知道）
 
-0. **单文件行数限制**：>600 行警告，>800 行失败（`size-limit.test.js`，随 `npm test` 运行）。历史超标文件（目前只剩 `client.js`）登记在该测试的 `LEGACY` 里，只许减不许增；降到 800 以内必须从 `LEGACY` 删除。新逻辑放新模块，不要往大文件里堆。**`client.js` 已实测不拆**：宿主只支持兄弟 chunk（`client.<名>.js` + `require.async`），但热更新只按主文件 `{mtimeMs,ctimeMs,size}` 算 rev，**只改 chunk 不触发 rebuilt、同 rev 的 chunk 字节还会被服务端冻结**，必须 touch 主文件才生效（2026-11-22 隔离实例 + 无头 Chrome 实测）。拆的代价是唯一的开发热更新通道 + `core` 变异步 + 每个 chunk 都要进 `files`，收益只有行数，所以维持单文件。证据与备选方案见 `docs/HANDOFF-2026-11-21-file-size-split.md` 的「跟进记录」。
+0. **单文件行数限制**：>600 行警告，>800 行失败（`size-limit.test.js`，随 `npm test` 运行）。历史超标文件（目前只剩 `client.js`）登记在该测试的 `LEGACY` 里。`LEGACY` 是**一次性的额度**而不是永久的宽容：它只在**当次改动的负责人收尾时**、按工作区的最终行数上调一次，并在 `size-limit.test.js` 的注释里写清这次增长买到了什么；不许为了「以后可能要用」预留，也不要替别的会话上调（并行会话各自的增量由各自负责）。文件降到 800 以内必须从 `LEGACY` 删除。**多人并行同一文件时**，`LEGACY` 与实际行数的差额会被后一个人再冲破，所以收尾前先 `wc -l client.js` 对齐、只由最后一个改动者定值。新逻辑放新模块，不要往大文件里堆。**纯数据块可放包内 chunk（2026-11-22 起）**：`client.dicts.js`（en/zh 字典）与 `client.styles.js`（CSS）已用 `require.async('./client.<名>.js')` 移出主 bundle，`client.js` 从 5418 降到 4792 行。热更新代价不变：宿主只按主文件 `{mtimeMs,ctimeMs,size}` 算 rev，**只改 chunk 不触发 rebuilt、同 rev 的 chunk 字节还会被服务端冻结**，必须 `touch client.js` 才生效（代价 = 该插件前端状态重置）。因此 chunk 只放纯数据（无 React、无状态、不进 `core`）；`core` 必须保持同步可构造，chunk 导出不得挂到 `core` 上，测试直接读 chunk（`client-chunks.mjs`）。chunk 加载失败只 `ctx.logger?.warn` 并降级（空字典 / 无样式），不许抛穿 `apply`；每个 chunk 都要进 `files`——路由按主文件同目录读盘，不需要 `exports` 条目。证据见 `docs/HANDOFF-2026-11-21-file-size-split.md` 的「跟进记录」3 与「跟进记录」6。
 1. **入口永不直接唤醒。** `handleIngress` 只归一化成事件并 append；唤醒只发生在 `dispatch` 里。
-2. **每次写事件都带 `bySessionId`。** 少了它，自触发闸门（`event.sourceSessionId ?? payload.bySessionId`）认不出「自己发的」，issue 创建会唤醒创建者自己。这是实际踩到的 bug。
+2. **每次写事件都带 `bySessionId`。** 少了它，自触发闸门（`event.sourceSessionId ?? payload.bySessionId`）认不出「自己发的」，issue 创建会唤醒创建者自己。这是实际踩到的 bug。**按会话调用的命令 API（`addComment` / `reviewIssue` / `dispatchTask` / `completeTask`）要把它透传下去，不能只在工具里手写 `emit` 时记得**：`wb_issue_review` 曾漏传，会话打回自己时被自己的批注和验收各唤醒一轮（`plugin-roles-wake.test.js` 的「a review written by the owning session does not wake itself」钉死；面板路径不带 session，继续唤醒 lead 是预期）。
 3. **读取状态前确保在途写入完成。** 旧实现曾以 `await runtime.store.flush()` 等待异步投影写入；项目存储集成须以状态文件为事实源，不得回放共享事件重建状态。
 4. **`pumpNow()` 是排空循环**，不能只 await 一次 `pumpPromise`：boot 阶段可能残留旧 promise，导致新事件永不被处理。
 5. **去重用预检查，不用 catch。** `inbox` 对重复 id 是抛错（`message "<id>" is already pending`），抛错会污染失败计数；唤醒前先用 `wake:<messageId>` 元数据判重。
@@ -99,12 +100,21 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 
 23. **验收通过不唤醒会话。** `reviewIssue(accept)` 曾给事件带 `wake: {mode:'reuse', sessionId: leadSessionId}`：dispatch 先按 L-target resume 起已退休的跟进会话，紧接着 `retirement.settle` 又把它 dispose——用户看到的就是「验收通过后会话又跑起来了」，实际那一轮被中途掐掉、没有任何可做的事（没有 `wb_issue_close`，结束需求只能由人操作）。现在 `commands-api.js` 只为 reject 带 `wake`，`policy.js` 对 `issue.reviewed` + `accept` 兜底返回 `mode: none`（`reason: 'acceptance ends the work'`）。**reject 必须继续唤醒**，那是继续改的唯一入口。`plugin-retire.test.js` 的「accepting a requirement ends its follow-up session」断言 `lastWake` 不变。
 
+24. **`preset` 是「宿主预设 id 或机器人 id」，校验必须在写事件之前。** `wb_task_dispatch({preset})` 曾只当宿主预设：填成机器人 id（`dev`）时 `mountPreset` 报 `Unknown agent preset: dev`，会话照样建出来——没有 `bash`/`write`、没有工作区归属，还留下一条死信，`task.recovery` 接着反复唤醒这个残废会话。现在 `commands-api.js` 的 `dispatchTask`：机器人 id 优先于同名 preset（同 `startIssue`）；机器人分支把 `preset` 换成 `undefined`（会话走 `knob(issue,'wakePreset') ?? config.wakePreset`），并对新建的 `session-wb-*` 调 `bindRole`，让提示词与 allow/deny 生效；既不是机器人、也不在 `agentPresets.list()` 里时**在 `emit` 之前抛错**（不建会话、不发事件、不留死信），错误里列出可用 preset 与机器人 id；`agentPresets.list()` 不可用（headless/裁剪，`index.js` 的 `hostPresetIds()` 返回 `null`）时跳过校验，别让能力探测失败变成新故障。`mode:'reuse'` 不看也不改 `preset`：那是别人已经开着的会话，不改它的工具面。`wake.js` 用 `roleOf(sessionId)` 取绑定（不是 `roleOf('')`），fresh 会话的 id 必须在构造唤醒消息**之前**算出来，机器人的提示词才会拼进消息里（去重按消息内容逐字比较）。`dispatch-preset.test.js` 钉死这四条。
+
+25. **Remote 方法返回的对象里不许有未 await 的 Promise**（网关只解顶层，其余序列化成 `{}`）：`closeIssue` 曾因此让「结束需求」后列表行不消失（面板在 `.baton/issues/<id>.json` 落盘前重扫）；照 `unblockIssue` 写，`service.test.js` 钉死。
+26. **启动失败不能每轮重建会话。** `pumpQueues()` 曾无条件 `await startIssue()`：一次 pump 的多个 pass（`PUMP_PASSES`）加每 30s 心跳都重试，预设写错时每一轮都「建会话→挂预设失败→回滚 dispose」，工作区与日志被刷满，而用户只看到一行全局错误（2026-11-22 issue-9c19bd3c 记录）。规则：失败写 `meta/start:<id>`（attempts/nextStartAt），重试有指数退避，预算用尽自动 blocked 并写明原因；`attempted` 集合必须在 `pump()` 里创建并传给每个 pass，别用默认参数（每个调用点会各拿一个空 Set）。`plugin-start-retry.test.js` 钉死。
 ## 会话结束后的存活检测（liveness）
 
 - `in_progress` 只是工作流状态（占一个并发槽），**不代表会话还活着**。会话跑完/崩掉后必须有人检查，否则需求永远「进行中」且槽位永不释放（用户 2026-11-21 报的「假进行中」）。
-- `pump()` 收尾检查停滞的进行中需求和已派发子任务：有可靠会话 ID 时只在原会话续跑，已排队消息优先唤醒；会话或预设不可用、绑定不明时不能猜测或换新会话。按 `reliveCooldownMs` 冷却，受 `reliveLimit` 限制；具体诊断写入 `runtime.status.lastRelive` / `lastTaskRecovery`，但尚未在面板显示。子任务新派发时持久化原会话 ID；旧记录没有可靠关联时需人工处理。待处理消息的唤醒结果不明后，不自动重复尝试，需人工检查。
+- `pump()` 收尾检查停滞的进行中需求和已派发子任务：有可靠会话 ID 时只在原会话续跑，已排队消息优先唤醒；会话或预设不可用、绑定不明时不能猜测或换新会话。按 `reliveCooldownMs` 冷却，受 `reliveLimit` 限制；需求侧的诊断写入 `runtime.status.lastRelive`，子任务侧写 `lastTaskRecovery`，面板目前不显示这两个字段（需求达上限时改由 blocked 状态与原因呈现）。子任务新派发时持久化原会话 ID；旧记录没有可靠关联时需人工处理。待处理消息的唤醒结果不明后，不自动重复尝试，需人工检查。
 - **心跳**：停滞的需求自己不会产生事件，所以 `apply()` 里按 `config.reliveSweepMs`（默认 30s，0 = 关）起一个 `setInterval` → `pumpNow()`（`unref()`，dispose 时 `clearInterval`）。没有它队列/复活只在「恰好有别的流量」时才动。
-- **复活预算**：达到上限后停止自动续跑并记录诊断，不自动把需求改成 blocked；需求仍可能占用并发槽，需人工检查原会话并处理。
+- **复活预算**：需求每自动续跑一次就花掉一格预算，**计数由 `reconcileStalledIssues` 自己写**（`meta` 的 `relive:<id>` = `{attempts, at, eventId}`，eventId 是刚发的那条 `issue.recovery`，`dispatch` 的 `mark.eventId !== event.id` 幂等判断因此不会为同一条事件再记一次）。达到 `reliveLimit` 后需求会被**自动改成 `blocked`**：写 `meta` 的 `gaveUp:true` → 发 `issue.blocked`（`payload.automated:true`，reason「自动续跑已达 N 次，需人工处理」）→ `resumeState` 记为 `in_progress`。`policy.js` 对 `automated` 的 blocked 返回 `mode:'none'`，所以这条事件不会反过来唤醒刚判死的那条会话（人手动 block 仍然会唤醒 owner，`wb_issue_block` 的文案依赖它）。
+  - 停在 `gaveUp` 期间不再唤醒；只有 `issue.unblocked`（清 `blockedAt` 并顶 `updatedAt`）才会重置预算，判断条件是 `issue.blockedAt == null && issue.updatedAt >= gaveUp 时的 at`。**不要**把重置做成无条件（那正是「每分钟唤醒一次」的循环）。子任务侧（`reconcileStalledTasks`）保持旧语义：达上限只记诊断、不改 state。
+  - **唤醒预算（`perIssueWakeBudget`）单独成闸**：dispatch 在唤醒前检查 `budget:<id>`，达到上限后所有自动唤醒（含 `issue.recovery`）都会被当作 `budget` 丢弃。sweep 必须自己先查这个预算并**直接自动 blocked**（reason「唤醒预算已用尽（N 次），需人工处理」），否则 recovery 事件只会白花 relive 次数，最后以「自动续跑已达 N 次」掩盖真因（用户看到「进行中 + 会话空闲」，recovery 一条都没投递）。**人类动作不计预算**：dispatch 只对 `payload.by` / `bySessionId` / `comment.actor` 不是 `human` 的唤醒计数；`assignIssue` / `unblockIssue` 在发事件前把 `budget:<id>` 清零，否则一条预算耗尽的需求永远救不回来。`wake-budget.test.js` 钉死这四条。
+  - **静默时段整段跳过**：`reconcileStalledIssues` 开头用 `inQuietHours(Date.now(), quietRanges)`（`quietRanges` 是 `apply()` 里按 `config.quietHours` 解析好的全局值，不是项目旋钮）直接 return，不 `reuseAgent`、不发 `issue.recovery`、不计数。**不要在静默时段让 sweep 照常发事件、指望 `dispatch` 的闸门去拦**：那样事件仍会按 `attempts` 计数（计数在 sweep 侧），配了 `quietHours` 的实例里一条空闲需求几分钟就会被判「已达 N 次」blocked，而实际一次唤醒都没发生。
+  - **先记停意、再发停止事件**：`gaveUp` 与 `at` 先落盘，然后才 `issue.blocked`；`issue.blocked` 的 `dedupeKey` 是稳定键 `relive-gaveup:<id>:<at>`（不是 `commandKey` 的随机 uuid），所以 emit 失败后下一轮重发会被总线当成重复事件吞掉、不会追加第二条。`gaveUp` 分支在「未 unblocked 且 `issue.blockedAt == null`」时重发停止——否则停在 `in_progress` 既不 block 也不再续跑，正是本需求要消灭的静默卡死。
+  - 回归测试在 `plugin-recovery.test.js`：`the relive budget bounds how often a stuck requirement is woken`（次数上限 + attempts 恰好等于唤醒次数 + blocked 原因 + 自动停止不唤醒）、`quiet hours suspend automatic recovery instead of spending the budget`（静默 3 轮零事件、零计数，窗口关闭后预算完整可用）、`a recorded stop that never reached the bus is sent again instead of stalling`（gaveUp 已记但 block 未落地时重发且只一条）、`unblocking a requirement that spent its relive budget gives it a fresh budget`。写这类用例时**只推进被 mock 的 `Date.now()`，不要去改项目文件里的 `updatedAt`**：`refreshProjects()` 会从磁盘重读并覆盖内存快照，改文件与 sweep 的先后顺序不定，测试会时红时绿。
 - 面板按 `remote.agents()` 的 live 列表显示 `会话在运行` / `会话空闲` / `会话已结束 …<short>`（见 `sessionStatus()`），并提供「结束这条需求」（`closeIssue`）。
 - 教训：`liveSessionIds()` 要同时看 `ctx.agents.list()` 与 `runtime.ownedAgents` 的键——本插件刚 create 的会话在 `list()` 里出现有时间差。
 
@@ -117,6 +127,10 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 - 注册表读法：先 `ctx.get('workspaceRegistry')`（有 `list`），再退回 `ctx.inject` 缓存的 `runtime.workspaceRegistry`；读到 `is closed` 就清缓存重来（scope 会在 app 重新组合时关闭）。
 - `owningWorkspacePath(cwd)`：`realpathSync(cwd)` 与注册表里 `workspace.path` **完全相等**才算归属。**不要顺手把子目录注册成新工作区**：宿主 `attachSession()` 本来就会拒绝（`cannot attach session '…': its cwd resolves to '…'`），而静默扩充用户的工作区列表更糟。
 - `attach(sessionId, cwd)` 幂等：`create` → `sessionIds.includes` → `attachSession`，成功 trace `workspace:attach <id> -> <path>`；失败写 `runtime.status.lastWorkspaceError` + trace，**不再静默 return**。`runtime.disposed` 时不续写（卸载途中的 `create` 返回 `'aborted'`）。
+- `detach(sessionId)` 是回滚用的反向操作：先清 `present` 缓存，再用 `list()` 找 `sessionIds` 含该 id 的工作区（`Array.isArray(item?.sessionIds)` 判断，别用 `??`/真值），有 `detachSession` 才调用；返回 `detached` / `absent` / `unavailable` / `failed`，异常只写 `lastWorkspaceError`，**绝不抛**。
+- **先归组，再挂预设**：`createAgent()` 的顺序是 create → `workspaceSync.attach(sessionId, cwd)` → `mountPreset()`。预设挂载失败时 `discardSession()` 回滚：`ownedAgents.delete` + `retirement.untrack` + `workspaceSync.detach` + `handle.dispose()`（dispose 失败只记 `status.lastError` + trace，不覆盖原始错误），然后**重新抛出 preset 错误**，需求留在 `ready`，不会出现指向死会话的「进行中」。
+- 失败原因写 `runtime.status.lastPresetError`（有需求时带 `(issue-…)`），面板错误条显示；挂载成功会清空它，避免旧错误一直挂着。测试：`plugin-session-rollback.test.js`。
+
 - 三轮来源：活会话（`ctx.get('sessions').list()`）→ 需求 lead 会话（`issues()` + `issueEligible`，用 `issue.workspacePath ?? issue.cwd ?? config.cwd`）→ 磁盘存量（`ctx.get('sessionPersistence').list()`，按 `header.createdAt` 新→旧，只读首帧 header）。存量整轮 0 新挂才置 `storedDone`，否则每分钟继续补。
 - 预算与节流：`config.workspaceSyncBatch`（默认 40）/轮、`config.workspaceSyncMs`（默认 60s，0 = 只跑启动那一轮）。一次挂几百条会给侧栏和存储带来大量写事件，所以必须分批；启动那一轮由 `config.workspaceReconcileDelayMs` 延时（0 = 立刻，`plugin-dispose.test.js` 依赖这个语义）。
 - `sweep()` 把 pass 赋给 `runtime.reconcilePromise`：`finish()` 会等它再释放 project owner，所以卸载与同步不会互相踩。
@@ -128,8 +142,8 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 `open`/`done` 是旧数据的别名。完整旅程文档：`../docs/workbench-user-journey.md`。
 
 - **「进行中」是工作流状态，不是存活状态**：会话可能建了没跑、跑完没人提交。面板详情显示跟进会话的存活 pill（靠 `remote.agents()` 的 live 列表判断），也提供「结束这条需求」按钮；停滞时的自动续跑与失败边界见上面的 liveness。
-- **并发上限**：每个机器人一条 `load`（默认 3 = `agentLoadDefault`，大总管出厂 3）。`pumpQueues()` 的判定是
-  `role.load ?? config.agentLoad[owner] ?? config.agentLoadDefault`。**并发满了，需求就停在「待开始」，
+- **并发上限**：机器人自己的 `load` 永远优先；机器人没设（保存时留空/传 0）时取**当前**设置里的 `agentLoadDefault`（`createRoles` 的 `defaultLoad` 是访问器，读 `config.agentLoadDefault`，不是启动时冻结的常量）。设置页改默认只影响之后保存的机器人，已保存的机器人保留自己的值。`pumpQueues()` 的判定是
+  `role.load ?? config.agentLoad[owner] ?? knob(issue, 'agentLoadDefault')`：`config.agentLoad` 是 profile 配置里的按机器人覆盖（面板无入口），最后一段只对「assignee 不是一个已存在机器人」的兜底。**并发满了，需求就停在「待开始」，
   这是队列不是丢单**——面板会写明「正在跑 N 个 / 上限 M」。改机器人并发调 `wb_bot_save({load})`，
   保存后会立刻重排队列（`saveRole` 末尾 `schedulePump()`）。
 - 老库里的机器人没有 `load` 字段：boot 时 `seedRoles()` 按 id 补齐（缺 load 的按出厂值写回），
@@ -137,6 +151,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 - **指派**：`api.assignIssue` / `wb_issue_assign` / 面板指派卡 → 发 `issue.assigned`，`pool → ready`。
 - **排队与启动**：`pumpQueues()` 在每个 pump 收尾跑一次；owner 当前 `in_progress` 数小于机器人的负载上限时调用 `startIssue()`：**新建该需求专属会话**
   （`createAgent`，预设 = owner）→ 发 `issue.started`（带 `wake: {mode:'reuse', sessionId}`）→ `in_progress`、`phase='dev'`。
+- **启动失败按冷却重试，用尽才 blocked**：`startIssue()` 抛错时 `pumpQueues` 让需求留在 `ready`，写 `meta/start:<id> = {attempts, at, error, nextStartAt, assignee}`：同一个 pump 里的后续 pass 由共享的 `attempted` 集合拦住，之后按 `startCooldownMs`（默认 30s，逐次翻倍）到 `startCooldownMaxMs`（默认 300s）封顶；第 `startRetryLimit`（默认 3）次失败写 `gaveUp:true`，再发 `issue.blocked`（`automated:true`，原因含最后一次错误），不再无限建/删会话。换 owner、成功启动、人工 `unblockIssue`（`blockedAt == null && updatedAt >= at`）都会清掉这条 meta 重新给预算。三个旋钮只在 profile `config`（见「设置」）。`plugin-start-retry.test.js` 钉死单次尝试、退避、blocked 与重新给预算。
 - **提交/验收**：`issue.submitted` → `awaiting_acceptance`（`phase` 清空）；`issue.reviewed` accept → `accepted`
   （记 `acceptedBy/acceptedAt`），reject → 回 `in_progress`。**accept 不唤醒任何人**：提交时跟进会话已经退休，再唤醒只会把已结束的会话 resume 回来跑一轮空转；reject 仍然唤醒跟进会话继续改（`commands-api.js` 只为 reject 带 `wake`，`policy.js` 对 accept 兜底返回 `mode: none`）。
 - **唤醒目标**：issue 事件优先打 `leadSessionId`（跟进人），没有才退回 `mainSessionId`（建单人）。
@@ -160,8 +175,9 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 - 生效：`agent.ctx.tools.restrict({allow|deny})`，只能在**该 agent 自己的 ctx** 上调，否则抛 `requires a scoped context`。三个重放点：`agent/created` 钩子、每次 `wake()` 前、`wb_bot_bind` 当下。
 - 只能减不能加：restrict 是全局工具的黑/白名单；要给机器人加工具必须靠预设 composition（方案 A）或 scoped 注册。
 - 工具限制失败时须报告错误，Baton 自己不唤醒该会话；`agent/created` hook 的失败不能证明外部独立调用会话也被阻止，不能宣称全局权限 fail-closed。
-- 机器人提示词：绑定会话的每次唤醒都把 `role.prompt` 拼在唤醒消息前面。
-- 工具：`wb_bot_list` / `wb_bot_save` / `wb_bot_bind`（工具总数 16）。`wb_bot_save` 的 `load` 缺省取 `agentLoadDefault`（3），`avatar` 可选（空 = 名字首字）。
+- 机器人提示词只在**一条会话的第一次唤醒**注入：新会话（`decision.mode === 'fresh'` 的派单，或 `startIssue()` 建好后用 `wake:{mode:'reuse'}` 发的 `issue.started`），以及会话改绑到另一个机器人（`wb_bot_bind`）后的下一次唤醒。之后只发 `wakeMessageText()` 的「为什么唤醒 / 接下来做什么」。是否注入必须在写 `wake:<messageId>` 意图时算好并记进意图（`{ phase:'intent', rolePrompt, role }`）；重放一律用意图里的决定，**不再读绑定**，否则崩溃重投时正文会变、撞上「wake identity collision」。标记 `meta/rolePrompt_<sessionId> = { role, at }` 只在投递成功时与 `delivered:true` 同一个 `store.flush()` 写入；旧记录没有 `rolePrompt` 字段按 false（已投递过）。机器人没提示词或会话未绑定：行为不变。`wake-prompt-once.test.js` 钉死首次注入、改绑、空提示词与崩溃重放。
+- 派单：`wb_task_dispatch` 的 `preset` 可直接填机器人 id——新会话按默认预设（`wakePreset`）打开，机器人的提示词与工具策略绑定到这条会话；填既不是机器人、也不是宿主预设的名字会在写事件前报错（见硬约束 24）。
+- 工具：`wb_bot_list` / `wb_bot_save` / `wb_bot_bind`（工具总数 16）。`wb_bot_save` 的 `load` 缺省取**当前设置里的** `agentLoadDefault`（保存时读 `config.agentLoadDefault`；传 0 或留空同样走默认），`avatar` 可选（空 = 名字首字）。面板新建机器人时并发数留空 = 跟随默认。
 - 局限：MCP 是全局 fleet + 项目级挂载，技能靠目录扫描，**都不按机器人**；要按机器人分必须改 `dsh-mcp-autoload` 与技能加载层。
 
 ### 14. 唤醒会话必须 `select` 预设，`create()` 不会挂载 composition
@@ -181,88 +197,11 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 
 ## 验证状态
 
-**最新一条（优先看）：真实宿主冒烟（2026-11-22，隔离 `DSH_HOME` + 临时 web profile，未碰用户的 `web`/`desktop`）**
+完整记录（最新一条在最上面，含真实宿主冒烟、真实模型端到端、三态建需求、重启按钮）见 [`docs/VALIDATION.md`](docs/VALIDATION.md)。
 
-`node scripts/host-smoke.mjs`（20 项检查，零依赖）**PASS 20/20**，另做了一次手工冒烟；`dsh` 0.2.2-rc.5。
-
-| 项目 | 结果 |
-|---|---|
-| 装配 | trace 走完 `apply → boot:open-store → ingress → tools → service → ready`，`ready:true` / `service:true`，无 `startup-*.log` |
-| client 行 | `/plugins/events` 出现 `dsh-baton-loop` 与 rev |
-| HTTP 入口 | 正确 HMAC → 202 + eventId；错误签名 → 401 `bad signature`；同 `x-request-id` 重投 → `duplicate:true` |
-| 项目落盘 | `<workspace>/.baton/{issues,events,owner.lock}`；issue 文件 `version:1` + 记录，事件带 `dedupeKey` |
-| 面板 | 侧栏 `Baton Loop · 工作台` 行 → `main` 整页 `.wb-panel` 渲染，无插件侧报错（手工无头 Chrome/CDP，未进脚本） |
-| 热重载 / 禁用 / 恢复 | 改 profile 后 `status.dev` 当场生效、入口仍 202；`disabled:true` 时 SSE 行消失、status 不可用、宿主存活；恢复后回到 ready 并继续落盘。**未出现** `domain 'baton' is already open`、`active Service "workbench" is unavailable` |
-
-冒烟当场发现并修掉的缺陷：全新 web profile 的 `workspaceRegistry.list()` 返回 `[]`，旧代码的 `listed ?? config.cwd` 不回退 → boot 成零项目 → 第一次 ingress 400 `unresolved workspace`（见硬约束 22，单测 + 冒烟 `cwd-only ingress` 双重回归）；宿主不公开 `descriptors` 时 `wire descriptor drift` 每次 boot 都告警，也已改成「空列表 = 无法比较，不告警」。
-
-以下为更早的证据，不能推断新集成或迁移已验证。
-
-已实测（真实宿主，`dsh` 0.2.2-rc.5，profile `wbprobe`，headless）：
-
-- 插件在真实 Cordis 树里 ACTIVE，启动轨迹走完 `apply → store.open → ingress → tools → service → ready`；
-- 工具注册成功（旧实现后增至 16 个：需求 create/assign/comment/submit/review/block/unblock/get/list、task dispatch/complete、bus emit/tail 和当时的角色工具；新公开名称为 `wb_bot_*`）；
-- headless 下 `ingress.http = "unavailable"`（优雅降级，不是报错）；
-- `service = true`：Typert Remote 服务在宿主里挂起来了。
-
-旧实现曾单元测试（历史记录 **170 项全绿**，`npm test`，不代表本次集成已测试）：信封/去重/深度/claim/死信、决策链、闸门、投影、工具契约（16 个）、宿主机集成（stub ctx 驱动整个 apply）、原会话恢复、页面状态与侧栏交互、client 镜像契约、locale 双语对齐。新恢复逻辑和侧栏点击尚未在真实宿主及 GUI 验证。
-
-已实测（真实宿主 + 真实浏览器，scratch profile `wbweb`，未碰用户的 `web` profile）：
-
-- 侧栏 `sidebar.panellist` 出现「工作台」行，点开是 `main` 整页；`listIssues` / `getIssue` / `addComment` / `dispatchTask` 四个 Remote 往返全部成功；
-- HTTP 入口 `POST /workbench/ingress/generic` 返回 202 + eventId，同 `x-request-id` 重投返回 `duplicate:true`，事件进入投影与面板决策日志；
-- 派发到 fresh 会话真的建出 `session-wb-*` 并把唤醒消息投进 inbox（该 turn 因缺 provider/model 报错，随后改为从 `agentDefaultModel` 取默认模型）。
-
-端到端验证（2026-11-20，scratch profile `wbverify`：`dsh-base` + `dsh-web-app` + `wb-probe`（假 LLM provider）+ `dsh-baton-loop`，模型走 `probe-fake`，无需 key）：
-
-| 阶段 | 结果 |
-|---|---|
-| 启动 | 实例起在 :63320，`config.agentDefaults` 生效 |
-| GitHub 入口签名 | 正确签名 → 202 + eventId；错误签名 → 401 `bad signature` |
-| fresh 派发 | 202 → 建出 `session-wb-*` → 唤醒消息进 inbox → turn 跑完（`turn/end {kind:'completed'}`，模型输出 `pong-from-probe`）|
-| 出站通知 | `task.completed` → 本地 sink 收到 1 条 POST |
-| 重启持久性 | 重启后 decision 数不变（3→3），历史不被重放成新唤醒 |
-
-真实模型端到端（2026-11-21，用户的 `web` profile，:3080，真 key、真模型）：
-
-| 阶段 | 证据 |
-|---|---|
-| 建需求 | `POST /workbench/ingress/generic` `issue.created` → `e…45` |
-| 指派 | `issue.assigned` → `e…46`，队列有空位 → `issue.started` `e…47` |
-| 开局 | 新建 `session-wb-…e4223ada`，`preset standard -> …`（`mountPreset` 生效）|
-| 干活 | 该会话真实 ReAct：`bash` 写 `/tmp/e2e-live/HELLO.md`（内容 `hello from workbench`）|
-| 提交 | `wb_issue_submit` → `issue.submitted` `e…48` → `awaiting_acceptance` |
-| 验收 | `issue.reviewed` accept → `e…49` → `accepted`、`acceptedBy=human`、无死信 |
-
-三态建需求端到端（2026-11-21，scratch profile `wbe2e`：`web` profile clonefile 一份 + 隔离 `DSH_HOME`，全新 baton 库，不碰用户的 `web` profile；无头 Chrome + CDP 驱动）：
-
-| 阶段 | 证据 |
-|---|---|
-| 面板 | 点侧栏行开 `main` 整页，刷新链路 9 个 Remote 全 200 |
-| 抽屉 | 智能体下拉恰好三项：`'' 自动分配` / `'@none' 不分配（留在需求池）` / `steward 🧭 大总管` |
-| 创建（不分配） | 选 `@none` 后创建成功，notice「需求已创建，留在需求池。」，无 `arguments-invalid`（5 参调用被宿主接受）|
-| 落盘 | `listIssues` 返回 `autoAssign:false`、`state:'pool'`、`assignee:null`；同一宿主 `autoAssignRole='auto'`（本会认领给 steward）——说明 `pumpAssignments` 的跳过生效 |
-| 详情 | 中性 callout「不自动分配：需求会留在需求池，直到你选一个智能体跟进。」 |
-
-重启按钮端到端（2026-11-21，scratch profile `wbre`，同样隔离 `DSH_HOME`，无头 Chrome + CDP）：
-
-| 阶段 | 证据 |
-|---|---|
-| 按钮出现 | 入口配置 `devMode: true` → `status.dev === true`，面板头部出现「重启 DSH」（title 写明行为）；未配置时按钮不渲染 |
-| 点击 | 旧宿主进程 PID 65693 退出，垫片等到端口释放后用同一命令行拉起新进程 PID 66006（PPID 1，detached） |
-| 页面自动回来 | 客户端轮询本机同源 `/`，新进程应答后 `location.reload()`；刷新后 `.wb-panel` 正常、头部无错误、`status.dev` 仍是 true |
-| 已验证边界 | 新进程不再写原来的终端日志（`stdio: 'ignore'`）；垫片失败的回滚路径没有构造出来（要模拟端口永不被释放） |
-
-**尚未验证（不要当成已完成）**：
-
-- 桌面 App（`desktop` profile）里跑同一条链路：本次只在 `web` profile 验证；App 窗口的宿主如果被重启，会走 App 自己的 `fatal-recovery` 弹窗。
-- 真实 GitHub webhook 的签名校验（本机用 generic 入口验证投递链路）。
-- `workbench` domain 落盘后的跨重启持久性（本次每个场景都是冷启动一库，重启后没有重复验证）。
-- 多实例（desktop + web 同时跑）会双写总线，v1 假定单实例。
-- 面板渲染的**自动化**（脚本只覆盖 host 半；面板靠一次手工无头 Chrome）。
-- 真实 LLM turn / `wb_issue_submit` → 验收闭环（本次只观察到 `preset standard -> session-wb-*`，没驱动模型）。
-- 完整进程重启后的 `baton` 域持久性（冒烟只做插件热重载，不重启进程）。
-- `config.strictStoragePath` 替代后端。
+- **最新：2026-11-22 真实宿主冒烟**（隔离 `DSH_HOME` + 临时 web profile）`node scripts/host-smoke.mjs` PASS 20/20；当场修掉「空 `workspaceRegistry.list()` 不回退」与「descriptor 漂移误报」两个缺陷（硬约束 22）。
+- **尚未验证**：`desktop` profile、真实 GitHub webhook、真实 LLM turn 与验收闭环、整进程重启后的域持久性、多实例双写、面板渲染自动化、`config.strictStoragePath`。
+- 改 host 半或入口逻辑后**先跑 `node scripts/host-smoke.mjs`**，再叫人验证；它不覆盖面板渲染与真实模型 turn。
 
 ## 设置（全局 / 项目，2026-11-21）
 
@@ -277,17 +216,19 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 | 字段 | scope | 范围 |
 |---|---|---|
 | `autoAssignRole` | 全局 + 项目 | `auto`（第一个机器人）/ `none`（不认领）/ 机器人 id |
-| `agentLoadDefault` | 全局 + 项目 | 1–20 |
+| `agentLoadDefault` | 全局 + 项目 | 1–20；新机器人保存时的默认并发（已保存的机器人以自己的 `load` 为准；兜底只对非机器人 assignee 生效） |
 | `wakePreset` | 全局 + 项目 | 文本，≤200 |
 | `reliveLimit` | 全局 + 项目 | 1–50 |
 | `reliveCooldownMs` | 全局 + 项目 | 0–86400000 |
-| `perIssueWakeBudget` | 全局 + 项目 | 1–1000 |
+| `perIssueWakeBudget` | 全局 + 项目 | 1–1000；只统计自动唤醒（人工评论/验收/指派不计），人工指派或解除阻塞会清零 |
 | `maxDepth` | 仅全局 | 1–32 |
 | `maxConcurrentWakes` | 仅全局 | 1–64 |
 | `reliveSweepMs` | 仅全局 | 0–86400000，0 = 关心跳 |
 | `devMode` | 仅全局 | 布尔；`true` 时面板头部出现「重启 DSH」（设置页可勾，profile 的 `config.devMode` 也认） |
 
 消费点统一走 `knob(issue, key)`（项目层优先、否则 `config`）：`dispatch()` 的 `maxDepth`/`perIssueWakeBudget`、`pumpQueues()` 的 `agentLoadDefault`、`createAgent()` 的 `wakePreset`、`reconcileStalled*()` 的 `reliveCooldownMs`/`reliveLimit`、`pumpAssignments()` 的 `autoAssignTarget(issue)`。**加新的按项目旋钮时把读取点改成 `knob()`，不要直接读 `config`。**
+
+启动失败重试的三个旋钮（`startRetryLimit` / `startCooldownMs` / `startCooldownMaxMs`）**不在 `SETTINGS_FIELDS` 里**：它们描述本机怎么处理一次失败启动，不是需求的业务偏好，只认 profile `config`。
 
 - `reliveSweepMs` 默认 30s（`DEFAULTS` 里新增）；改成 0 时 `restartSweep()` 清掉 interval 不再起。心跳只在 `applyGlobalSettings()` 之后启动，否则存下来的间隔不会生效。
 - `autoAssignRole` 的三态：`undefined` = 第一个机器人，`null` = 关闭，字符串 = 指定机器人 id。`normalizeSettings`/`applyGlobalSettings` 负责在 `'auto'`/`'none'` 与 `undefined`/`null` 之间翻译，别在别处再写一份。
@@ -296,7 +237,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 - 表单每一项 = 标题 + 控件 + 一句说明（`SETTINGS_HELP` → `settingsHelp*` 文案，en/zh 两套）。**加字段必须同时加说明**：用户报过「除了标题什么都没有，看不懂」。
 - `wakePreset` 是**原生单选框**（`<select>` 下拉，**不要用 radio / checkbox**——用户明确说「原生的 check box 太难用了」），选项来自宿主 `agentPresets.list()`（`settings()` 返回 `presets: [{id,name,description,broken}]`）；宿主没报告预设或值不在列表里时退回文本框/额外选项，不要当能力探测失败就报错。用户明确否掉了手填文本框。
 - 项目层里被覆盖的字段显示「已覆盖」pill + ↺ 重置按钮：`settingsOverridden(global, project, key, draft)`（`core` 导出）判定「文件里有这个键 且 表单值仍与全局不同」；点 ↺ 把表单值写成全局值，保存时 diff 自然把该键从文件删掉，等于恢复继承。用户把值改回全局值时标记会自动消失，这是预期行为，不是没生效。
-- 纯函数 `settingsFormValues(global, project, layer)` 与 `settingsWorkspaceKey(item)` 也挂在 `core` 上；`tabOf()` 是三个 tab 的唯一归一化入口（`readSelection`/`persistSelection`/`draftSignature` 都用它）。
+- 纯函数 `settingsFormValues(global, project, layer)` 与 `settingsWorkspaceKey(item)` 也挂在 `core` 上；`tabOf()` 是四个 tab（需求/事件/机器人/设置）的唯一归一化入口（`readSelection`/`persistSelection`/`draftSignature` 都用它）。
 - 旧实现的设置测试曾覆盖归一化、作用域、差异、损坏文件及项目自动认领；新路径和错误处理须随本次集成重新核验。空覆盖写入空 settings 对象，不删除文件；无法读取有效基线或遇到不支持字段时不得覆盖。
 
 ## 面板（client 半）结构
@@ -313,7 +254,9 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 - **`projectKey()` 顺序必须是 `workspaceId → workspacePath → id → path`**：先取 `path` 会让所有项目 chip 点不出内容。
 - **草稿清除必须显式**：空表单只跳过写入，绝不 `removeItem`（硬约束 19）。
 - **正文阅读态不要边框**：用户要求「像文档、不像输入框」；点开才切 `textarea`，`⌘/Ctrl+Enter` 保存。
+- **「事件」tab 列出总线历史，右上角的数字只是摘要**：`remote.listEvents(limit, workspace, before)`（`queries.js` 的 `listEvents`）按 seq 降序、`before` 游标分页，每行带 `by`/`byRole`/`project`/`decision`，面板按表格渲染（表头 + 每行 `<details>`，共用同一条 grid 模板，窄屏横向滚动）；项目归属只读发射时写的 `eventProject:<id>` meta，没记录就归 `(none)`。不要用 `busTail`（固定最近 200 条）替代，也不要按 partition 猜项目。细节见 [`docs/PANEL-CLIENT.md`](docs/PANEL-CLIENT.md)「事件 tab」。
 - **文案走 `DICTS` en/zh 两套**，标签用 `tokenLabel(t, prefix, value)` 拼键，不要手写 `${prefix}${value}`（`L-target` 会错拼成 `levelL-target`）。
+- **待开始的 callout 先看 `issue.start`**：`listIssues()` 每行带 `start`（`queue.js` 的 `startStatus`，没有失败为 `null`），非空时用 `core.startRetryText(start, t)` 显示「上次启动失败（第 N 次）：错误 + 下次重试倒计时」，否则才回落到 `queueWaiting` / `queueHint`；只写「等待槽位」会让写错的预设看起来像正常排队。
 
 ## 命令
 

@@ -21,7 +21,7 @@ DSH already knows how to run an agent in a session. It does not know *what* shou
 | `wb_issue_create` | Open an issue: title, body, labels, optional primary session, optional project. |
 | `wb_issue_comment` | Comment on an issue, optionally changing state, labels, or assignee. |
 | `wb_issue_get` / `wb_issue_list` | Read one issue with its comment tail, or list issues by project, state or label. |
-| `wb_task_dispatch` | Dispatch a task to a reused session or a fresh one with an agent preset. |
+| `wb_task_dispatch` | Dispatch a task to a reused session, or open a fresh one on an agent preset or as a bot (a bot id keeps the default preset and applies the bot's prompt and tool policy). |
 | `wb_task_complete` | Close a task; completion returns to the session that dispatched it. |
 | `wb_bus_emit` / `wb_bus_tail` | Emit an arbitrary event onto the bus / read the newest events. |
 | Issue board | A full page in the shell (`main` panel) reached from a sidebar row: issue list, comment stream, comment box and wake decisions. |
@@ -91,13 +91,13 @@ The line between the panes is draggable: drag it to resize the list (both panes 
 
 Create an issue (pool) → assign it to a bot (ready, queued by capacity) → the bot works in a dedicated session (in progress, optionally development or testing) → submit for human acceptance → accept or reject (back to in progress) → continue toward merge or release after acceptance. Submitting ends the follow-up session; **acceptance only changes state and wakes nobody**, while a rejection brings that session back to keep working.
 
-**Recovery after interruption.** The workbench periodically checks stalled in-progress issues and dispatched tasks, and tries to continue in the original session rather than creating another. Already queued messages are woken first. The original session and its preset must still be available; older records without a reliable session binding, or repeated failures, require human attention. After the retry limit, an issue may still occupy a concurrency slot; inspect it and close it manually if appropriate. Session messages and workbench records cannot be committed atomically, so execution exactly once cannot be guaranteed after an abrupt exit. Check the original session before intervening.
+**Recovery after interruption.** The workbench periodically checks stalled in-progress issues and dispatched tasks, and tries to continue in the original session rather than creating another. Already queued messages are woken first. The original session and its preset must still be available; older records without a reliable session binding, or repeated failures, require human attention. When the retry limit is reached the issue is blocked with the reason `自动续跑已达 N 次，需人工处理` (`recovery gave up after N attempts`), so it stops holding a concurrency slot; unblocking it once the session is fixed hands out a fresh budget. Quiet hours suspend this recovery entirely: no wake is requested and no attempt is spent, so an issue is not blocked for wakes that never happened. Session messages and workbench records cannot be committed atomically, so execution exactly once cannot be guaranteed after an abrupt exit. Check the original session before intervening.
 
 See [the issue journey](../docs/workbench-user-journey.md) for details and the tool list.
 
 Two things that are not obvious from the layout:
 
-- **A comment is what wakes an agent — and it never starts one.** If the issue has a bound session, a comment wakes that session. If it has none, the comment is recorded and the bus logs an *unrouted* decision — visible in the same activity timeline, so nothing silently disappears. Posting a comment also never promotes other requirements: it cannot claim a pooled issue, start a queued one, or revive a stalled session.
+- **A comment is what wakes an agent — and it never starts one.** If the issue has a bound session, a comment wakes that session. A comment or review written from that same session (an agent calling `wb_issue_comment` / `wb_issue_review` on its own issue) is recorded but wakes nobody — the bus recognises the caller and suppresses the self-trigger. If it has none, the comment is recorded and the bus logs an *unrouted* decision — visible in the same activity timeline, so nothing silently disappears. Posting a comment also never promotes other requirements: it cannot claim a pooled issue, start a queued one, or revive a stalled session.
 - **The requirement text is editable in place.** Click the body to rewrite it; `⌘/Ctrl+Enter` saves, `Esc` cancels, and links inside the text still open instead of starting an edit. The save is an `issue.updated` event: it shows up in the activity timeline, changes no workflow state, and wakes nobody. An empty body is a valid edit; the title is never touched from here.
 - **Issues are opened two ways: a human uses "＋ 新建需求" in the top bar, an agent calls `wb_issue_create`.** The panel opens a right-side drawer that asks for a title, a body and a **workspace** (required), plus an "agent to follow up" picker: the default *automatic assignment* hands the issue to an available agent, *no agent* leaves it in the pool until you assign it, and naming a bot queues it for work when capacity is available. On an empty panel the card explains the three steps and copies a ready-to-paste prompt, so a fresh install has an obvious next move.
 
@@ -118,7 +118,7 @@ The panel's **Settings** tab edits the same knobs the profile config exposes, in
 - **Global** — applies to every requirement and lives in this instance's storage, so it survives restarts without editing a profile.
 - **Project** — applies only to requirements of one workspace and is stored in `<workspace>/.baton/settings.json`. Only overrides are stored; the remaining fields inherit the global layer. Overridden fields have a reset control, and clearing all overrides restores inheritance. The project file can be shared with the repository.
 
-Every field carries a one-line explanation under its input, because a bare label does not tell you what the knob does. The fields are the auto-assignment target (first available bot, off, or a named bot), the queue limit per bot, the session preset for wake sessions (a single-choice dropdown built from the host's preset roster), the revival limit and cooldown, the wake budget per requirement, the maximum cascade depth, the concurrent-wake cap, and the liveness heartbeat interval (0 turns it off). Depth, the concurrent-wake cap, and the heartbeat are global-only: they describe the instance rather than one project.
+Every field carries a one-line explanation under its input, because a bare label does not tell you what the knob does. The fields are the auto-assignment target (first available bot, off, or a named bot), the default concurrency for new bots (a bot's own capacity wins), the session preset for wake sessions (a single-choice dropdown built from the host's preset roster), the revival limit and cooldown, the automatic wake budget per requirement (human comments and verdicts do not spend it; reassigning or unblocking resets it), the maximum cascade depth, the concurrent-wake cap, and the liveness heartbeat interval (0 turns it off). Depth, the concurrent-wake cap, and the heartbeat are global-only: they describe the instance rather than one project.
 
 The global layer is local to the instance. Project settings are shared files; a revision detects stale project-setting forms, which must be reloaded after a conflict. Inspect errors and resolve conflicts before continuing. Concurrent external or multi-client edits are not a distributed transaction.
 
@@ -169,6 +169,9 @@ workbench:
   workspaceSyncMs: 60000   # sweep that attaches straggler sessions to their workspace; 0 = off
   workspaceSyncBatch: 40   # attachments per sweep
   perIssueWakeBudget: 20   # wakes per issue before the gate closes
+  startRetryLimit: 3       # failed session starts before the requirement is blocked
+  startCooldownMs: 30000   # wait after the first failed start; doubles per attempt
+  startCooldownMaxMs: 300000 # ceiling for that backoff
   quietHours: '23:00-08:00'
   ingress:
     generic: { secret: 'env:WB_INGRESS_SECRET', maxBodyBytes: 1048576 }
@@ -180,7 +183,7 @@ workbench:
   rules: []                # seeded subscriptions, see below
 ```
 
-Everything except `quietHours`, `ingress`, `notify`, `rules` and the model defaults can also be edited in the panel's Settings tab; stored values win over the profile. The project layer in `<workspace>/.baton/settings.json` overrides per-project knobs for that workspace only.
+Everything except `quietHours`, `ingress`, `notify`, `rules`, the model defaults and the three `startRetry*` knobs can also be edited in the panel's Settings tab; stored values win over the profile. The retry knobs describe how this host handles a failed start, not a per-requirement preference, so they live in the profile config only. The project layer in `<workspace>/.baton/settings.json` overrides per-project knobs for that workspace only.
 
 A rule is data, not code:
 

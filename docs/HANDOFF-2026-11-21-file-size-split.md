@@ -36,7 +36,7 @@
 
 仓库原本只有一个空 `.git`（无 commit），所以上一轮拆分「无法回滚」。已建初始提交 `4b30ab8`（87 个文件，`git add` 显式列举；`node_modules/`、`.build/` 走 `.gitignore`）。**没有 remote、没接 CI**，只是本地回滚点；后续改动可以正常 `git diff` / 开 worktree。
 
-### 3. chunk 热更新实测（已做，结论：不拆）
+### 3. chunk 热更新实测（已做，结论：不拆；2026-11-22 部分推翻，见「跟进记录 6」）
 
 上一轮留的「先实测 chunk 热更新」已做：隔离 `DSH_HOME` + `--from-default-profile web` 的新 profile `probe` + 探针插件 `chunk-probe`（`client.js` + `client.lazy.js` + `require.async`）+ 无头 Chrome 157 / CDP。dsh 0.2.2-rc.5 web 实例，端口 <port>，未碰用户的 `web` / `desktop` profile。
 
@@ -48,7 +48,8 @@
 
 - 根因（读宿主源码确认，非推断）：`artifactRevision` 只哈希主文件 `{mtimeMs,ctimeMs,size}`（`packages/client/modules/src/index.ts:229`）；chunk 响应按含 rev 的 URL 物化并记忆化（`:1184-1210`、`:431-440`）；换 rev 时旧 chunk 缓存被 URL 相等校验拒成 404（`:1178`、`:864-869`）。
 - 结论：**拆成 chunk 后，唯一的开发热更新通道变成「必须动主文件」**——改任何 chunk 都要 `touch client.js` 才生效，且每次都会重置该插件前端状态。加之 `require.async` 让 `core` 变异步（`wire-*.test.js` 的同步 `new Function` 加载方式要改）、每个 chunk 都要进 `files`，收益只有行数，代价是开发体验与测试加载方式。
-- 因此**决定 `client.js` 维持单文件**，见 `AGENTS.md` 硬约束 0。若上游将来让 chunk 也参与 rev/监听，再重开这个议题。
+- 因此**当时决定 `client.js` 维持单文件**，见 `AGENTS.md` 硬约束 0。若上游将来让 chunk 也参与 rev/监听，再重开这个议题。
+  **2026-11-22 补充**：`require.async` 并不强制让 `core` 变异步——只把纯数据块放 chunk、`core` 保持同步构造即可；热更新代价则确认「与改 `client.js` 里的内联 CSS 等价」，所以纯数据块拆分被重新采纳，见下一节。
 - 实验材料在 `/tmp/chunk-probe/`（含 `RESULT.md`、各阶段 `/plugins/events` 快照）；**`/tmp` 会被系统清理**，关键证据已抄到上表。
 
 ### 4. `index.js` 728 → 抽 `dispatch` / `pump`（决定不做）
@@ -71,9 +72,26 @@
 
 仍未覆盖：`desktop` profile、真实 GitHub webhook、真实 LLM turn / 验收闭环、整进程重启后的域持久性、面板渲染自动化、`strictStoragePath`。
 
+### 6. 纯数据块拆出主 bundle（2026-11-22，已做）
+
+需求：`client.js` 撑到 5418 行，`size-limit.test.js` 的 `LEGACY['client.js'] = 5418` 余量归零，加一行就红。在排除了「重复实现 / 未用标识符 / 紧凑化」这些便宜解法后，按本文件 §3 的实测结论**只搬纯数据**（不动逻辑、不动 `core` 的同步性）。
+
+| 文件 | 行数 | 内容 |
+|---|---|---|
+| `client.js` | 5418 → **4792** | 主 bundle；`DICTS` 与 CSS 模板串被替换为 chunk 加载 |
+| `client.dicts.js` | **369** | en/zh 字典，`factory` 返回 `{ DICTS }` |
+| `client.styles.js` | **338** | `stylesheet(tokens)`，返回原 CSS 模板串（只插值 8 个主题 token） |
+
+- 机制：`window.__ModuleLoader__.load({ id: 'dsh-baton-loop', chunk: 'client.dicts.js', factory })` 登记；主 bundle 里 `await require.async('./client.dicts.js')` 取回。路由 `/plugins/dsh-baton-loop/<chunk>?rev=<主文件 rev>` 由宿主按主文件同目录读盘（`packages/client/modules/src/index.ts` 的 `chunkResponse`），**不需要 `exports` 条目**；两个 chunk 已进 `files`。
+- `apply(ctx)` 先 `await loadChunks(ctx)` 再同步 `ctx.effect(...)`：两个 chunk 各自独立 try/catch，失败只 `ctx.logger?.warn` 并降级（空字典 / 不装样式），不抛穿 `apply`。`ctx.effect` 回调仍同步返回 disposer。
+- `core` 仍同步可构造：`core.DICTS` 已删（它是唯一依赖数据块的导出）。测试新增 `client-chunks.mjs`（`chunk()` / `DICTS` / `chunkRequire()`），5 个测试文件里 29 处 `core.DICTS` 改为直接读 chunk；`sidebar.test.js` 的 `apply()` 用 `chunkRequire()` 真正加载两个 chunk；`typography.test.js` 与 `wire-misc.test.js` 的 CSS 断言改为取样 `client.styles.js`，断言未放宽。
+- 结果：`npm test` **411/411 通过**（改前 398，其余由并行会话新增）；三个 js `node --check` 全过；`size-limit.test.js` 的 `LEGACY` **保持 5418 未抬**，注释记本次实测 4792，余量留给新功能（用满必须先精简）。
+- 代价（照 §3）：改 chunk **必须 `touch client.js`** 才热更新，且会重置该插件前端状态；与改内联 CSS 等价，因此这不是「给行数找理由」，而是行数硬顶下的取舍。chunk 里**只许放纯数据**（无 React、无状态、不进 `core`）。
+- 回滚：单文件改回内联即可（`DICTS` 与 CSS 原文在各 chunk 内逐字保留）；改前的 `client.js` 备份在 `/tmp/client.js.bak-before-chunks`（`/tmp` 会被清理，别依赖它）。
+
 ## 下一步
 
 1. 每次改 host 半（`index.js` / `wire.js` / 入口）先跑 `node scripts/host-smoke.mjs`；它现在是真实宿主的第一道回归。
 2. `desktop` profile 与真实 LLM turn / 验收闭环仍未验证；要做时最好也基于 `scripts/host-smoke.mjs` 扩一个场景，而不是再手工拼一遍环境。
-3. 若上游让 chunk 参与 rev 或监听，重开 `client.js` 拆分评估（结论与证据见本文件「跟进记录」3，实验材料在 `/tmp/chunk-probe/`）。
+3. `client.js` 的余量（5418 − 4792 = 626 行）用满时**先精简再考虑下一个 chunk**；纯数据块已搬完（见「跟进记录」6），再拆就要动逻辑，那是另一轮评估。若上游让 chunk 参与 rev/监听，可以重新评估是否拆逻辑块（证据见「跟进记录」3）。
 4. `index.js` 继续增长、超过 800 行硬限制时，再按「先补真实宿主冒烟，再抽 dispatch/pump」的顺序处理——现在冒烟有了，硬限制还没到。

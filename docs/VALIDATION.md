@@ -1,0 +1,88 @@
+# 验证状态（dsh-baton-loop）
+
+从 `AGENTS.md` 拆出（2026-11-22，AGENTS.md 已顶到宿主 65536 字节注入预算）。内容与拆分前逐字一致；
+结论的时效性以小节标题里的日期为准，最新一条在最上面。**未验证项不要当成已完成。**
+
+
+**最新一条（优先看）：真实宿主冒烟（2026-11-22，隔离 `DSH_HOME` + 临时 web profile，未碰用户的 `web`/`desktop`）**
+
+`node scripts/host-smoke.mjs`（20 项检查，零依赖）**PASS 20/20**，另做了一次手工冒烟；`dsh` 0.2.2-rc.5。
+
+| 项目 | 结果 |
+|---|---|
+| 装配 | trace 走完 `apply → boot:open-store → ingress → tools → service → ready`，`ready:true` / `service:true`，无 `startup-*.log` |
+| client 行 | `/plugins/events` 出现 `dsh-baton-loop` 与 rev |
+| HTTP 入口 | 正确 HMAC → 202 + eventId；错误签名 → 401 `bad signature`；同 `x-request-id` 重投 → `duplicate:true` |
+| 项目落盘 | `<workspace>/.baton/{issues,events,owner.lock}`；issue 文件 `version:1` + 记录，事件带 `dedupeKey` |
+| 面板 | 侧栏 `Baton Loop · 工作台` 行 → `main` 整页 `.wb-panel` 渲染，无插件侧报错（手工无头 Chrome/CDP，未进脚本） |
+| 热重载 / 禁用 / 恢复 | 改 profile 后 `status.dev` 当场生效、入口仍 202；`disabled:true` 时 SSE 行消失、status 不可用、宿主存活；恢复后回到 ready 并继续落盘。**未出现** `domain 'baton' is already open`、`active Service "workbench" is unavailable` |
+
+冒烟当场发现并修掉的缺陷：全新 web profile 的 `workspaceRegistry.list()` 返回 `[]`，旧代码的 `listed ?? config.cwd` 不回退 → boot 成零项目 → 第一次 ingress 400 `unresolved workspace`（见硬约束 22，单测 + 冒烟 `cwd-only ingress` 双重回归）；宿主不公开 `descriptors` 时 `wire descriptor drift` 每次 boot 都告警，也已改成「空列表 = 无法比较，不告警」。
+
+以下为更早的证据，不能推断新集成或迁移已验证。
+
+已实测（真实宿主，`dsh` 0.2.2-rc.5，profile `wbprobe`，headless）：
+
+- 插件在真实 Cordis 树里 ACTIVE，启动轨迹走完 `apply → store.open → ingress → tools → service → ready`；
+- 工具注册成功（旧实现后增至 16 个：需求 create/assign/comment/submit/review/block/unblock/get/list、task dispatch/complete、bus emit/tail 和当时的角色工具；新公开名称为 `wb_bot_*`）；
+- headless 下 `ingress.http = "unavailable"`（优雅降级，不是报错）；
+- `service = true`：Typert Remote 服务在宿主里挂起来了。
+
+旧实现曾单元测试（历史记录 **170 项全绿**，`npm test`，不代表本次集成已测试）：信封/去重/深度/claim/死信、决策链、闸门、投影、工具契约（16 个）、宿主机集成（stub ctx 驱动整个 apply）、原会话恢复、页面状态与侧栏交互、client 镜像契约、locale 双语对齐。新恢复逻辑和侧栏点击尚未在真实宿主及 GUI 验证。
+
+已实测（真实宿主 + 真实浏览器，scratch profile `wbweb`，未碰用户的 `web` profile）：
+
+- 侧栏 `sidebar.panellist` 出现「工作台」行，点开是 `main` 整页；`listIssues` / `getIssue` / `addComment` / `dispatchTask` 四个 Remote 往返全部成功；
+- HTTP 入口 `POST /workbench/ingress/generic` 返回 202 + eventId，同 `x-request-id` 重投返回 `duplicate:true`，事件进入投影与面板决策日志；
+- 派发到 fresh 会话真的建出 `session-wb-*` 并把唤醒消息投进 inbox（该 turn 因缺 provider/model 报错，随后改为从 `agentDefaultModel` 取默认模型）。
+
+端到端验证（2026-11-20，scratch profile `wbverify`：`dsh-base` + `dsh-web-app` + `wb-probe`（假 LLM provider）+ `dsh-baton-loop`，模型走 `probe-fake`，无需 key）：
+
+| 阶段 | 结果 |
+|---|---|
+| 启动 | 实例起在 :<port>，`config.agentDefaults` 生效 |
+| GitHub 入口签名 | 正确签名 → 202 + eventId；错误签名 → 401 `bad signature` |
+| fresh 派发 | 202 → 建出 `session-wb-*` → 唤醒消息进 inbox → turn 跑完（`turn/end {kind:'completed'}`，模型输出 `pong-from-probe`）|
+| 出站通知 | `task.completed` → 本地 sink 收到 1 条 POST |
+| 重启持久性 | 重启后 decision 数不变（3→3），历史不被重放成新唤醒 |
+
+真实模型端到端（2026-11-21，用户的 `web` profile，:<port>，真 key、真模型）：
+
+| 阶段 | 证据 |
+|---|---|
+| 建需求 | `POST /workbench/ingress/generic` `issue.created` → `e…45` |
+| 指派 | `issue.assigned` → `e…46`，队列有空位 → `issue.started` `e…47` |
+| 开局 | 新建 `session-wb-…<id>`，`preset standard -> …`（`mountPreset` 生效）|
+| 干活 | 该会话真实 ReAct：`bash` 写 `/tmp/e2e-live/HELLO.md`（内容 `hello from workbench`）|
+| 提交 | `wb_issue_submit` → `issue.submitted` `e…48` → `awaiting_acceptance` |
+| 验收 | `issue.reviewed` accept → `e…49` → `accepted`、`acceptedBy=human`、无死信 |
+
+三态建需求端到端（2026-11-21，scratch profile `wbe2e`：`web` profile clonefile 一份 + 隔离 `DSH_HOME`，全新 baton 库，不碰用户的 `web` profile；无头 Chrome + CDP 驱动）：
+
+| 阶段 | 证据 |
+|---|---|
+| 面板 | 点侧栏行开 `main` 整页，刷新链路 9 个 Remote 全 200 |
+| 抽屉 | 智能体下拉恰好三项：`'' 自动分配` / `'@none' 不分配（留在需求池）` / `steward 🧭 大总管` |
+| 创建（不分配） | 选 `@none` 后创建成功，notice「需求已创建，留在需求池。」，无 `arguments-invalid`（5 参调用被宿主接受）|
+| 落盘 | `listIssues` 返回 `autoAssign:false`、`state:'pool'`、`assignee:null`；同一宿主 `autoAssignRole='auto'`（本会认领给 steward）——说明 `pumpAssignments` 的跳过生效 |
+| 详情 | 中性 callout「不自动分配：需求会留在需求池，直到你选一个智能体跟进。」 |
+
+重启按钮端到端（2026-11-21，scratch profile `wbre`，同样隔离 `DSH_HOME`，无头 Chrome + CDP）：
+
+| 阶段 | 证据 |
+|---|---|
+| 按钮出现 | 入口配置 `devMode: true` → `status.dev === true`，面板头部出现「重启 DSH」（title 写明行为）；未配置时按钮不渲染 |
+| 点击 | 旧宿主进程 PID <pid> 退出，垫片等到端口释放后用同一命令行拉起新进程 PID <pid>（PPID 1，detached） |
+| 页面自动回来 | 客户端轮询本机同源 `/`，新进程应答后 `location.reload()`；刷新后 `.wb-panel` 正常、头部无错误、`status.dev` 仍是 true |
+| 已验证边界 | 新进程不再写原来的终端日志（`stdio: 'ignore'`）；垫片失败的回滚路径没有构造出来（要模拟端口永不被释放） |
+
+**尚未验证（不要当成已完成）**：
+
+- 桌面 App（`desktop` profile）里跑同一条链路：本次只在 `web` profile 验证；App 窗口的宿主如果被重启，会走 App 自己的 `fatal-recovery` 弹窗。
+- 真实 GitHub webhook 的签名校验（本机用 generic 入口验证投递链路）。
+- `workbench` domain 落盘后的跨重启持久性（本次每个场景都是冷启动一库，重启后没有重复验证）。
+- 多实例（desktop + web 同时跑）会双写总线，v1 假定单实例。
+- 面板渲染的**自动化**（脚本只覆盖 host 半；面板靠一次手工无头 Chrome）。
+- 真实 LLM turn / `wb_issue_submit` → 验收闭环（本次只观察到 `preset standard -> session-wb-*`，没驱动模型）。
+- 完整进程重启后的 `baton` 域持久性（冒烟只做插件热重载，不重启进程）。
+- `config.strictStoragePath` 替代后端。
