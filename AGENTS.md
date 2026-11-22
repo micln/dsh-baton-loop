@@ -97,6 +97,8 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 
 22. **空数组不是「未知」，`??` 挡不住它。** `projects.js` 的 `refreshProjects()` 曾写 `list ?? config.cwd 兜底`，但全新 web profile 的 `workspaceRegistry.list()` 返回 `[]`（不是 `undefined`），于是插件 boot 成「零项目」，第一次 ingress 直接 400 `project unavailable or invalid: unresolved workspace`（2026-11-22 真实宿主冒烟发现，单测没覆盖因为 stub 默认不给 registry）。规则：区分「没有注册表（`undefined`）」与「注册表是空的（`[]`）」，空列表必须走 `config.cwd` 兜底；这类回退用 `Array.isArray(x) && x.length > 0` 判断，别用 `??`/`||` 想当然。`plugin-projects-journey.test.js` 的「an empty workspace registry keeps config.cwd as a project」与 `scripts/host-smoke.mjs` 的「cwd-only ingress」双重钉死。
 
+23. **验收通过不唤醒会话。** `reviewIssue(accept)` 曾给事件带 `wake: {mode:'reuse', sessionId: leadSessionId}`：dispatch 先按 L-target resume 起已退休的跟进会话，紧接着 `retirement.settle` 又把它 dispose——用户看到的就是「验收通过后会话又跑起来了」，实际那一轮被中途掐掉、没有任何可做的事（没有 `wb_issue_close`，结束需求只能由人操作）。现在 `commands-api.js` 只为 reject 带 `wake`，`policy.js` 对 `issue.reviewed` + `accept` 兜底返回 `mode: none`（`reason: 'acceptance ends the work'`）。**reject 必须继续唤醒**，那是继续改的唯一入口。`plugin-retire.test.js` 的「accepting a requirement ends its follow-up session」断言 `lastWake` 不变。
+
 ## 会话结束后的存活检测（liveness）
 
 - `in_progress` 只是工作流状态（占一个并发槽），**不代表会话还活着**。会话跑完/崩掉后必须有人检查，否则需求永远「进行中」且槽位永不释放（用户 2026-11-21 报的「假进行中」）。
@@ -136,7 +138,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 - **排队与启动**：`pumpQueues()` 在每个 pump 收尾跑一次；owner 当前 `in_progress` 数小于机器人的负载上限时调用 `startIssue()`：**新建该需求专属会话**
   （`createAgent`，预设 = owner）→ 发 `issue.started`（带 `wake: {mode:'reuse', sessionId}`）→ `in_progress`、`phase='dev'`。
 - **提交/验收**：`issue.submitted` → `awaiting_acceptance`（`phase` 清空）；`issue.reviewed` accept → `accepted`
-  （记 `acceptedBy/acceptedAt`），reject → 回 `in_progress`。
+  （记 `acceptedBy/acceptedAt`），reject → 回 `in_progress`。**accept 不唤醒任何人**：提交时跟进会话已经退休，再唤醒只会把已结束的会话 resume 回来跑一轮空转；reject 仍然唤醒跟进会话继续改（`commands-api.js` 只为 reject 带 `wake`，`policy.js` 对 accept 兜底返回 `mode: none`）。
 - **唤醒目标**：issue 事件优先打 `leadSessionId`（跟进人），没有才退回 `mainSessionId`（建单人）。
 - **子任务回执**：`task.completed` / `task.failed` 走 L0 回到派发者，owner 不用轮询。
 - **阶段**：`wb_issue_comment({ phase })` 在 `in_progress` 里切 `dev` / `test`，状态不变。

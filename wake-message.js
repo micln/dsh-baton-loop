@@ -25,7 +25,12 @@ export function wakeMessageText(event, decision) {
   } else if (event.type === 'issue.submitted') {
     lines.push('有人提交了这条需求等你验收；看完再决定接受或打回。')
   } else if (event.type === 'issue.reviewed') {
-    lines.push('验收结果出来了：接受就可以收尾，被打回就继续改。')
+    // Acceptance no longer wakes anyone (policy returns mode none), so this is
+    // the rejection branch in practice; keep both texts accurate in case an
+    // older accepted event is ever redelivered.
+    lines.push(event.payload?.verdict === 'accept'
+      ? '这条需求已经通过验收，本轮工作到此结束。'
+      : '验收结果是被打回：按批注继续改，改完再调用 wb_issue_submit。')
   } else {
     lines.push('需要你处理时直接回复；处理完请用 wb_task_complete 或 wb_issue_comment 回报。')
   }

@@ -135,7 +135,15 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, res
         dedupeKey: commandKey('issue.reviewed', issueId),
         partition: `issue:${issueId}`,
         subject: { kind: 'issue', id: issueId },
-        payload: { issueId, verdict, by, summary: verdict === 'accept' ? '需求已验收' : '需求被打回', wake: { mode: 'reuse', sessionId: issue.leadSessionId ?? undefined } },
+        // Acceptance wakes nobody: the work is over and its session is retired.
+        // A rejection must reach the follower (or the creator) so work resumes.
+        payload: {
+          issueId,
+          verdict,
+          by,
+          summary: verdict === 'accept' ? '需求已验收' : '需求被打回',
+          ...(verdict === 'reject' ? { wake: { mode: 'reuse', sessionId: issue.leadSessionId ?? undefined } } : {}),
+        },
       })
       await internal().pumpNow()
       return runtime.store.get('issues', issueId)?.issue

@@ -44,10 +44,12 @@ test('accepting a requirement ends its follow-up session', async () => {
 
   // The submit above already retired it; accepting must stay a no-op rather
   // than resurrect anything.
+  const before = api.status().lastWake
   await api.reviewIssue({ issueId: issue.id, verdict: 'accept', by: 'human' })
   await settle()
   assert.equal(api.getIssue(issue.id).state, 'accepted')
   assert.equal(agents.has(sessionId), false)
+  assert.deepEqual(api.status().lastWake, before, 'acceptance must not wake the retired follow-up session')
 })
 
 test('a comment arriving before the session drains keeps it alive', async () => {

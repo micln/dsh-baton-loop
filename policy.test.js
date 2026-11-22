@@ -41,6 +41,24 @@ test('editing the requirement text wakes nobody', () => {
   assert.equal(decision.reason, 'requirement text edit')
 })
 
+test('accepting a requirement wakes nobody', () => {
+  // The follower session is retired on acceptance; waking it only resumes a
+  // conversation that has nothing left to do.
+  const decision = decide(event({ type: 'issue.reviewed', subject: { kind: 'issue', id: 'issue-1' }, payload: { issueId: 'issue-1', verdict: 'accept' } }), {
+    issues: () => issue({ state: 'accepted', leadSessionId: 's-lead' }),
+  })
+  assert.equal(decision.mode, 'none')
+  assert.equal(decision.reason, 'acceptance ends the work')
+})
+
+test('rejecting a requirement still wakes the follower', () => {
+  const decision = decide(event({ type: 'issue.reviewed', subject: { kind: 'issue', id: 'issue-1' }, payload: { issueId: 'issue-1', verdict: 'reject' } }), {
+    issues: () => issue({ state: 'in_progress', leadSessionId: 's-lead' }),
+  })
+  assert.equal(decision.mode, 'reuse')
+  assert.equal(decision.sessionId, 's-lead')
+})
+
 test('a producer-named target wins over every rule', () => {
   const decision = decide(event({ payload: { wake: { mode: 'reuse', sessionId: 's-x' } } }), {
     rules: [{ id: 'r', when: {}, then: { mode: 'reuse', sessionId: 's-y' } }],

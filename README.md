@@ -89,7 +89,7 @@ The line between the panes is draggable: drag it to resize the list (both panes 
 
 ## An issue's journey
 
-Create an issue (pool) → assign it to a bot (ready, queued by capacity) → the bot works in a dedicated session (in progress, optionally development or testing) → submit for human acceptance → accept or reject (back to in progress) → continue toward merge or release after acceptance.
+Create an issue (pool) → assign it to a bot (ready, queued by capacity) → the bot works in a dedicated session (in progress, optionally development or testing) → submit for human acceptance → accept or reject (back to in progress) → continue toward merge or release after acceptance. Submitting ends the follow-up session; **acceptance only changes state and wakes nobody**, while a rejection brings that session back to keep working.
 
 **Recovery after interruption.** The workbench periodically checks stalled in-progress issues and dispatched tasks, and tries to continue in the original session rather than creating another. Already queued messages are woken first. The original session and its preset must still be available; older records without a reliable session binding, or repeated failures, require human attention. After the retry limit, an issue may still occupy a concurrency slot; inspect it and close it manually if appropriate. Session messages and workbench records cannot be committed atomically, so execution exactly once cannot be guaranteed after an abrupt exit. Check the original session before intervening.
 

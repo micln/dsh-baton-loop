@@ -99,6 +99,13 @@ export function decide(event, context) {
     return { level: 'L2', mode: 'none', reason: 'requirement text edit' }
   }
 
+  // Acceptance ends the work: the follower session is retired right after this
+  // event, so waking it only burns one interrupted turn. A rejection still
+  // wakes it, because that is how the work continues.
+  if (event.type === 'issue.reviewed' && event.payload?.verdict === 'accept') {
+    return { level: 'L2', mode: 'none', reason: 'acceptance ends the work' }
+  }
+
   if (event.type === 'task.completed' || event.type === 'task.failed') {
     const task = tasks(event.payload?.taskId)
     const initiator = task?.initiator?.sessionId
