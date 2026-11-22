@@ -2,8 +2,9 @@ import { test, mock } from 'node:test'
 import fs from 'node:fs'
 import { syncBuiltinESMExports } from 'node:module'
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, writeFileSync, unlinkSync, readdirSync, mkdirSync, symlinkSync, utimesSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync, unlinkSync, readdirSync, mkdirSync, symlinkSync, utimesSync } from 'node:fs'
 import { hostname } from 'node:os'
+import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ProjectFiles } from './project-files.js'
@@ -47,6 +48,35 @@ test('project ownership is exclusive until the correct owner releases it', () =>
     a.releaseProjectOwner()
     b.acquireProjectOwner()
     b.releaseProjectOwner()
+  } finally { rmSync(root, { recursive: true, force: true }) }
+})
+
+test('a dead owner left by a crash is reclaimed; live and foreign owners are not', () => {
+  // The panel's restart exits the host without disposing, so the marker outlives
+  // its process. Refusing it forever makes the whole project unreadable after one
+  // restart (the panel then reports "no such issue" for every requirement).
+  const root = mkdtempSync(join(tmpdir(), 'baton-files-'))
+  try {
+    const a = new ProjectFiles(root)
+    a.acquireProjectOwner()
+    const lock = join(a.root, '.baton/owner.lock')
+    const dead = spawnSync(process.execPath, ['-e', 'process.exit(0)']).pid
+    writeFileSync(lock, JSON.stringify({ version: 1, token: 'dead-token', pid: dead, host: hostname() }, null, 2))
+    const b = new ProjectFiles(root)
+    b.acquireProjectOwner()
+    assert.equal(b.verifyProjectOwner(), true)
+    assert.equal(JSON.parse(readFileSync(lock, 'utf8')).pid, process.pid, 'the new owner rewrote the marker')
+    b.releaseProjectOwner()
+
+    // A live pid on this host is never reclaimed.
+    writeFileSync(lock, JSON.stringify({ version: 1, token: 'live-token', pid: process.pid, host: hostname() }, null, 2))
+    assert.throws(() => new ProjectFiles(root).acquireProjectOwner(), { code: 'OWNER_EXISTS' })
+    assert.equal(existsSync(lock), true, 'a live owner lock is never deleted')
+
+    // Neither is another host's marker, even when its pid is gone.
+    writeFileSync(lock, JSON.stringify({ version: 1, token: 'foreign-token', pid: dead, host: 'some-other-host' }, null, 2))
+    assert.throws(() => new ProjectFiles(root).acquireProjectOwner(), { code: 'OWNER_EXISTS' })
+    assert.equal(existsSync(lock), true)
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 

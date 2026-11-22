@@ -182,8 +182,17 @@ export class ProjectFiles {
     let fd, stat, created = false
     try {
       try { fd = openSync(file, 'wx', 0o600) } catch (error) {
-        if (error.code === 'EEXIST') throw problem('OWNER_EXISTS', `project already owned: ${file}`)
-        throw error
+        if (error.code !== 'EEXIST') throw error
+        // A process that exits without disposing (the panel's restart does
+        // exactly that) leaves this marker behind. Reclaim it only when the
+        // recorded pid is gone on this host — the record locks already follow
+        // this rule, and without it one forced exit makes the whole project
+        // unreadable until a human deletes the file.
+        if (!reclaim(file)) throw problem('OWNER_EXISTS', `project already owned: ${file}`)
+        try { fd = openSync(file, 'wx', 0o600) } catch (retry) {
+          if (retry.code === 'EEXIST') throw problem('OWNER_EXISTS', `project already owned: ${file}`)
+          throw retry
+        }
       }
       created = true
       stat = fstatSync(fd)
