@@ -148,6 +148,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
   保存后会立刻重排队列（`saveRole` 末尾 `schedulePump()`）。
 - 老库里的机器人没有 `load` 字段：boot 时 `seedRoles()` 按 id 补齐（缺 load 的按出厂值写回），
   不覆盖用户已设的值。
+  种子机器人 `steward` 的出厂 `load: 3` 是**显式值**，不跟随设置页的默认并发（见 `roles.js` 的 `seedRoles()`）。
 - **指派**：`api.assignIssue` / `wb_issue_assign` / 面板指派卡 → 发 `issue.assigned`，`pool → ready`。
 - **排队与启动**：`pumpQueues()` 在每个 pump 收尾跑一次；owner 当前 `in_progress` 数小于机器人的负载上限时调用 `startIssue()`：**新建该需求专属会话**
   （`createAgent`，预设 = owner）→ 发 `issue.started`（带 `wake: {mode:'reuse', sessionId}`）→ `in_progress`、`phase='dev'`。
