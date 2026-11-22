@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { DICTS } from './client-chunks.mjs'
 
 /**
  * The panel's decision rows used to leak the bus's internal tokens (`L-target`,
@@ -35,7 +36,7 @@ function loadClientBundle() {
 
 const client = loadClientBundle()
 const core = client.core
-const dict = lang => key => (Object.hasOwn(core.DICTS[lang], key) ? core.DICTS[lang][key] : key)
+const dict = lang => key => (Object.hasOwn(DICTS[lang], key) ? DICTS[lang][key] : key)
 
 /** Every event type the host records a decision for (see the `decisions/` store). */
 const EVENT_TYPES = [
@@ -105,9 +106,9 @@ test('a blocked wake explains what the gate did', () => {
 
 test('every recorded event type has a Chinese name', () => {
   for (const type of EVENT_TYPES) {
-    assert.equal(core.eventLabel(dict('zh'), type), core.DICTS.zh[`event_${type.replace('.', '_')}`])
+    assert.equal(core.eventLabel(dict('zh'), type), DICTS.zh[`event_${type.replace('.', '_')}`])
     assert.notEqual(core.eventLabel(dict('zh'), type), type, `${type} still shows raw`)
-    assert.ok(core.DICTS.en[`event_${type.replace('.', '_')}`].length > 0, `${type} is missing in en`)
+    assert.ok(DICTS.en[`event_${type.replace('.', '_')}`].length > 0, `${type} is missing in en`)
   }
   // An unknown type stays raw rather than turning into a wrong sentence.
   assert.equal(core.eventLabel(dict('zh'), 'issue.unknown'), 'issue.unknown')

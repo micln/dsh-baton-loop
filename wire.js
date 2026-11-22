@@ -103,7 +103,7 @@ export const WORKBENCH_SPEC = Object.freeze([
     params: [
       arg('id', STRING, 'Bot id.'),
       arg('name', STRING, 'Display name; empty falls back to the id.'),
-      arg('prompt', STRING, 'Prompt prepended to every wake message.'),
+      arg('prompt', STRING, 'Prompt injected only on the session\'s first wake.'),
       arg('allow', STRING, 'Comma separated tool allowlist; empty for none.'),
       arg('deny', STRING, 'Comma separated tool denylist; empty for none.'),
       arg('model', STRING, 'Optional provider/model override; empty for the default.'),
@@ -159,7 +159,7 @@ export const WORKBENCH_SPEC = Object.freeze([
     params: [
       arg('id', STRING, 'Role id.'),
       arg('name', STRING, 'Display name; empty falls back to the id.'),
-      arg('prompt', STRING, 'Prompt prepended to every wake message.'),
+      arg('prompt', STRING, 'Prompt injected only on the session\'s first wake.'),
       arg('allow', STRING, 'Comma separated tool allowlist; empty for none.'),
       arg('deny', STRING, 'Comma separated tool denylist; empty for none.'),
       arg('model', STRING, 'Optional provider/model override; empty for the default.'),
@@ -363,6 +363,26 @@ export const WORKBENCH_SPEC = Object.freeze([
       type: 'object',
       properties: { items: { type: 'array', items: RECORD } },
       required: ['items'],
+      additionalProperties: false,
+    },
+  },
+  {
+    method: 'listEvents',
+    description: 'Bus events with their actor, project and wake outcome, newest first.',
+    params: [
+      optional('limit', NUMBER, 'Page size, default 100 (max 200).'),
+      optional('workspace', STRING, 'Project key to list; empty lists every project.'),
+      optional('before', NUMBER, 'Only events older than this seq, for the next page.'),
+    ],
+    result: {
+      type: 'object',
+      properties: {
+        items: { type: 'array', items: RECORD },
+        total: NUMBER,
+        hasMore: BOOLEAN,
+        projects: { type: 'array', items: RECORD },
+      },
+      required: ['items', 'total', 'hasMore', 'projects'],
       additionalProperties: false,
     },
   },

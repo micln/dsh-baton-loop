@@ -33,17 +33,46 @@ function delay(ms) {
   })
 }
 
+/** Prompt marker: the bot whose prompt already opened this session. */
+function promptMarkKey(sessionId) {
+  return `rolePrompt_${sessionId}`
+}
+
+/** Record that this bot's prompt already opened the session. */
+function markPrompted(sessionId, roleId) {
+  runtime.store.put('meta', promptMarkKey(sessionId), { value: { role: roleId, at: Date.now() } })
+}
+
+/** A bot's prompt, trimmed; empty when the bot is gone or has no prompt. */
+function rolePromptText(roleId) {
+  const prompt = roleId === null ? undefined : getRole(roleId)?.prompt
+  return typeof prompt === 'string' ? prompt.trim() : ''
+}
+
+/**
+ * Which bot prompt this wake should inject, if any. A session hears its bot's
+ * instructions once: the first wake after creation, or the first wake after the
+ * session was bound to a different bot.
+ */
+function freshPromptRole(sessionId) {
+  const boundRole = roleOf(sessionId) ?? null
+  if (boundRole === null || rolePromptText(boundRole) === '') return null
+  const marker = runtime.store.get('meta', promptMarkKey(sessionId))?.value
+  return marker?.role === boundRole ? null : boundRole
+}
+
 /** Deliver one wake into an existing or a fresh session. */
 async function wake(event, decision, issueId, issueLeadTarget = false) {
+  // The session is decided before the message: a bot bound to a fresh session
+  // (a task dispatched by bot id) contributes its prompt to the message, and the
+  // dedupe compares queued content byte for byte.
+  const plannedSessionId = decision.mode === 'fresh'
+    ? (event.payload?.sessionId ?? `session-wb-${randomUUID()}`)
+    : decision.sessionId
   const targetKey = decision.mode === 'fresh'
     ? `fresh:${decision.preset ?? 'default'}`
     : `reuse:${decision.sessionId}`
   const message = buildWakeMessage(event, decision, targetKey)
-  const boundRole = roleOf(decision.mode === 'reuse' ? decision.sessionId : '') ?? null
-  const rolePrompt = boundRole === null ? undefined : getRole(boundRole)?.prompt
-  if (typeof rolePrompt === 'string' && rolePrompt.trim() !== '') {
-    message.content[0].text = `${rolePrompt.trim()}\n\n${message.content[0].text}`
-  }
   const doneKey = `wake:${message.id}`
   if (!await runtime.store.flush()) throw new Error(`cannot verify durable wake state: ${runtime.store.lastWriteError}`)
   const prior = runtime.store.get('meta', doneKey)?.value
@@ -55,8 +84,19 @@ async function wake(event, decision, issueId, issueLeadTarget = false) {
     return
   }
   const sessionId = decision.mode === 'fresh'
-    ? (prior?.sessionId ?? event.payload?.sessionId ?? `session-wb-${randomUUID()}`)
+    ? (prior?.sessionId ?? plannedSessionId)
     : decision.sessionId
+  // The bot prompt opens the conversation once, not every wake. The decision is
+  // made once, when the intent is written, and the intent then carries it: a
+  // replay must rebuild byte-identical content even if the binding moved.
+  let promptRole = null
+  if (prior !== undefined) {
+    promptRole = prior.rolePrompt === true ? (prior.role ?? null) : null
+  } else {
+    promptRole = freshPromptRole(plannedSessionId)
+  }
+  const prompt = promptRole === null ? '' : rolePromptText(promptRole)
+  if (prompt !== '') message.content[0].text = `${prompt}\n\n${message.content[0].text}`
   const stillValid = () => {
     refreshProjects()
     const currentTask = event.payload?.taskId ? runtime.store.get('tasks', event.payload.taskId)?.task : undefined
@@ -94,11 +134,12 @@ async function wake(event, decision, issueId, issueLeadTarget = false) {
       if (!recorded) throw new Error(`wake ${message.id} delivery uncertain; manual confirmation required`)
     }
     if (!await ctx.sessions.flush(agent.session)) throw new Error(`cannot persist reconciled session wake ${message.id}`)
+    if (promptRole !== null) markPrompted(agent.id, promptRole)
     runtime.store.put('meta', doneKey, { value: { ...prior, delivered: true } })
     if (!await runtime.store.flush()) throw new Error('cannot persist reconciled wake')
     return
   }
-  runtime.store.put('meta', doneKey, { value: { phase: 'intent', sessionId, eventId: event.id } })
+  runtime.store.put('meta', doneKey, { value: { phase: 'intent', sessionId, eventId: event.id, rolePrompt: promptRole !== null, role: promptRole } })
   if (!await runtime.store.flush()) throw new Error('cannot persist wake intent; no session was started')
   if (!stillValid()) throw new Error(`project or recovery state unavailable before session access: ${event.id}`)
   agent = decision.mode === 'fresh'
@@ -122,7 +163,8 @@ async function wake(event, decision, issueId, issueLeadTarget = false) {
   const idle = agent.whenIdle()
   await Promise.race([idle.catch(() => undefined), delay(config.wakeFlushTimeoutMs)])
   if (!await ctx.sessions.flush(agent.session)) throw new Error(`cannot persist session wake ${message.id}`)
-  runtime.store.put('meta', doneKey, { value: { at: Date.now(), sessionId: agent.id, eventId: event.id, delivered: true } })
+  if (promptRole !== null) markPrompted(agent.id, promptRole)
+  runtime.store.put('meta', doneKey, { value: { at: Date.now(), sessionId: agent.id, eventId: event.id, delivered: true, rolePrompt: promptRole !== null } })
   if (!await runtime.store.flush()) throw new Error('cannot persist wake delivery')
   runtime.status.lastWake = { eventId: event.id, sessionId: agent.id, mode: decision.mode }
 }

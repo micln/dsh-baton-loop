@@ -103,9 +103,14 @@ test('a requirement whose follower session cannot be revived stops for human att
   await api.pumpNow()
 
   const issue = api.getIssue('relive-2')
-  assert.equal(issue.state, 'in_progress')
+  // Giving up quietly left the requirement "in progress" forever: the panel showed
+  // 进行中, the slot stayed taken, and the only clue was a status field nobody looks
+  // at. The stop must be a real one state, with its reason on the requirement.
+  assert.equal(issue.state, 'blocked')
   assert.equal(issue.leadSessionId, lead)
-  assert.match(api.runtime.status.lastRelive.error, /人工处理/)
+  assert.equal(issue.resumeState, 'in_progress')
+  assert.match(issue.blockedReason, /自动续跑已达 1 次，需人工处理/)
+  assert.equal(api.runtime.status.lastRelive.action, 'stopped')
 })
 
 test('unblocking a requirement clears the reason and reopens the work', async () => {
@@ -251,4 +256,146 @@ test('boot attaches the sessions of requirements started before the workspace ho
     await new Promise(resolve => setTimeout(resolve, 5))
   }
   assert.ok(workspaceStub.attached.includes(lead), 'the stored requirement session is attached on boot')
+})
+
+/** Every event the bus keeps, oldest first. */
+const busEvents = api => api.runtime.store.entries('log').flatMap(([, row]) => (row?.event ? [row.event] : []))
+
+/**
+ * Boot one requirement in progress whose follower session is alive and idle: the
+ * shape a sweep sees once the follower's turn ended but the session still exists.
+ */
+async function idleRequirement(t, { reliveLimit, quietHours, startClock }) {
+  const agents = new Map([[MAIN, fakeAgent(MAIN)]])
+  const { api } = await boot({
+    agents,
+    hideCreated: true,
+    config: { reliveCooldownMs: 0, reliveLimit, ...(quietHours ? { quietHours } : {}) },
+  })
+  const seed = (type, extra) => api.emit({
+    source: 'workbench',
+    type,
+    partition: 'issue:budget-1',
+    subject: { kind: 'issue', id: 'budget-1' },
+    payload: { issueId: 'budget-1', by: 'human', bySessionId: 'human', ...extra },
+  })
+  await seed('issue.created', { title: 'idle follower', body: '' })
+  await seed('issue.assigned', { assignee: 'steward' })
+  await api.pumpNow()
+  assert.equal(api.getIssue('budget-1').state, 'in_progress')
+  // The sweep ignores requirements touched in the last minute, so drive time with a
+  // fixed clock instead of sleeping 61 s per round.
+  let clock = startClock ?? Date.now()
+  t.mock.method(Date, 'now', () => clock)
+  return {
+    api,
+    lead: api.getIssue('budget-1').leadSessionId,
+    recoveries: () => busEvents(api).filter(event => event.type === 'issue.recovery'),
+    reliveMeta: () => api.runtime.store.get('meta', 'relive:budget-1')?.value,
+    setClock(value) {
+      clock = value
+    },
+    async minute() {
+      clock += 61_000
+      await api.pumpNow()
+    },
+  }
+}
+
+test('the relive budget bounds how often a stuck requirement is woken', async t => {
+  // The reported loop: a requirement stayed "in progress" while its follower went
+  // idle, so every sweep woke it again — for ever. The budget exists to stop that,
+  // and when it runs out the requirement must stop instead of holding a slot.
+  const { api, recoveries, reliveMeta, minute } = await idleRequirement(t, { reliveLimit: 2 })
+
+  for (let sweep = 0; sweep < 6; sweep += 1) await minute()
+
+  assert.equal(recoveries().length, 2, 'the budget bounds the number of automatic re-wakes')
+  // Counted once per wake: the sweep writes the authoritative attempt and the bus
+  // must not add a second one for the same recovery event.
+  assert.equal(reliveMeta().attempts, 2, 'each re-wake is counted exactly once')
+
+  const stopped = api.getIssue('budget-1')
+  assert.equal(stopped.state, 'blocked', 'an exhausted budget stops the requirement')
+  assert.equal(stopped.resumeState, 'in_progress')
+  assert.match(stopped.blockedReason, /自动续跑已达 2 次，需人工处理/)
+  assert.equal(api.runtime.status.lastRelive.action, 'stopped')
+
+  const stopEvent = busEvents(api).find(event => event.type === 'issue.blocked')
+  assert.ok(stopEvent, 'the stop is an event, so the panel log shows why it stopped')
+  assert.equal(stopEvent.payload?.automated, true)
+  assert.notEqual(api.status().lastWake?.eventId, stopEvent.id, 'an automatic stop wakes nobody')
+})
+
+test('unblocking a requirement that spent its relive budget gives it a fresh budget', async t => {
+  // The stop is advice, not a trap: a human who fixed the follower session gets the
+  // automatic recovery back.
+  const { api, recoveries, minute } = await idleRequirement(t, { reliveLimit: 1 })
+
+  await minute()
+  assert.equal(api.getIssue('budget-1').state, 'blocked')
+  assert.equal(recoveries().length, 1)
+
+  await api.unblockIssue('budget-1', 'follower fixed', 'human')
+  assert.equal(api.getIssue('budget-1').state, 'in_progress')
+  await minute()
+
+  assert.equal(recoveries().length, 2, 'a human unblock re-opens the budget')
+})
+
+test('quiet hours suspend automatic recovery instead of spending the budget', async t => {
+  // A wake dropped by the dispatch gate (quiet hours) used to be counted as an
+  // attempt anyway, so a requirement whose follower was idle over a quiet evening
+  // was blocked with "自动续跑已达 3 次" although nothing had ever been woken.
+  // A future date keeps the driven clock ahead of the timestamps the requirement
+  // was created with, so only the quiet window decides whether the sweep runs.
+  const at = (hour, minute, second) => new Date(2027, 0, 2, hour, minute, second).getTime()
+  const { api, recoveries, reliveMeta, minute, setClock } = await idleRequirement(t, {
+    reliveLimit: 2,
+    quietHours: ['03:00-03:05'],
+    startClock: at(3, 0, 30),
+  })
+
+  for (let sweep = 0; sweep < 3; sweep += 1) await minute()
+
+  assert.equal(recoveries().length, 0, 'the sweep does not even ask for a wake')
+  assert.equal(reliveMeta(), undefined, 'and spend no budget')
+  assert.equal(api.getIssue('budget-1').state, 'in_progress')
+  assert.equal(api.runtime.status.lastRelive.action, 'quiet-hours')
+
+  setClock(at(3, 6, 0))
+  // Two pumps: a single pass already drains several sweeps, and a second one must
+  // not add anything beyond the budget.
+  await api.pumpNow()
+  await api.pumpNow()
+
+  assert.equal(recoveries().length, 2, 'the whole budget is still there once the window closes')
+  assert.equal(reliveMeta().attempts, 2)
+  assert.equal(api.getIssue('budget-1').state, 'blocked')
+})
+
+test('a recorded stop that never reached the bus is sent again instead of stalling', async t => {
+  // `emit` can fail after the budget was already marked as given up (the project
+  // write failed, or the process died). Waiting for a human then means waiting for
+  // a stop nobody can see: the requirement stays "in progress" for ever.
+  const { api, recoveries, reliveMeta, setClock } = await idleRequirement(t, { reliveLimit: 2 })
+  // Coherent history without touching the project file: last touched when it was
+  // created, gave up a minute later, silent for another minute since. The clock is
+  // the only thing that moves, so the sweep cannot lose a race against
+  // `refreshProjects()` re-reading the snapshot from disk.
+  const gaveUpAt = Date.now() + 60_000
+  api.runtime.store.put('meta', 'relive:budget-1', { value: { attempts: 2, at: gaveUpAt, gaveUp: true } })
+  await api.runtime.store.flush()
+  setClock(gaveUpAt + 60_000)
+
+  await api.pumpNow()
+
+  const issue = api.getIssue('budget-1')
+  assert.equal(issue.state, 'blocked', 'the pending stop actually lands')
+  assert.match(issue.blockedReason, /自动续跑已达 2 次，需人工处理/)
+  assert.equal(recoveries().length, 0, 'the retry only sends the stop, not a wake')
+  assert.equal(reliveMeta().attempts, 2, 'the retry spends no extra budget')
+
+  await api.pumpNow()
+  assert.equal(busEvents(api).filter(event => event.type === 'issue.blocked').length, 1, 'the stop is sent once')
 })

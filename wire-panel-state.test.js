@@ -192,7 +192,7 @@ test('typing survives the bundle being replaced under the user', () => {
   assert.equal(client.core.readRoleDraft(storage).name, '开发', 'an absent draft is not an explicit clear')
   client.core.persistRoleDraft(storage, null, true)
   assert.equal(storage.getItem(client.core.ROLE_DRAFT_KEY), null, 'only an explicit clear removes a draft')
-  assert.equal(client.core.readRoleDraft(memoryStorage({ [client.core.ROLE_DRAFT_KEY]: '{"load":0}' })).load, 3, 'a bad capacity falls back to the default')
+  assert.equal(client.core.readRoleDraft(memoryStorage({ [client.core.ROLE_DRAFT_KEY]: '{"load":0}' })).load, '', 'a bad capacity falls back to "follow the default"')
   assert.equal(client.core.readRoleDraft(memoryStorage({ [client.core.ROLE_DRAFT_KEY]: '[]' })), null)
 })
 

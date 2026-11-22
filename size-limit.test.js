@@ -8,7 +8,19 @@ import { readdirSync, readFileSync } from 'node:fs'
 const SOFT = 600
 const HARD = 800
 const LEGACY = {
-  'client.js': 5083,
+  // `client.js` keeps its line budget here, but two pure-data blocks now live in
+  // package-local chunks (`client.dicts.js`, `client.styles.js`) loaded through
+  // `require.async`. The host only hot-reloads the main bundle, so an edited
+  // chunk still needs `touch client.js` to bump the rev
+  // (docs/HANDOFF-2026-11-21-file-size-split.md). 5083 carried the scroll-edge
+  // work, 5403 the events tab (list, rows, filter chips, payload disclosure) plus
+  // the id-chip/scroll work another session landed in the same working tree;
+  // 5418 bought the pool/open "end requirement" valve (`canCloseIssue` and the
+  // header wiring). The dictionaries and the stylesheet then moved out of the
+  // bundle: measured 4792 lines on 2026-11-22. The budget stays at 5418 — the
+  // reclaimed ~626 lines are headroom for new features, not a reason to raise it
+  // again; spending them fully means trimming first.
+  'client.js': 5418,
 }
 
 const dir = new URL('.', import.meta.url)

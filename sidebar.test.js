@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { chunkRequire } from './client-chunks.mjs'
 
 /** The id shared by the `main` page and its `sidebar.panellist` row. */
 const PANEL_ID = 'workbench'
@@ -17,10 +18,11 @@ function loadClientBundle() {
     useEffect: () => {},
     useSyncExternalStore: () => ({}),
   }
-  const require = id => {
+  // `apply()` loads the dictionary and stylesheet chunks through require.async.
+  const require = chunkRequire(id => {
     if (id === 'react') return react
     throw new Error(`unexpected require: ${id}`)
-  }
+  })
   // eslint-disable-next-line no-new-func -- the bundle is a script, not a module
   new Function('window', source)(globalThis.window)
   assert.ok(captured !== undefined, 'client bundle must call __ModuleLoader__.load')
@@ -44,11 +46,11 @@ test('header combines navigation and actions, retaining all tab and button callb
   assert.equal(tabs.props.className, 'wb-tabs')
   assert.equal(actions.props.className, 'wb-head-right')
   const buttons = tabs.children.flat()
-  assert.deepEqual(buttons.map(button => button.props.key), ['req', 'roles', 'settings'])
-  assert.deepEqual(buttons.map(button => button.props['data-on']), [false, true, false])
+  assert.deepEqual(buttons.map(button => button.props.key), ['req', 'events', 'roles', 'settings'])
+  assert.deepEqual(buttons.map(button => button.props['data-on']), [false, false, true, false])
   for (const button of buttons) button.props.onClick()
   for (const button of actions.children.filter(child => child?.type === 'button')) button.props.onClick()
-  assert.deepEqual(calls, ['req', 'roles', 'settings', 'compose', 'restart', 'refresh'])
+  assert.deepEqual(calls, ['req', 'events', 'roles', 'settings', 'compose', 'restart', 'refresh'])
 })
 
 /** Stub enough of the DOM for `apply()` to install its stylesheet. */

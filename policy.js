@@ -106,6 +106,14 @@ export function decide(event, context) {
     return { level: 'L2', mode: 'none', reason: 'acceptance ends the work' }
   }
 
+  // An automatic stop is the end of the line, not a request for more work: the
+  // sweep already woke this session `reliveLimit` times without progress, so
+  // waking it again would re-open the requirement it just stopped and burn a turn
+  // for nothing. A human blocking a requirement still wakes its owner.
+  if (event.type === 'issue.blocked' && event.payload?.automated === true) {
+    return { level: 'L2', mode: 'none', reason: 'automatic stop ends the work' }
+  }
+
   if (event.type === 'task.completed' || event.type === 'task.failed') {
     const task = tasks(event.payload?.taskId)
     const initiator = task?.initiator?.sessionId

@@ -5,12 +5,80 @@
  * Extracted from index.js; behaviour is unchanged.
  */
 import { basename } from 'node:path'
+import { toPathKey } from './store.js'
+
+/** Page size the event list defaults to; the panel asks for one page at a time. */
+const EVENT_PAGE = 100
+const EVENT_PAGE_MAX = 200
 
 /** Stable key for grouping issues by project: workspace id, else the path, else a single bucket. */
 export function workspaceIdOf(issue) {
   if (typeof issue?.workspaceId === 'string' && issue.workspaceId !== '') return issue.workspaceId
   if (typeof issue?.workspacePath === 'string' && issue.workspacePath !== '') return issue.workspacePath
   return '(none)'
+}
+
+/** Panel-side key for the project an event was written in. */
+function projectKeyOf(project) {
+  if (project === null || project === undefined) return '(none)'
+  if (typeof project.id === 'string' && project.id !== '') return project.id
+  if (typeof project.path === 'string' && project.path !== '') return project.path
+  return '(none)'
+}
+
+/** The `{workspaceId, path}` recorded next to an event when it was emitted. */
+function storedEventProject(meta, event) {
+  const value = meta.get(toPathKey(`eventProject:${event.id}`))?.value
+  if (value === null || typeof value !== 'object') return null
+  const id = typeof value.workspaceId === 'string' && value.workspaceId !== '' ? value.workspaceId : null
+  const path = typeof value.path === 'string' && value.path !== '' ? value.path : null
+  if (id === null && path === null) return null
+  return { id, path }
+}
+
+/** Human-facing project title; the panel falls back to its own dictionary when null. */
+function projectTitleOf(project, titles) {
+  if (project === null) return null
+  if (project.id !== null) {
+    const title = titles.get(project.id)
+    if (typeof title === 'string' && title !== '') return title
+  }
+  return project.path === null ? null : basename(project.path)
+}
+
+/** Panel-shaped event: envelope, actor, project and the wake outcome it got. */
+function eventRow(entry, decision, roleOf) {
+  const event = entry.event
+  const payload = event.payload ?? {}
+  // `bySessionId` is the actor every write carries; a few commands also send
+  // `by`. It is a session id, `human`, or `workbench` (the plugin's own loops).
+  const by = typeof payload.bySessionId === 'string' && payload.bySessionId !== ''
+    ? payload.bySessionId
+    : typeof payload.by === 'string' && payload.by !== '' ? payload.by : null
+  return {
+    id: event.id,
+    seq: event.seq,
+    ts: event.ts,
+    source: event.source,
+    type: event.type,
+    partition: event.partition,
+    subjectKind: event.subject?.kind ?? null,
+    subjectId: event.subject?.id ?? null,
+    depth: event.depth,
+    by,
+    byRole: by === null ? null : roleOf(by) ?? null,
+    project: entry.project,
+    payload,
+    decision: decision === undefined ? null : {
+      level: decision.level,
+      mode: decision.mode,
+      sessionId: decision.sessionId ?? null,
+      preset: decision.preset ?? null,
+      reason: decision.reason ?? '',
+      suppressed: decision.suppressed ?? null,
+      decidedAt: decision.decidedAt ?? null,
+    },
+  }
 }
 
 /**
@@ -21,8 +89,9 @@ export function workspaceIdOf(issue) {
  * @param {() => (Array<object>|undefined)} deps.listRegistryWorkspaces registered workspaces, if any.
  * @param {(cwd: string) => object} deps.describeWorkspace which project a directory belongs to.
  * @param {(sessionId: string) => (string|null)} deps.roleOf role bound to a session.
+ * @param {(issueId: string) => (object|null)} [deps.startStatus] failed-start state for one requirement.
  */
-export function createQueries({ ctx, runtime, refreshProjects, listRegistryWorkspaces, describeWorkspace, roleOf }) {
+export function createQueries({ ctx, runtime, refreshProjects, listRegistryWorkspaces, describeWorkspace, roleOf, startStatus }) {
   const methods = {
     listIssues({ state, label, limit, workspace } = {}) {
       refreshProjects()
@@ -32,7 +101,10 @@ export function createQueries({ ctx, runtime, refreshProjects, listRegistryWorks
         .filter(issue => label === undefined || issue.labels.includes(label))
         .filter(issue => workspace === undefined || workspace === null || workspaceIdOf(issue) === workspace)
         .sort((left, right) => right.updatedAt - left.updatedAt)
+      // A queued requirement whose session could not be opened needs a visible
+      // reason on its row: the queue would otherwise look like it is just idle.
       return filtered.slice(0, limit ?? 20)
+        .map(issue => ({ ...issue, start: typeof startStatus === 'function' ? startStatus(issue.id) : null }))
     },
     /** Projects seen in the issue store, with their issue counts. */
     workspaces() {
@@ -86,6 +158,60 @@ export function createQueries({ ctx, runtime, refreshProjects, listRegistryWorks
       }
       items.push(...[...extras.values()].sort((left, right) => right.count - left.count))
       return { items, total: items.length }
+    },
+    /**
+     * Bus events for the panel's event tab, newest first.
+     *
+     * Project attribution is the mapping written next to the event when it was
+     * emitted (`eventProject:<id>`), never a replay of history into a project:
+     * an event whose project was not recorded stays unattributed. The page is
+     * cursor-based (`before` = the oldest seq already shown) so every event is
+     * reachable without loading the whole log at once.
+     */
+    listEvents({ limit, workspace, before } = {}) {
+      const store = runtime.store
+      const meta = new Map(store?.entries('meta') ?? [])
+      const decisions = new Map()
+      for (const [, row] of store?.entries('decisions') ?? []) {
+        const decision = row.decision
+        if (decision === undefined || typeof decision.eventId !== 'string') continue
+        if (decisions.has(decision.eventId)) continue
+        decisions.set(decision.eventId, decision)
+      }
+      const events = (store?.entries('log') ?? [])
+        .map(([, row]) => row.event)
+        .filter(event => event !== undefined && event !== null)
+        .map(event => ({ event, project: storedEventProject(meta, event) }))
+        .sort((left, right) => right.event.seq - left.event.seq)
+      const titles = new Map((listRegistryWorkspaces() ?? []).map(item => [item.id, item.title]))
+      const projects = new Map()
+      for (const entry of events) {
+        const key = projectKeyOf(entry.project)
+        const current = projects.get(key)
+        if (current === undefined) {
+          projects.set(key, {
+            key,
+            id: entry.project?.id ?? null,
+            path: entry.project?.path ?? null,
+            title: projectTitleOf(entry.project, titles),
+            count: 1,
+          })
+        } else current.count += 1
+      }
+      const scoped = workspace === undefined || workspace === null || workspace === ''
+        ? events
+        : events.filter(entry => projectKeyOf(entry.project) === workspace)
+      const remaining = Number.isFinite(before) && before > 0
+        ? scoped.filter(entry => entry.event.seq < before)
+        : scoped
+      const page = Math.max(1, Math.min(Number.isFinite(limit) ? limit : EVENT_PAGE, EVENT_PAGE_MAX))
+      const items = remaining.slice(0, page).map(entry => eventRow(entry, decisions.get(entry.event.id), roleOf))
+      return {
+        items,
+        total: scoped.length,
+        hasMore: remaining.length > items.length,
+        projects: [...projects.values()].sort((left, right) => right.count - left.count),
+      }
     },
     /** Live agents (one per running session), with the project and team each belongs to. */
     agents() {

@@ -156,9 +156,10 @@ export async function loadWorkbenchService(api) {
     }
 
     /** Close a requirement and free the slot it holds. */
-    closeIssue(issueId, note) {
+    async closeIssue(issueId, note) {
       if (typeof issueId !== 'string' || issueId === '') throw new Error('issueId is required')
-      return { issue: api.closeIssue(issueId, note) }
+      const issue = await api.closeIssue(issueId, typeof note === 'string' ? note : '', api.humanActor)
+      return { issue: issueView(issue) }
     }
 
     /** Create a requirement from the panel, optionally starting a chosen agent on it. */
@@ -241,6 +242,15 @@ export async function loadWorkbenchService(api) {
       const rows = store === undefined ? [] : store.entries('log').map(([, row]) => row.event)
       const tail = rows.sort((left, right) => right.seq - left.seq).slice(0, Math.min(limit ?? 20, 200))
       return { items: tail.reverse().map(eventView) }
+    }
+
+    /** Bus events with actor, project and wake outcome, newest first. */
+    listEvents(limit, workspace, before) {
+      return api.listEvents({
+        limit,
+        workspace: typeof workspace === 'string' && workspace !== '' ? workspace : undefined,
+        before: Number.isFinite(before) ? before : 0,
+      })
     }
 
     /** Wake decisions, including the gates that stopped a wake. */

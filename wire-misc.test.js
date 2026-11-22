@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { client } from './wire-fixture.js'
+import { DICTS, chunk } from './client-chunks.mjs'
 
 test('"needs me" covers human steps and stalled worker sessions', () => {
   const now = 1_000_000
@@ -27,17 +27,40 @@ test('"needs me" covers human steps and stalled worker sessions', () => {
 })
 
 test('both locales carry every key the panel renders', () => {
-  const en = Object.keys(client.core.DICTS.en).sort()
-  const zh = Object.keys(client.core.DICTS.zh).sort()
+  const en = Object.keys(DICTS.en).sort()
+  const zh = Object.keys(DICTS.zh).sort()
   assert.deepEqual(en, zh)
   for (const key of en) {
-    assert.ok(client.core.DICTS.en[key].length > 0, `en.${key} is empty`)
-    assert.ok(client.core.DICTS.zh[key].length > 0, `zh.${key} is empty`)
+    assert.ok(DICTS.en[key].length > 0, `en.${key} is empty`)
+    assert.ok(DICTS.zh[key].length > 0, `zh.${key} is empty`)
   }
 })
 
-test('a role avatar falls back to its name and its card carries the identity', () => {
-  assert.equal(client.core.roleAvatarText({ id: 'dev', name: '开发', avatar: '🛠' }), '🛠')
+test('a failed preset surfaces in the error bar and clears after a successful mount', () => {
+  assert.equal(client.core.presetFailureText(undefined), undefined)
+  assert.equal(client.core.presetFailureText({}), undefined)
+  assert.equal(client.core.presetFailureText({ lastPresetError: '' }), undefined)
+  const text = client.core.presetFailureText({ lastPresetError: 'dev@session-wb-1 (issue-1): Unknown agent preset: dev' })
+  assert.match(text, /Unknown agent preset: dev/)
+  // The panel adds only the localized prefix; the host text stays verbatim.
+  assert.match(DICTS.en.presetFailed + text, /^Session start failed: dev@/)
+  assert.match(DICTS.zh.presetFailed + text, /^会话启动失败：dev@/)
+})
+
+test('a queued requirement says why its start failed and when it retries', () => {
+  const t = key => DICTS.en[key]
+  const now = 1_000_000
+  assert.equal(client.core.startRetryText(undefined, t, now), undefined)
+  assert.equal(client.core.startRetryText({ attempts: 2 }, t, now), undefined)
+  assert.equal(client.core.startRetryText({ attempts: 2, error: '' }, t, now), undefined)
+  const cooling = client.core.startRetryText({ attempts: 2, error: 'Unknown agent preset: dev', nextStartAt: now + 45_000 }, t, now)
+  assert.match(cooling, /failed \(2 so far\): Unknown agent preset: dev/)
+  assert.match(cooling, /Retrying in 45s/)
+  const due = client.core.startRetryText({ attempts: 1, error: 'boom', nextStartAt: now - 1 }, t, now)
+  assert.match(due, /next sweep/)
+})
+
+test('a role avatar falls back to its name and its card carries the identity', () => {  assert.equal(client.core.roleAvatarText({ id: 'dev', name: '开发', avatar: '🛠' }), '🛠')
   assert.equal(client.core.roleAvatarText({ id: 'dev', name: '开发', avatar: '' }), '开')
   assert.equal(client.core.roleAvatarText({ id: 'dev', name: '', avatar: '  ' }), 'd')
   assert.equal(client.core.roleAvatarText(undefined), '?')
@@ -82,7 +105,10 @@ test('the project key is the one the host buckets issues by', () => {
 test('a narrow list keeps the role name, truncating it instead of hiding it', () => {
   // The name is the only text a role row carries, so no container query may
   // hide it: below the pills breakpoint the name truncates with an ellipsis.
-  const source = readFileSync(new URL('./client.js', import.meta.url), 'utf8')
+  const source = chunk('client.styles.js').stylesheet({
+    BORDER: 'VAR', SURFACE: 'VAR', RAISED: 'VAR', HOVER: 'VAR',
+    SELECTED: 'VAR', MUTED: 'VAR', TEXT: 'VAR', ACCENT: 'VAR',
+  })
   const hidden = []
   for (let at = source.indexOf('@container'); at !== -1; at = source.indexOf('@container', at + 1)) {
     const open = source.indexOf('{', at)
@@ -161,4 +187,19 @@ test('the restart button only relaunches a development host', async () => {
   assert.equal(reloaded, 1)
   assert.equal(panel.get().notice, 'restarting')
   assert.equal(panel.get().error, undefined)
+})
+
+test('a requirement can be ended from every state that still holds a slot', () => {
+  // The host accepts `pool|open → closed`; the header used to hide the button
+  // for those two, so an invalid or unwanted pool requirement could not be
+  // dropped (user report, 2026-11-22).
+  for (const state of ['pool', 'open', 'ready', 'in_progress', 'blocked', 'awaiting_acceptance']) {
+    assert.equal(client.core.canCloseIssue({ state }), true, `${state} must offer "end requirement"`)
+  }
+  for (const state of ['closed', 'accepted', 'done']) {
+    assert.equal(client.core.canCloseIssue({ state }), false, `${state} must not offer "end requirement"`)
+  }
+  assert.equal(client.core.canCloseIssue(undefined), false)
+  assert.equal(client.core.canCloseIssue(null), false)
+  assert.equal(client.core.canCloseIssue({}), false)
 })

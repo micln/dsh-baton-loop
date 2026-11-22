@@ -133,7 +133,12 @@ export function fakeContext({ storage, agents = new Map(), createHook, workspace
     // session gets provider/model; the web surfaces stay absent like headless.
     get: name => {
       if (name === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'test', model: 'test-1' }) }
-      if (name === 'agentPresets') return { mount: mountPreset ?? (async () => {}), select: async () => {}, list: async () => [{ id: 'standard', name: 'Standard' }, { id: 'mini', name: 'Mini' }] }
+      if (name === 'agentPresets') {
+        // One knob drives both mounting paths: `select` while a fresh session is
+        // still blank, `mount` when a persisted one is resumed.
+        const mountPresetComposition = mountPreset ?? (async () => {})
+        return { mount: mountPresetComposition, select: mountPresetComposition, list: async () => [{ id: 'standard', name: 'Standard' }, { id: 'mini', name: 'Mini' }] }
+      }
       if (name === 'sessionQuery') return { readSession: readSession ?? (async id => ({ session: { id, agentPreset: 'standard' }, events: [] })) }
       if (name === 'workspaceRegistry') {
         if (workspaceRegistry !== undefined) return workspaceRegistry
@@ -165,6 +170,7 @@ export function fakeContext({ storage, agents = new Map(), createHook, workspace
  */
 export function fakeWorkspaceRegistry(path = currentFixture.root) {
   const attached = []
+  const detached = []
   const workspace = {
     path,
     title: 'wb',
@@ -175,9 +181,17 @@ export function fakeWorkspaceRegistry(path = currentFixture.root) {
         attached.push(sessionId)
       }
     },
+    async detachSession(sessionId) {
+      const index = workspace.sessionIds.indexOf(sessionId)
+      if (index !== -1) {
+        workspace.sessionIds.splice(index, 1)
+        detached.push(sessionId)
+      }
+    },
   }
   return {
     attached,
+    detached,
     workspace,
     registry: {
       list: () => [workspace],

@@ -16,7 +16,7 @@ import { existsSync } from 'node:fs'
  * @param {(message: string) => void} deps.trace debug trace sink.
  * @param {{track: Function}} deps.retirement session retirement tracker.
  * @param {(issue: object, key: string) => unknown} deps.knob one setting for one requirement.
- * @param {{attach: Function}} deps.workspaceSync Workspace membership sync.
+ * @param {{attach: Function, detach: Function}} deps.workspaceSync Workspace membership sync.
  */
 export function createAgentSessions({ ctx, runtime, config, trace, retirement, knob, workspaceSync }) {
 /**
@@ -103,13 +103,25 @@ async function createAgent(preset, issueId, sessionId = `session-wb-${randomUUID
       })
       runtime.ownedAgents.set(sessionId, handle.agent)
       retirement.track(sessionId, handle)
+      // Group before mounting: `attach()` never throws (failures are recorded in
+      // `status.lastWorkspaceError`), so a preset failure still leaves a session
+      // the user can see under its workspace instead of an orphan.
+      await workspaceSync.attach(sessionId, cwd)
       // `create()` records the preset on the session header but does not mount
       // its composition, so a wake session reached the model with only the
       // globally mounted tools — no bash, no file write — and every agent
       // reported it could not do the work. Selecting the preset while the
       // session is still blank mounts it.
-      await mountPreset(handle.agent, agentPreset)
-      await workspaceSync.attach(sessionId, cwd)
+      try {
+        await mountPreset(handle.agent, agentPreset, issueId)
+      } catch (error) {
+        // A session without its preset has no tools and cannot do the work: roll
+        // it back instead of leaving a half-made session for the user to delete.
+        // The original error is rethrown so `startIssue()` keeps the requirement
+        // in `ready` rather than claiming `in_progress` on a dead session.
+        await discardSession(sessionId, handle)
+        throw error
+      }
       return handle.agent
     } catch (error) {
       lastError = error
@@ -122,22 +134,46 @@ async function createAgent(preset, issueId, sessionId = `session-wb-${randomUUID
 
 
 /**
+ * Undo a session that was created but could not be finished: drop the ownership
+ * records, remove it from its Workspace, and dispose the handle.
+ *
+ * A failed dispose is reported (`status.lastError` + trace) rather than thrown:
+ * the caller must rethrow the original preset error, which is what keeps the
+ * requirement in `ready` instead of `in_progress` on a dead session.
+ */
+async function discardSession(sessionId, handle) {
+  runtime.ownedAgents.delete(sessionId)
+  retirement.untrack(sessionId)
+  await workspaceSync.detach(sessionId)
+  try {
+    await handle.dispose()
+  } catch (error) {
+    const message = String(error?.message ?? error)
+    runtime.status.lastError = `dispose ${sessionId}: ${message}`
+    trace(`dispose failed ${sessionId} ${message}`)
+  }
+}
+
+/**
  * Mount the wake session's preset composition.
  *
- * Optional service: a profile without the preset registry keeps working with
- * whatever the session inherited, and a failure is recorded instead of
- * failing the wake.
+ * The registry is optional, but a missing one or a failing `select` fails the
+ * create: a session without its preset has no tools. The reason is recorded in
+ * `status.lastPresetError` (shown in the panel) before the error is rethrown.
  */
 
-async function mountPreset(agent, agentPreset) {
-  if (typeof agentPreset !== 'string' || agentPreset === '') throw new Error('cannot create session: preset missing')
-  const presets = ctx.get('agentPresets')
-  if (presets === undefined || typeof presets.select !== 'function') throw new Error('cannot create session: agentPresets.select unavailable')
+async function mountPreset(agent, agentPreset, issueId) {
+  const label = `${agentPreset}@${agent.id}${issueId === undefined ? '' : ` (${issueId})`}`
   try {
+    if (typeof agentPreset !== 'string' || agentPreset === '') throw new Error('cannot create session: preset missing')
+    const presets = ctx.get('agentPresets')
+    if (presets === undefined || typeof presets.select !== 'function') throw new Error('cannot create session: agentPresets.select unavailable')
     await presets.select(agent, agentPreset)
+    // A stale failure must not stay on the panel after a later success.
+    runtime.status.lastPresetError = undefined
     trace(`preset ${agentPreset} -> ${agent.id}`)
   } catch (error) {
-    runtime.status.lastPresetError = `${agentPreset}@${agent.id}: ${error?.message ?? String(error)}`
+    runtime.status.lastPresetError = `${label}: ${error?.message ?? String(error)}`
     trace(`preset failed ${runtime.status.lastPresetError}`)
     throw error
   }

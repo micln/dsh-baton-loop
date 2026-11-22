@@ -9,6 +9,7 @@
  * Extracted from index.js; behaviour is unchanged.
  */
 import { randomUUID } from 'node:crypto'
+import { inQuietHours } from './policy.js'
 
 /**
  * @param {object} deps
@@ -24,8 +25,9 @@ import { randomUUID } from 'node:crypto'
  * @param {(issue: object, key: string) => unknown} deps.knob one setting for one requirement.
  * @param {(sessionId: string) => Promise<object>} deps.reuseAgent the live handle of an existing session.
  * @param {(sessionId: string) => string} deps.applyRolePolicy re-apply a bound role's tool policy.
+ * @param {Array<{start: number, end: number}>} [deps.quietRanges] parsed quiet hours (global, not a per-requirement knob).
  */
-export function createLiveness({ ctx, runtime, config, trace, emit, commandKey, isLocalOrigin, refreshProjects, projectAvailable, knob, reuseAgent, applyRolePolicy }) {
+export function createLiveness({ ctx, runtime, config, trace, emit, commandKey, isLocalOrigin, refreshProjects, projectAvailable, knob, reuseAgent, applyRolePolicy, quietRanges = [] }) {
 /** Session ids the host is actually running right now. */
 function liveSessionIds() {
   const live = new Set()
@@ -63,8 +65,39 @@ async function wakePending(agent, key, mark, stillValid) {
   return true
 }
 
+/**
+ * Send the automated stop for a requirement that spent its relive budget.
+ *
+ * The dedupe key comes from the budget epoch (`stored.at`) instead of a fresh
+ * uuid, so re-sending the same stop after a failed attempt is recognised as the
+ * same intent and swallowed by the bus instead of appending a second
+ * `issue.blocked`. A genuine second exhaustion starts a new epoch and therefore
+ * gets its own event.
+ */
+async function stopIssue(issue, stored, reason) {
+  return emit({
+    source: 'workbench',
+    type: 'issue.blocked',
+    partition: `issue:${issue.id}`,
+    dedupeKey: `relive-gaveup:${issue.id}:${stored?.at ?? 0}`,
+    subject: { kind: 'issue', id: issue.id },
+    // `automated` is the difference between this and a human blocking a
+    // requirement: the policy chain must not wake the session that just failed.
+    payload: { issueId: issue.id, reason, automated: true, by: 'workbench', bySessionId: 'workbench' },
+  })
+}
+
 async function reconcileStalledIssues() {
   if (runtime.reliving === true || runtime.store === undefined) return
+  // Quiet hours suspend the sweep as a whole. Letting the dispatch gate drop the
+  // wake instead would still spend an attempt (and eventually block the
+  // requirement as "woken too often") although no wake ever happened; the old
+  // behaviour was to stay quiet and try again after the window.
+  if (inQuietHours(Date.now(), quietRanges)) {
+    runtime.status.lastRelive = { action: 'quiet-hours' }
+    trace('relive:quiet-hours')
+    return
+  }
   runtime.reliving = true
   try {
     const live = liveSessionIds()
@@ -80,11 +113,49 @@ async function reconcileStalledIssues() {
       if (live.has(lead) && (candidate?.status !== 'idle' || Date.now() - issue.updatedAt < Math.max(cooldown, 60000))) continue
       const key = `relive:${issue.id}`
       const stored = runtime.store.get('meta', key)?.value
-      // A human (or the agent itself) unblocked a requirement that had already used
-      // up its relive budget: give it a fresh budget instead of blocking it again on
-      // the next sweep.
+      // The budget ran out and the stop was recorded: stay stopped until a human
+      // acts. `issue.unblocked` clears `blockedAt` and bumps `updatedAt`, which is
+      // the only thing allowed to hand out a fresh budget — re-budgeting while the
+      // block is still in flight is exactly the "wake again every minute" loop.
       if (stored?.gaveUp === true) {
+        const unblocked = issue.blockedAt == null && typeof issue.updatedAt === 'number' && issue.updatedAt >= (stored.at ?? 0)
+        if (!unblocked) {
+          // The stop was recorded but may never have reached the bus (the emit
+          // threw, or the process died right after the write). `issue.blocked`
+          // carries a stable dedupe key, so re-sending is free when it did land
+          // and required when it did not — otherwise the requirement would sit
+          // "in progress" with nobody working on it, which is the silent stall
+          // this sweep exists to end.
+          if (issue.blockedAt == null) {
+            const reason = `自动续跑已达 ${limit} 次，需人工处理`
+            runtime.status.lastRelive = { issueId: issue.id, action: 'stopped', error: reason }
+            trace(`relive:exhausted retry ${issue.id} attempts=${stored.attempts ?? 0}`)
+            await stopIssue(issue, stored, reason)
+          }
+          continue
+        }
         runtime.store.put('meta', key, { value: { attempts: 0, at: 0 } })
+        if (!await runtime.store.flush()) throw new Error('cannot persist relive budget reset')
+        runtime.status.lastRelive = { issueId: issue.id, action: 'rebudget', attempt: 0 }
+        trace(`relive:rebudget ${issue.id}`)
+        continue
+      }
+      // The dispatcher's per-requirement wake budget gates every wake before it
+      // touches a session; once spent, `issue.recovery` is dropped as `budget`
+      // and no wake happens. Emitting it anyway only spends the relive budget
+      // and ends with an "auto-retried N times" block that hides the real cause
+      // (the user sees 进行中 + an idle session while nothing is woken). Stop
+      // visibly instead, with the budget itself as the reason.
+      const wakeBudget = knob(issue, 'perIssueWakeBudget')
+      const spent = runtime.store.get('meta', `budget:${issue.id}`)?.value ?? 0
+      if (spent >= wakeBudget) {
+        const at = Date.now()
+        const reason = `唤醒预算已用尽（${wakeBudget} 次），需人工处理`
+        runtime.store.put('meta', key, { value: { ...(stored ?? { attempts: 0 }), gaveUp: true, at } })
+        if (!await runtime.store.flush()) throw new Error('cannot persist wake budget exhaustion')
+        runtime.status.lastRelive = { issueId: issue.id, action: 'stopped', error: reason }
+        trace(`relive:budget-spent ${issue.id} spent=${spent}`)
+        await stopIssue(issue, { ...(stored ?? {}), gaveUp: true, at }, reason)
         continue
       }
       const mark = stored ?? { attempts: 0, at: 0 }
@@ -94,7 +165,20 @@ async function reconcileStalledIssues() {
       if (Date.now() - mark.at < cooldown) continue
       if (typeof issue.updatedAt === 'number' && Date.now() - issue.updatedAt < Math.max(cooldown, 1)) continue
       if (mark.attempts >= limit) {
-        runtime.status.lastRelive = { issueId: issue.id, action: 'stopped', error: `自动续跑已达 ${limit} 次，请人工处理` }
+        // Stop holding the slot. Reporting the stop only in `status` left the
+        // requirement "in progress" for ever: nothing else ever revisits it, so the
+        // concurrency slot stayed taken and the panel showed work that nobody did.
+        const reason = `自动续跑已达 ${limit} 次，需人工处理`
+        const at = Date.now()
+        // Record the intent first, then send it: a crash between the two leaves a
+        // `gaveUp` marker the next sweep picks up and re-sends (see above), while
+        // the opposite order would rely on reading the event back to know the
+        // budget was spent.
+        runtime.store.put('meta', key, { value: { ...mark, gaveUp: true, at } })
+        if (!await runtime.store.flush()) throw new Error('cannot persist relive budget exhaustion')
+        runtime.status.lastRelive = { issueId: issue.id, action: 'stopped', error: reason }
+        trace(`relive:exhausted ${issue.id} attempts=${mark.attempts}`)
+        await stopIssue(issue, { ...mark, gaveUp: true, at }, reason)
         continue
       }
       try {
@@ -113,9 +197,7 @@ async function reconcileStalledIssues() {
         trace(`relive:failed ${issue.id} ${error?.message ?? error}`)
         continue
       }
-      runtime.store.put('meta', key, { value: { ...mark, at: Date.now() } })
-      if (!await runtime.store.flush()) throw new Error('cannot persist recovery scheduling')
-      await emit({
+      const result = await emit({
         source: 'workbench',
         type: 'issue.recovery',
         partition: `issue:${issue.id}`,
@@ -132,6 +214,11 @@ async function reconcileStalledIssues() {
           summary: '在原跟进会话继续这条需求',
         },
       })
+      // The sweep owns this count, not the dispatcher: only this side knows a wake
+      // was actually requested. Stamping the event id makes the dispatcher's
+      // idempotent bump a no-op for this event instead of a second attempt.
+      runtime.store.put('meta', key, { value: { ...mark, attempts: mark.attempts + 1, at: Date.now(), eventId: result?.event?.id ?? null } })
+      if (!await runtime.store.flush()) throw new Error('cannot persist recovery attempt')
       runtime.status.lastRelive = { issueId: issue.id, action: 'rewake', attempt: mark.attempts + 1 }
       trace(`relive:rewake ${issue.id} session=${lead} attempt=${mark.attempts + 1}`)
     }

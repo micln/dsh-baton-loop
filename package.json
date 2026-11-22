@@ -44,6 +44,8 @@
     "workspace-sync.js",
     "session-retire.js",
     "client.js",
+    "client.dicts.js",
+    "client.styles.js",
     "cordis.patch.yml",
     "locale/*.json",
     "README.md",

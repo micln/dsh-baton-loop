@@ -120,6 +120,42 @@ export function createWorkspaceSync({ ctx, runtime, config, trace, issues, issue
     }
   }
 
+  /**
+   * Remove one session from whichever workspace lists it; never throws.
+   *
+   * Used to roll back a session that failed before it could start work. The
+   * `present` cache is dropped first so a later `attach()` re-checks membership
+   * instead of assuming the workspace still has it.
+   * @returns {'detached'|'absent'|'unavailable'|'failed'}
+   */
+  async function detach(sessionId) {
+    if (typeof sessionId !== 'string' || sessionId === '') return 'absent'
+    present.delete(sessionId)
+    const registry = currentRegistry()
+    if (registry === undefined || typeof registry.list !== 'function') return 'unavailable'
+    let workspace
+    try {
+      // `sessionIds` may be absent on a read-only shape: an empty array is a
+      // state, not an error, so this uses Array.isArray rather than truthiness.
+      workspace = registry.list().find(item => Array.isArray(item?.sessionIds) && item.sessionIds.includes(sessionId))
+    } catch (error) {
+      runtime.status.lastWorkspaceError = `detach ${sessionId}: ${String(error?.message ?? error)}`
+      trace(`workspace:detach failed ${sessionId} ${String(error?.message ?? error)}`)
+      return 'failed'
+    }
+    if (workspace === undefined) return 'absent'
+    if (typeof workspace.detachSession !== 'function') return 'unavailable'
+    try {
+      await workspace.detachSession(sessionId)
+      trace(`workspace:detach ${sessionId} -> ${workspace.path}`)
+      return 'detached'
+    } catch (error) {
+      runtime.status.lastWorkspaceError = `detach ${sessionId}: ${String(error?.message ?? error)}`
+      trace(`workspace:detach failed ${sessionId} ${String(error?.message ?? error)}`)
+      return 'failed'
+    }
+  }
+
   /** Live sessions, as the session store knows them right now. */
   async function attachLive(budget) {
     const sessions = ctx.get('sessions')
@@ -240,5 +276,5 @@ export function createWorkspaceSync({ ctx, runtime, config, trace, issues, issue
     timer = undefined
   }
 
-  return { start, stop, sweep, attach, owningWorkspacePath }
+  return { start, stop, sweep, attach, detach, owningWorkspacePath }
 }

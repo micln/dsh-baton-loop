@@ -194,11 +194,16 @@ export function registerTools(ctx, api) {
     async (args, exec) => {
       const actor = actorOf(exec)
       const issueId = requireString(args, 'issueId')
+      // Both events this tool emits must name the caller: without `bySessionId`
+      // the bus reads a self-review as a third-party write and wakes this very
+      // session twice (its own note and its own verdict).
+      const bySessionId = actor.sessionId ?? undefined
+      const by = actor.sessionId ?? api.humanActor
       if (typeof args.body === 'string' && args.body.trim() !== '') {
-        await api.addComment({ issueId, body: args.body.trim(), actor: actor.sessionId ?? api.humanActor })
+        await api.addComment({ issueId, body: args.body.trim(), actor: by, bySessionId })
         await api.pumpNow()
       }
-      const issue = await api.reviewIssue({ issueId, verdict: args.verdict, by: actor.sessionId ?? api.humanActor })
+      const issue = await api.reviewIssue({ issueId, verdict: args.verdict, by, bySessionId })
       return { issueId, state: issue.state, acceptedBy: issue.acceptedBy ?? null }
     },
     { isConcurrencySafe: () => true, presentCall: args => ({ card: 'generic', title: 'Review requirement', kind: 'write', rawInput: args.verdict }) },
@@ -391,7 +396,10 @@ export function registerTools(ctx, api) {
         issueId: { type: 'string', description: 'Issue this task belongs to, when any.' },
         mode: { type: 'string', enum: ['reuse', 'fresh'], description: 'reuse (default) continues a session; fresh opens one.' },
         sessionId: { type: 'string', description: 'Session to reuse; defaults to the issue main session, then the caller.' },
-        preset: { type: 'string', description: 'Agent preset for a fresh session.' },
+        preset: {
+          type: 'string',
+          description: 'Host agent preset id (e.g. standard) or a bot id for a fresh session. A bot id keeps the default preset and binds its prompt and tool policy; any other unknown name is rejected first.',
+        },
       },
       required: ['prompt'],
     },
@@ -545,11 +553,11 @@ export function registerTools(ctx, api) {
         id: { type: 'string', description: 'Bot id, e.g. dev / test / lead.' },
         name: { type: 'string', description: 'Display name; defaults to the id.' },
         avatar: { type: 'string', description: 'One emoji or one character shown in compact places; empty uses the first character of the name.' },
-        prompt: { type: 'string', description: 'Bot prompt, prepended to every wake of a bound session.' },
+        prompt: { type: 'string', description: 'Bot prompt; injected only on the session\'s first wake (or after rebinding to another bot).' },
         model: { type: 'string', description: 'Optional provider/model for sessions created for this bot.' },
         allow: { type: 'array', items: { type: 'string' }, description: 'Keep only these global tools.' },
         deny: { type: 'array', items: { type: 'string' }, description: 'Remove these global tools.' },
-        load: { type: 'number', description: 'How many requirements this agent may run at once; default 1.' },
+        load: { type: 'number', description: 'How many requirements this agent may run at once; 0 follows the Settings default for new bots.' },
       },
       required: ['id'],
     },
@@ -573,7 +581,7 @@ export function registerTools(ctx, api) {
   register(tool(
     'wb_bot_bind',
     'Bind a session to a bot (or clear it). Check `applied`: `failed` means the policy could not be applied and the binding may already be saved; `no-agent` means it was not applied because the session is unavailable. '
-      + 'Baton attempts the policy before its own wakes and does not wake on failure; sessions operated independently are not guaranteed to be restricted. The prompt is prepended on Baton wakes.',
+      + 'Baton attempts the policy before its own wakes and does not wake on failure; sessions operated independently are not guaranteed to be restricted. The prompt opens the session on its first wake, not on every wake.',
     {
       type: 'object',
       additionalProperties: false,

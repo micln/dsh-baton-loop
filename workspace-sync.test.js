@@ -16,12 +16,13 @@ function stage() {
   return { root, project, nested, outside }
 }
 
-function harness({ dirs, workspaces, live = [], stored = [], issues = [], registry = true } = {}) {
+function harness({ dirs, workspaces, live = [], stored = [], issues = [], registry = true, detachable = true } = {}) {
   const records = workspaces.map(path => ({ id: `w-${workspaces.indexOf(path)}`, path, title: path, sessionIds: [] }))
   const created = []
   const calls = { list: 0, persist: 0 }
   const entity = {
-    list: () => { calls.list += 1; return records },
+    // `list()` hands out the same writable entities the host exposes.
+    list: () => { calls.list += 1; return records.map(wrap) },
     async create(path) {
       const found = records.find(record => record.path === path)
       if (found !== undefined) { created.push(path); return wrap(found) }
@@ -36,6 +37,12 @@ function harness({ dirs, workspaces, live = [], stored = [], issues = [], regist
       if (dirs.get('reject') !== undefined && dirs.get('reject') === sessionId) throw new Error(`attach refused for ${sessionId}`)
       if (!record.sessionIds.includes(sessionId)) record.sessionIds.unshift(sessionId)
     },
+    ...(detachable ? {
+      async detachSession(sessionId) {
+        const index = record.sessionIds.indexOf(sessionId)
+        if (index !== -1) record.sessionIds.splice(index, 1)
+      },
+    } : {}),
   })
   const services = {
     workspaceRegistry: registry ? entity : undefined,
@@ -139,6 +146,30 @@ test('an attach failure is recorded, not thrown, and the next sweep retries', as
   dirs.delete('reject')
   await h.sync.sweep()
   assert.deepEqual(h.records[0].sessionIds, ['s1'])
+})
+
+test('detach removes membership and invalidates the attach cache', async () => {
+  const { project } = stage()
+  const h = harness({ dirs: new Map(), workspaces: [project] })
+  assert.equal(await h.sync.attach('s1', project), 'attached')
+  assert.equal(await h.sync.detach('s1'), 'detached')
+  assert.deepEqual(h.records[0].sessionIds, [])
+  // The cache is gone: a re-attach performs the write instead of answering 'present'.
+  assert.equal(await h.sync.attach('s1', project), 'attached')
+  assert.deepEqual(h.records[0].sessionIds, ['s1'])
+  assert.equal(await h.sync.detach('nobody'), 'absent')
+  assert.equal(await h.sync.detach(undefined), 'absent')
+})
+
+test('detach degrades instead of throwing when the registry cannot remove members', async () => {
+  const { project } = stage()
+  const h = harness({ dirs: new Map(), workspaces: [project], registry: false })
+  assert.equal(await h.sync.detach('s1'), 'unavailable')
+  const noMethod = harness({ dirs: new Map(), workspaces: [project], detachable: false })
+  assert.equal(await noMethod.sync.attach('s1', project), 'attached')
+  assert.equal(await noMethod.sync.detach('s1'), 'unavailable')
+  assert.deepEqual(noMethod.records[0].sessionIds, ['s1'])
+  assert.equal(noMethod.runtime.status.lastWorkspaceError, undefined)
 })
 
 test('without a workspace registry everything degrades to a no-op', async () => {

@@ -155,6 +155,39 @@ test('a comment from another session wakes the issue follower session once', asy
   assert.equal(api.getIssue(created.issueId).comments.length, 1)
 })
 
+test('a review written by the owning session does not wake itself', async () => {
+  const main = fakeAgent(MAIN)
+  const { tools, api } = await boot({ agents: new Map([[MAIN, main]]) })
+  const created = await callTool(tools, 'wb_issue_create', { title: 'T' }, main)
+  await callTool(tools, 'wb_issue_comment', { issueId: created.issueId, body: 'working', state: 'in_progress' }, main)
+  const before = main.received.length
+  // A rejection with a note emits a comment event and a review event. Both are
+  // written for the caller, so both must carry `bySessionId` or the tool wakes
+  // the session it just ran in.
+  await callTool(tools, 'wb_issue_review', { issueId: created.issueId, verdict: 'reject', body: 'needs work' }, main)
+  assert.equal(main.received.length, before, 'a review written by the issue session must not wake itself')
+  const rows = api.listEvents({ limit: 100 }).items
+  const reviewed = rows.find(row => row.type === 'issue.reviewed')
+  assert.equal(reviewed.payload.bySessionId, MAIN)
+  assert.equal(reviewed.decision.suppressed, 'self_trigger')
+  const commented = rows.find(row => row.type === 'issue.commented')
+  assert.equal(commented.payload.bySessionId, MAIN)
+  assert.equal(commented.decision.suppressed, 'self_trigger')
+  assert.equal(api.getIssue(created.issueId).state, 'in_progress')
+})
+
+test('a review from another session still wakes the owning session', async () => {
+  const main = fakeAgent(MAIN)
+  const other = fakeAgent('session-other')
+  const { tools } = await boot({ agents: new Map([[MAIN, main], ['session-other', other]]) })
+  const created = await callTool(tools, 'wb_issue_create', { title: 'T' }, main)
+  await callTool(tools, 'wb_issue_comment', { issueId: created.issueId, body: 'working', state: 'in_progress' }, main)
+  const before = main.received.length
+  await callTool(tools, 'wb_issue_review', { issueId: created.issueId, verdict: 'reject', body: 'needs work' }, other)
+  assert.ok(main.received.length > before, 'the follower session must learn about the rejection')
+  assert.equal(other.received.length, 0, 'the reviewer is never woken by its own write')
+})
+
 test('an external event routed by a rule wakes the named session', async () => {
   const target = fakeAgent('session-target')
   const { api } = await boot({
@@ -212,10 +245,10 @@ test('a task dispatched to a fresh session creates it and delivers the prompt', 
     agents: new Map([[MAIN, main]]),
     createHook: options => created.push(options),
   })
-  const result = await callTool(tools, 'wb_task_dispatch', { prompt: 'review the diff', mode: 'fresh', preset: 'reviewer' }, main)
+  const result = await callTool(tools, 'wb_task_dispatch', { prompt: 'review the diff', mode: 'fresh', preset: 'standard' }, main)
   assert.equal(result.mode, 'fresh')
   assert.equal(created.length, 1)
-  assert.equal(created[0].meta.agentPreset, 'reviewer')
+  assert.equal(created[0].meta.agentPreset, 'standard')
   assert.equal(created[0].sessionId, result.sessionId)
   assert.ok(result.sessionId.startsWith('session-wb-'))
 })

@@ -1,28 +1,20 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { chunk } from './client-chunks.mjs'
 
 /**
  * Typography contract: the panel copies the shell's type scale instead of keeping
- * a private ladder. The stylesheet is a template literal inside client.js, so the
- * rules are asserted against its source text — cheap, and it fails loudly if the
- * block is restructured.
+ * a private ladder. The rules live in the `client.styles.js` chunk, so they are
+ * asserted against what `stylesheet(tokens)` returns — the same text the panel
+ * installs into its `<style>` element. Theme tokens are passed as stable
+ * placeholders, since only the structure of the rules is under test here.
  */
-const source = readFileSync(new URL('./client.js', import.meta.url), 'utf8')
+const TOKEN_NAMES = ['BORDER', 'SURFACE', 'RAISED', 'HOVER', 'SELECTED', 'MUTED', 'TEXT', 'ACCENT']
+const placeholder = Object.fromEntries(TOKEN_NAMES.map(name => [name, 'VAR']))
+const css = chunk('client.styles.js').stylesheet(placeholder)
 
-function stylesheet() {
-  const marker = 'styleElement.textContent = `'
-  const start = source.indexOf(marker)
-  assert.ok(start >= 0, 'client.js must install a stylesheet')
-  const from = start + marker.length
-  const to = source.indexOf('\n`\n', from)
-  assert.ok(to > from, 'stylesheet template must terminate')
-  return source.slice(from, to)
-}
-
-// ${TEXT}-style interpolations carry their own `}`, which would truncate a rule at
-// the wrong place; neutralise them before slicing on rule boundaries.
-const css = stylesheet().replace(/\$\{[^}]*\}/g, 'VAR')
+// The placeholders keep each rule body self-contained, so slicing on `{`/`}` stays
+// safe even where a theme token used to interpolate.
 
 /** Every rule body whose selector ends with `selector`. */
 function rulesOf(selector) {

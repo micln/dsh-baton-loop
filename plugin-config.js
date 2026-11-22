@@ -48,6 +48,16 @@ export const DEFAULTS = Object.freeze({
   reliveCooldownMs: 60_000,
   reliveLimit: 3,
   /**
+   * Opening a session for a queued requirement can fail (a wrong `wakePreset`,
+   * a missing presets service). Each failure waits before the next attempt —
+   * base, 2×, 4× … capped — and once `startRetryLimit` attempts are spent the
+   * requirement is blocked with the reason, instead of a create/rollback pair
+   * on every pump and heartbeat. `startCooldownMs: 0` retries on the next pump.
+   */
+  startRetryLimit: 3,
+  startCooldownMs: 30_000,
+  startCooldownMaxMs: 300_000,
+  /**
    * Heartbeat that pumps stalled work: nothing else would create an event once
    * every requirement sat still. 0 disables it. Editable in the panel's
    * settings tab; `restartSweep()` re-arms the timer when it changes.
@@ -71,6 +81,13 @@ export function normalizeConfig(raw) {
       ? config.reliveCooldownMs
       : DEFAULTS.reliveCooldownMs,
     reliveLimit: positive(config.reliveLimit, DEFAULTS.reliveLimit),
+    startRetryLimit: positive(config.startRetryLimit, DEFAULTS.startRetryLimit),
+    startCooldownMs: Number.isInteger(config.startCooldownMs) && config.startCooldownMs >= 0
+      ? config.startCooldownMs
+      : DEFAULTS.startCooldownMs,
+    startCooldownMaxMs: Number.isInteger(config.startCooldownMaxMs) && config.startCooldownMaxMs >= 0
+      ? config.startCooldownMaxMs
+      : DEFAULTS.startCooldownMaxMs,
     reliveSweepMs: Number.isInteger(config.reliveSweepMs) && config.reliveSweepMs >= 0
       ? config.reliveSweepMs
       : DEFAULTS.reliveSweepMs,

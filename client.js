@@ -112,7 +112,7 @@ window.__ModuleLoader__.load({
         params: [
           arg('id', STRING, 'Bot id.'),
           arg('name', STRING, 'Display name; empty falls back to the id.'),
-          arg('prompt', STRING, 'Prompt prepended to every wake message.'),
+          arg('prompt', STRING, 'Prompt injected only on the session\'s first wake.'),
           arg('allow', STRING, 'Comma separated tool allowlist; empty for none.'),
           arg('deny', STRING, 'Comma separated tool denylist; empty for none.'),
           arg('model', STRING, 'Optional provider/model override; empty for the default.'),
@@ -168,7 +168,7 @@ window.__ModuleLoader__.load({
         params: [
           arg('id', STRING, 'Role id.'),
           arg('name', STRING, 'Display name; empty falls back to the id.'),
-          arg('prompt', STRING, 'Prompt prepended to every wake message.'),
+          arg('prompt', STRING, 'Prompt injected only on the session\'s first wake.'),
           arg('allow', STRING, 'Comma separated tool allowlist; empty for none.'),
           arg('deny', STRING, 'Comma separated tool denylist; empty for none.'),
           arg('model', STRING, 'Optional provider/model override; empty for the default.'),
@@ -373,6 +373,26 @@ window.__ModuleLoader__.load({
         },
       },
       {
+        method: 'listEvents',
+        description: 'Bus events with their actor, project and wake outcome, newest first.',
+        params: [
+          optional('limit', NUMBER, 'Page size, default 100 (max 200).'),
+          optional('workspace', STRING, 'Project key to list; empty lists every project.'),
+          optional('before', NUMBER, 'Only events older than this seq, for the next page.'),
+        ],
+        result: {
+          type: 'object',
+          properties: {
+            items: { type: 'array', items: RECORD },
+            total: NUMBER,
+            hasMore: BOOLEAN,
+            projects: { type: 'array', items: RECORD },
+          },
+          required: ['items', 'total', 'hasMore', 'projects'],
+          additionalProperties: false,
+        },
+      },
+      {
         method: 'listDecisions',
         description: 'Wake decisions, including suppressed ones when asked.',
         params: [optional('limit', NUMBER, 'How many rows, default 20.'), optional('includeSuppressed', BOOLEAN, 'Include gates that stopped a wake.')],
@@ -532,343 +552,19 @@ window.__ModuleLoader__.load({
 
     // ---- locales ----
 
-    const DICTS = {
-      en: {
-        entry: 'Baton Loop · Workbench', title: 'Baton Loop · Workbench',
-        subtitle: 'Your super workbench. Why should it be only a chat box?', close: 'Close',
-        compose: '+ New requirement', composeTitle: 'New requirement',
-        composeFieldTitle: 'Title', composeFieldBody: 'Body',
-        composeTitlePlaceholder: 'One line: what has to be done',
-        composeBodyPlaceholder: 'Context, expected outcome, acceptance. Markdown allowed.',
-        composeFieldWorkspace: 'Project (required)', composeFieldWorkspaceOptional: 'Project (optional)',
-        composeNoWorkspace: 'No project is known yet: the requirement will use the plugin\'s configured directory.',
-        composeFieldAgent: 'Bot to follow up', composeAgentAuto: 'Automatic assignment',
-        composeAgentNone: 'No bot (keep it in the pool)',
-        composeNoAgent: 'No bots are defined yet: create one on the Bots tab, or choose "no bot".',
-        composeHeldNeedsRestart: 'The running host is older than this panel: restart DSH, then create the requirement again to keep it in the pool. The other two choices work now.',
-        composeCreate: 'Create', composeCancel: 'Cancel',
-        composeDrawerHint: 'Automatic assignment hands it to an available bot; "no bot" keeps it in the pool until you assign it.',
-        createdNotice: 'Requirement created.', createdHeld: 'Requirement created and kept in the pool.',
-        createdAssigned: 'Requirement created and assigned to {role}.', refresh: 'Refresh',
-        restart: 'Restart DSH',
-        restartHint: 'Relaunch the host so changes to the host half load. The page reloads onto the new process, which no longer writes to the old terminal output.',
-        restarting: 'Restarting…',
-        restartDenied: 'Restarting from the panel is off: this host is not in development mode (`devMode: true` on the workbench entry).',
-        restartTimeout: 'The host did not come back; restart it by hand.', loading: 'Loading…',
-        busy: 'Working…', failed: 'Action failed',
-        emptyTitle: 'No requirements yet',
-        emptyBody: 'An requirement is a requirement, not a card you fill in here: an agent opens it from its session, so the work keeps a home.',
-        emptyStep1: 'Open a session and ask the agent to create an requirement.',
-        emptyStep2: 'It appears here. Comment on it — with a bound session, the comment wakes that session.',
-        emptyStep3: 'Dispatch a task from the requirement when another session should pick part of it up.',
-        emptyCopy: 'Copy a prompt for the agent', emptyCopied: 'Copied — paste it into a session',
-        emptyPrompt: 'Open a workbench requirement for this work: call wb_issue_create with a clear title, a body that states context, expected outcome and acceptance, and the labels that apply. Then tell me the requirement id.',
-        project: 'Project', projectAll: 'All projects',
-        recentProjects: 'Recent projects', projectNone: 'unassigned',
-        filterAll: 'All', filterPool: 'Pool',
-        filterReady: 'Ready', filterActive: 'In progress',
-        filterReview: 'To accept', filterDone: 'Accepted',
-        filterNeedsMe: 'Needs me', sessionIdle: 'session idle',
-        noWorkerSession: 'no worker session', assignTitle: 'Owner',
-        assignQuick: 'Assign…', assignedTo: 'Assigned to {role}; it is now in Ready.',
-        sessionLive: 'session running', sessionEnded: 'session unavailable',
-        sessionOrigin: 'Origin: {origin}', sessionOriginUnknown: 'unknown',
-        closeTitle: 'End this requirement',
-        closeHint: 'Ending a requirement frees the slot it holds. Use it when the worker session is gone and nobody will submit — otherwise the next requirement in line waits forever.',
-        blockedTitle: 'Blocked:', blockedNoReason: 'no reason recorded.',
-        blockedQueue: 'Clearing the block puts it back in the queue.',
-        blockedWork: 'Clearing the block reopens the work.', unblockAction: 'Clear block',
-        unblockedNotice: 'Block cleared; the requirement resumed.', closeAction: 'End requirement',
-        closedNotice: 'Requirement ended; its slot is free again.', assignee: 'Owner',
-        unassigned: 'unassigned', phase_dev: 'dev',
-        phase_test: 'test', accept: 'Accept',
-        reject: 'Send back', review: 'Review',
-        reviewHint: 'The owner submitted this requirement. Accepting finishes it; sending it back reopens the work with your note.',
-        reviewPlaceholder: 'What should change before this is accepted? (optional)',
-        assignHint: 'Nobody owns it yet. Pick a bot: the requirement moves to Ready, and a dedicated session starts when that bot has a slot.',
-        assignPlaceholder: 'bot or preset name',
-        queueWaiting: '{role} is running {running} requirement(s) (limit {limit}), so this one waits; it starts when a slot frees.',
-        queueHint: 'Waiting for a free slot on its owner.', heldTitle: 'No auto-assignment:',
-        heldHint: 'it stays in the pool until you pick a bot to follow up.', noMatch: 'Nothing matches this filter.',
-        state_pool: 'pool', state_ready: 'ready',
-        state_in_progress: 'in progress', state_awaiting_acceptance: 'to accept',
-        state_accepted: 'accepted', state_open: 'open',
-        state_in_progress: 'in progress', state_blocked: 'blocked',
-        state_done: 'done', state_closed: 'closed',
-        state_queued: 'queued', state_running: 'running',
-        state_failed: 'failed', state_cancelled: 'cancelled',
-        comments: 'Comments', commentsHint: '{count} comments',
-        searchPlaceholder: 'Search title, body or label', densityCompact: 'Compact',
-        densityComfortable: 'Comfortable', densityHint: 'Switch row density',
-        quickAccept: 'Accept', quickUnblock: 'Unblock',
-        acceptNotice: 'Requirement accepted.', autoWakes: '{count} automatic wake-ups',
-        noComments: 'No comments yet. The first comment is usually what wakes the agent.', noBody: 'No description.',
-        bodyEditHint: 'Click to edit the text', bodySave: 'Save',
-        bodyCancel: 'Cancel', bodyEditKeys: '⌘Enter saves · Esc cancels',
-        bodyEditNeedsRestart: 'The running host is older than this panel: restart DSH to edit the text.',
-        activity: 'Activity', noActivity: 'Nothing has happened yet. A comment starts the timeline.',
-        composerShortcut: 'Enter sends · Shift+Enter adds a line', sendShort: 'Send',
-        commentPlaceholder: 'Write a comment as yourself…',
-        commentHint: 'A comment is an issue.commented event. With a bound session it wakes that session; otherwise it waits in the unrouted queue.',
-        send: 'Send comment', actorHuman: 'human',
-        actorAgent: 'agent', actorYou: 'you',
-        openSession: 'Open session', reviewHintShort: 'Enter sends back',
-        reviewNeedsYou: 'Needs you', dispatch: '② Ask a session for a one-off task',
-        dispatchHint: 'A child task, not an owner: it goes on the bus, the target session works on it, and the result returns to whoever dispatched it. The requirement stage does not change.',
-        dispatchPrompt: 'What should the agent do for this requirement?', dispatchFresh: 'New session',
-        dispatchFreshHint: 'Opens a fresh session with its own preset', dispatchReuse: 'Bound session',
-        dispatchReuseHint: 'The session already bound to this requirement',
-        dispatchNoSession: 'This requirement has no bound session yet — a fresh one will be opened.',
-        bound: 'bound session', unbound: 'no bound session',
-        boundHint: 'Comments go to the follower session of this requirement; they never open a new one.',
-        unboundHint: 'No follower session yet: comments are only recorded and never start a session.', wakes: 'wakes',
-        wakesHint: 'Woken {count} times', decisions: 'Wake decisions',
-        noDecisions: 'No wake decision yet — comment once and it appears here.',
-        decisionsHint: 'One row per event: what the bus decided, and what stopped it.', suppressed: 'blocked',
-        gate_depth: 'cascade too deep', gate_quiet_hours: 'quiet hours',
-        gate_budget: 'requirement budget spent', gate_concurrency: 'all wake slots busy',
-        gate_unrouted: 'nothing matched', gateResult_unrouted: 'nothing could be woken: no follower session or matching rule yet',
-        gate_duplicate: 'already delivered', gate_self_trigger: 'the session woke itself',
-        event_issue_created: 'requirement created', event_issue_assigned: 'requirement assigned', event_issue_started: 'requirement started', event_issue_commented: 'comment added',
-        event_issue_submitted: 'submitted for review', event_issue_blocked: 'requirement blocked', event_issue_unblocked: 'blocker removed', event_issue_closed: 'requirement closed',
-        event_issue_reviewed: 'review decision', event_issue_recovery: 'requirement resumed', event_issue_relocated: 'requirement moved', event_issue_updated: 'text edited', event_task_dispatched: 'subtask dispatched',
-        event_task_completed: 'subtask completed', event_task_failed: 'subtask failed', event_task_recovery: 'subtask resumed', event_external_received: 'external event',
-        levelL_target: 'producer named the target', levelL0: 'task completion', levelL1: 'task thread',
-        levelL2: 'requirement session', levelL3: 'rule', levelL4: 'unrouted',
-        targetNone: 'nobody', targetFresh: 'new session', targetSession: 'session', unknownSession: 'unknown session',
-        issues: 'requirements', tabRoles: 'Bots',
-        tabSettings: 'Settings', settingsTitle: 'Settings',
-        settingsIntro: 'These knobs shape how this instance wakes sessions. A project layer overrides them only for requirements in that workspace.',
-        settingsLoading: 'Loading settings…', settingsEmpty: 'No settings loaded yet.',
-        settingsGlobal: 'Global', settingsProject: 'Project',
-        settingsGlobalHint: 'Global values apply everywhere. Saving writes them into this instance\'s storage.',
-        settingsPickProject: 'Project', settingsNoProjects: 'No workspace yet: open one in DSH first.',
-        settingsFile: 'File:',
-        settingsInheritHint: 'Only values that differ from the global layer are stored here; the rest inherit.',
-        settingsSave: 'Save settings', settingsSaved: 'Settings saved.',
-        settingsNeedsRestart: 'Settings cannot be safely saved by this host. Restart DSH and reload the settings.',
-        settingsReload: 'Reload', settingsReadError: 'Cannot read the project file',
-        settingsAutoAssign: 'Auto-assign new requirements', settingsAuto: 'First available bot',
-        settingsNone: 'Off (leave in the pool)', settingsAgentLoad: 'Queue limit per bot',
-        settingsWakePreset: 'Session preset', settingsReliveLimit: 'Max automatic revivals',
-        settingsReliveCooldown: 'Revival cooldown (ms)', settingsWakeBudget: 'Wake budget per requirement',
-        settingsMaxDepth: 'Max cascade depth', settingsMaxWakes: 'Max concurrent wakes',
-        settingsSweep: 'Heartbeat interval (ms)', settingsDevMode: 'Development mode (panel restart button)',
-        settingsDevModeHint: 'Draws "Restart DSH" in the panel header: it relaunches this host process so host-half edits load. Only turn it on for an instance you started yourself from a terminal.',
-        settingsDevModeOn: 'Show the restart button', settingsCustom: 'Overridden',
-        settingsResetHint: 'Back to the global value; saving drops it from this project file.',
-        settingsPresetMissing: 'Not in the host preset list',
-        settingsHelpAutoAssign: 'Who picks up a requirement nobody assigned: the first bot in order, nobody (it stays in the pool), or one named bot.',
-        settingsHelpAgentLoad: 'How many requirements one bot runs at the same time. More than this waits in the queue instead of failing.',
-        settingsHelpWakePreset: 'Every wake opens a fresh session from this preset, which decides the tools and skills it gets.',
-        settingsHelpReliveLimit: 'How many times a stalled requirement may be restarted automatically before the workbench stops and waits for a person.',
-        settingsHelpReliveCooldown: 'Minimum gap between two automatic restarts of the same requirement, in milliseconds.',
-        settingsHelpWakeBudget: 'Total wake-ups one requirement may cause; anything beyond is blocked.',
-        settingsHelpMaxDepth: 'How many sessions deep a wake may cascade when sessions wake each other.',
-        settingsHelpMaxWakes: 'How many sessions this instance may wake at the same time.',
-        settingsHelpSweep: 'How often the workbench looks for stalled requirements, in milliseconds. 0 turns the heartbeat off.',
-        settingsHelpDevMode: 'Shows "Restart DSH" in the panel header so host-half edits load. Only for an instance you started from a terminal.',
-
-        roleTitle: 'Bots',
-        roleHint: 'A bot is a global named definition with an avatar, prompt, concurrency budget, optional model and tool policy. Requirements assigned to it start a dedicated session; each wake carries its prompt. Bots can only narrow the global tool set; adding tools needs a preset. Hover an avatar to see its identity.',
-        roleId: 'id (used by assignment)', roleName: 'display name',
-        roleAvatar: 'avatar',
-        roleAvatarHint: 'Click the avatar to pick one; it is shown alone where the name does not fit. With no pick, the first character of the name is used.',
-        roleAvatarPick: 'Choose an avatar', roleAvatarChange: 'Change avatar',
-        roleAvatarUseName: 'Use the first character of the name', rolePrompt: 'prompt',
-        roleBasics: 'Basics', roleTools: 'Tool policy',
-        roleToolsHint: 'Everything is ticked by default: untick what this bot must not use. A bot can only narrow the global tool set; adding tools needs a preset.',
-        roleAllTools: 'all tools', roleToolsAll: 'Tick all',
-        roleToolsClear: 'Untick all', roleAllTools: 'all tools',
-        roleToolsAll: 'Tick all', roleToolsClear: 'Untick all',
-        roleAllTools: '全部工具', roleToolsAll: '全选',
-        roleToolsClear: '全不选',
-        roleToolsEmpty: 'The host reported no tool names (headless profile or no tools service), so there is nothing to tick yet.',
-        rolePolicyReload: 'Tool policy cannot be safely saved. Select the bot again and reload the tool catalog; your current draft may need to be copied first.',
-        rolePolicyExisting: 'Select the existing bot before editing it, to preserve its tool policy.',
-        rolePolicyEmptyAllow: 'This bot has an allow-only policy. At least one tool must remain selected; an empty allow list would grant all tools.',
-        roleToolsNone: 'nothing ticked', roleModel: 'model',
-        roleModelHint: 'Leave it on the default to inherit from the session.', roleModelDefault: 'default model',
-        roleCapacity: 'Capacity', roleLoad: 'requirements at once',
-        roleLoadHint: 'Extra requirements wait in Ready until a slot frees up.', roleRunning: 'In progress now',
-        roleQueued: 'queued', roleNoRunning: 'Nothing running right now.',
-        roleSave: 'Save bot', roleDelete: 'Delete bot',
-        roleSaved: 'Saved {name}.', roleDeleted: 'Bot deleted.',
-        roleEmpty: 'No bots yet. Fill the form on the right and save.', rolePolicyNone: 'all tools',
-        roleBind: 'Bot for this session', roleUnbind: 'no bot (all tools)',
-        tabAgents: 'Sessions', noAgents: 'No agent is running right now. Open a session and it appears here.',
-        pickAgent: 'Pick an agent on the left.', agentStatus: 'status',
-        agentPreset: 'preset', agentTeam: 'team',
-        teamOn: 'team on', teamOff: 'team off',
-        teamUnknown: 'team n/a', teamBoard: 'Team board',
-        noTeamTasks: 'This session runs without Agent Teams, so it has no team board.', teamEnable: '开启团队',
-        teamDisable: '关闭团队', teamCreateHint: '团队任务挂在 lead 会话上。在这里建一条，团队里任一会话都能认领。',
-        teamSubject: '任务主题', teamCreate: '新建任务',
-        teamClaim: '认领', teamComplete: '完成',
-        teamUnavailable: '这个实例没有挂载 Agent Teams，所以这里只能看、不能管。',
-        teamHint: 'Team tasks belong to one lead session; the agent management itself stays in DSH — this page only reads it.',
-        teamTaskId: 'task', teamTaskStatus: 'status',
-        teamTaskOwner: 'owner', teamTaskReady: 'ready',
-        sessionShort: 'session', events: 'events',
-        dead: 'dead letters', pickIssue: 'Pick an requirement on the left.',
-        splitter: 'Resize the list and the detail',
-        splitterHint: 'Drag to resize; double-click or press Home to reset.',
-      },
-      zh: {
-        entry: 'Baton Loop · 工作台', title: 'Baton Loop · 工作台',
-        subtitle: '你的超级工作台，何必只能是个对话框？', close: '关闭',
-        compose: '＋ 新建需求', composeTitle: '新建需求',
-        composeFieldTitle: '标题', composeFieldBody: '正文',
-        composeTitlePlaceholder: '一句话说清要做什么', composeBodyPlaceholder: '写清背景、期望结果和验收标准。支持 Markdown。',
-        composeFieldWorkspace: '所属工作区（必填）', composeFieldWorkspaceOptional: '所属工作区（可选）',
-        composeNoWorkspace: '还没有可用的工作区：需求会使用插件配置的工作目录。', composeFieldAgent: '指定机器人跟进',
-        composeAgentAuto: '自动分配', composeAgentNone: '不分配（留在需求池）',
-        composeNoAgent: '还没有定义机器人：可以先在「机器人」页创建，或选「不分配」留在需求池。',
-        composeHeldNeedsRestart: '当前宿主比这个面板旧：重启 DSH 后再创建，才能把需求留在需求池；另外两项现在就能用。', composeCreate: '创建',
-        composeCancel: '取消', composeDrawerHint: '「自动分配」交给一个可用的机器人；选「不分配」则留在需求池，等你手动指派。',
-        createdNotice: '需求已创建。', createdHeld: '需求已创建，留在需求池。',
-        createdAssigned: '需求已创建，指派给 {role}。', refresh: '刷新',
-        restart: '重启 DSH', restartHint: '重新拉起宿主，让改过的 host 半代码生效；新进程起来后页面会自动刷新（它不再写原来的终端输出）。',
-        restarting: '正在重启…', restartDenied: '面板重启没有开启：这个宿主不在开发模式（工作台 entry 上设 `devMode: true` 才开启）。',
-        restartTimeout: '宿主没有再起来，请手动重启。', loading: '加载中…',
-        busy: '处理中…', failed: '操作失败',
-        emptyTitle: '还没有需求', emptyBody: '需求由 agent 在自己的会话里创建，工作才有归属——这里不是手填的卡片。',
-        emptyStep1: '打开一个会话，让 agent 建一条需求。', emptyStep2: '它出现在这里。点开写评论——这条需求绑了会话时，评论会唤醒那个会话。',
-        emptyStep3: '想让别的会话接手时，从这条需求 派一个任务。', emptyCopy: '复制一段话给 agent',
-        emptyCopied: '已复制，去会话里贴给 agent',
-        emptyPrompt: '为这件工作开一条工作台需求：调用 wb_issue_create，标题写清楚，正文写清背景、期望结果和验收标准，并打上合适的标签。建完把 需求 id 告诉我。', project: '项目',
-        projectAll: '全部项目', recentProjects: '最近项目',
-        projectNone: '未归属', filterAll: '全部',
-        filterPool: '需求池', filterReady: '待开始',
-        filterActive: '进行中', filterReview: '待人验收',
-        filterDone: '已验收', filterNeedsMe: '需要我',
-        sessionIdle: '会话空闲', noWorkerSession: '无跟进会话',
-        assignTitle: '负责人', assignQuick: '指派给…',
-        assignedTo: '已指派给 {role}，需求进入「待开始」。', sessionLive: '会话在运行',
-        sessionEnded: '会话不可用', sessionOrigin: '来源：{origin}',
-        sessionOriginUnknown: '未知', closeTitle: '结束这条需求',
-        closeHint: '结束会释放它占着的槽位。跟进会话已经结束、又没人会提交时才用——否则排在后面的需求会一直等下去。', blockedTitle: '受阻原因：',
-        blockedNoReason: '没有记录原因。', blockedQueue: '解除后会回到队列等待。',
-        blockedWork: '解除后会继续原来的工作。', unblockAction: '解除受阻',
-        unblockedNotice: '已解除受阻，需求继续推进。', closeAction: '结束需求',
-        closedNotice: '需求已结束，槽位放开了。', assignee: '跟进人',
-        unassigned: '未分配', phase_dev: '开发',
-        phase_test: '测试', accept: '通过验收',
-        reject: '打回', review: '验收',
-        reviewHint: '跟进人已提交这条需求。通过即完成；打回会带着你的批注重新进入进行中。', reviewPlaceholder: '要改什么才能通过验收？（可选）',
-        assignHint: '还没有负责人。选一个机器人：需求进「待开始」，轮到时自动开一个专属会话来干，之后的评论都唤醒它。', assignPlaceholder: '机器人或预设名',
-        queueWaiting: '{role} 正在跑 {running} 个需求（并发上限 {limit}），所以这条在排队；等上面那条完成或验收后会自动开始。', queueHint: '等待跟进人空出槽位。',
-        heldTitle: '不自动分配：', heldHint: '需求会留在需求池，直到你选一个机器人跟进。',
-        noMatch: '这个筛选下没有需求。', state_pool: '需求池',
-        state_ready: '待开始', state_in_progress: '进行中',
-        state_awaiting_acceptance: '待人验收', state_accepted: '已验收',
-        state_open: '需求池', state_in_progress: '进行中',
-        state_blocked: '受阻', state_done: '已完成',
-        state_closed: '已关闭', state_queued: '排队中',
-        state_running: '运行中', state_failed: '失败',
-        state_cancelled: '已取消', comments: '评论',
-        commentsHint: '{count} 条评论', searchPlaceholder: '搜索标题、正文或标签',
-        densityCompact: '紧凑', densityComfortable: '舒适',
-        densityHint: '切换列表密度', quickAccept: '通过验收',
-        quickUnblock: '解除阻塞', acceptNotice: '需求已验收。',
-        autoWakes: '{count} 次自动唤醒', noComments: '还没有评论。第一条评论通常就是唤醒 agent 的那一下。',
-        noBody: '没有正文。', bodyEditHint: '点击编辑正文',
-        bodySave: '保存', bodyCancel: '取消',
-        bodyEditKeys: '⌘Enter 保存 · Esc 取消', bodyEditNeedsRestart: '当前宿主比这个面板旧：重启 DSH 后才能编辑正文。',
-        activity: '动态', noActivity: '还没有动态。发第一条评论就会出现在这里。',
-        composerShortcut: '回车发送 · Shift+回车换行', sendShort: '发送',
-        commentPlaceholder: '以你的身份写一条评论…', commentHint: '评论是一条 issue.commented 事件。这条需求绑了会话就唤醒它，否则进未路由队列等着。',
-        send: '发送评论', actorHuman: '人',
-        actorAgent: 'agent', actorYou: '你',
-        openSession: '打开会话', reviewHintShort: '回车打回',
-        reviewNeedsYou: '需要你决定', dispatch: '② 让某个会话顺手做件小事（子任务）',
-        dispatchHint: '这是子任务，不是负责人：任务送上总线，目标会话去做，做完回执给派发者。需求的阶段不会因此改变。', dispatchPrompt: '要 agent 为这条需求 做什么？',
-        dispatchFresh: '新会话', dispatchFreshHint: '开一个新会话，用自己的 preset',
-        dispatchReuse: '绑定会话', dispatchReuseHint: '这条需求 已经绑定的会话',
-        dispatchNoSession: '这条需求 还没绑定会话——会开一个新会话。', bound: '已绑定会话',
-        unbound: '未绑定会话', boundHint: '评论发给这条需求的跟进会话，不会新建会话。',
-        unboundHint: '还没有跟进会话：评论只会记录，不会新建会话。', wakes: '唤醒次数',
-        wakesHint: '已唤醒 {count} 次', decisions: '唤醒决策',
-        noDecisions: '还没有决策——评论一次就会出现。', decisionsHint: '每条事件一行：总线决定了什么、被什么拦住。',
-        suppressed: '已拦截', gate_depth: '级联过深',
-        gate_quiet_hours: '静默时段', gate_budget: '需求 预算用完',
-        gate_concurrency: '唤醒名额已满', gate_unrouted: '没有匹配去向', gateResult_unrouted: '无处可唤醒：当时还没有跟进会话，也没有命中的规则',
-        gate_duplicate: '已投递过', gate_self_trigger: '会话自触发（不唤醒自己）',
-        event_issue_created: '需求创建', event_issue_assigned: '需求指派', event_issue_started: '需求开局', event_issue_commented: '新评论',
-        event_issue_submitted: '提交待验收', event_issue_blocked: '需求阻塞', event_issue_unblocked: '解除阻塞', event_issue_closed: '需求关闭',
-        event_issue_reviewed: '验收结论', event_issue_recovery: '需求续跑', event_issue_relocated: '需求迁移', event_issue_updated: '编辑正文', event_task_dispatched: '子任务派发',
-        event_task_completed: '子任务完成', event_task_failed: '子任务失败', event_task_recovery: '子任务续跑', event_external_received: '外部事件',
-        levelL_target: '生产者指定会话', levelL0: '任务完成回执', levelL1: '任务线程',
-        levelL2: '需求绑定会话', levelL3: '规则命中', levelL4: '未路由', targetNone: '不唤醒', targetFresh: '新会话',
-        targetSession: '会话', unknownSession: '未知会话', issues: '需求',
-        tabRoles: '机器人', tabSettings: '设置',
-        settingsTitle: '设置', settingsIntro: '这些参数决定本实例如何唤醒会话；项目级只覆盖那个工作区里的需求。',
-        settingsLoading: '正在读取设置…', settingsEmpty: '还没有读到设置。',
-        settingsGlobal: '全局', settingsProject: '项目',
-        settingsGlobalHint: '全局值对所有项目生效，保存后写进本实例的存储。', settingsPickProject: '项目',
-        settingsNoProjects: '还没有工作区：先在 DSH 里打开一个。', settingsFile: '文件：',
-        settingsInheritHint: '这里只存与全局不同的值，其余继承全局。', settingsSave: '保存设置',
-        settingsSaved: '设置已保存。', settingsNeedsRestart: '当前宿主无法安全保存设置，请重启 DSH 并重新加载设置。',
-        settingsReload: '重新读取', settingsReadError: '无法读取项目配置文件',
-        settingsAutoAssign: '自动认领新需求', settingsAuto: '按顺序选第一个机器人',
-        settingsNone: '关闭（留在需求池）', settingsAgentLoad: '每个机器人的队列上限',
-        settingsWakePreset: '会话预设', settingsReliveLimit: '自动续跑次数上限',
-        settingsReliveCooldown: '续跑冷却（毫秒）', settingsWakeBudget: '单条需求的唤醒预算',
-        settingsMaxDepth: '级联深度上限', settingsMaxWakes: '并发唤醒上限',
-        settingsSweep: '心跳间隔（毫秒）', settingsDevMode: '开发模式（面板显示「重启 DSH」）',
-        settingsDevModeHint: '打开后面板头部出现「重启 DSH」：用它重新拉起这个宿主进程，让改过的 host 半代码生效。只对你自己在终端起的实例打开。',
-        settingsDevModeOn: '显示重启按钮', settingsCustom: '已覆盖',
-        settingsResetHint: '恢复继承全局；保存后这一项会从项目文件里移除。', settingsPresetMissing: '不在宿主的预设列表里',
-        settingsHelpAutoAssign: '没人指派的需求由谁接：按顺序第一个机器人、谁都不接（留在需求池），或指定某个机器人。',
-        settingsHelpAgentLoad: '一个机器人同时跑几条需求；超出的排队等待，不会丢单。', settingsHelpWakePreset: '每次唤醒都用这个预设新建会话，它决定会话里有哪些工具和技能。',
-        settingsHelpReliveLimit: '需求停滞时最多自动续跑几次；到上限就停下等人处理。', settingsHelpReliveCooldown: '同一条需求两次自动续跑之间至少隔多久（毫秒）。',
-        settingsHelpWakeBudget: '一条需求总共能触发多少次唤醒；超出的会被拦下。', settingsHelpMaxDepth: '会话互相唤醒时，最多能沿链路级联多少层。',
-        settingsHelpMaxWakes: '本实例同时唤醒的会话数上限。', settingsHelpSweep: '工作台多久检查一次停滞的需求（毫秒）；0 表示关闭心跳。',
-        settingsHelpDevMode: '面板头部显示「重启 DSH」，让改过的 host 半代码生效。只对你自己在终端起的实例打开。',
-
-        roleTitle: '机器人',
-        roleHint: '机器人是全局共享的具名定义，包含头像、提示词、并发容量、可选模型和工具策略。需求指派给它时会启动专属会话，每次唤醒都带上提示词。工具只能收窄全局工具集，加工具要靠预设。鼠标悬停在头像上可以查看身份信息。',
-        roleId: 'id（指派时用它）', roleName: '显示名',
-        roleAvatar: '头像', roleAvatarHint: '点击头像选择；名字放不下的地方只显示它。不选则用名字首字。',
-        roleAvatarPick: '选择头像', roleAvatarChange: '更换头像',
-        roleAvatarUseName: '使用名字首字', rolePrompt: '提示词',
-        roleBasics: '基本信息', roleTools: '工具策略',
-        roleToolsHint: '默认全部勾选：把这个机器人不该用的工具取消勾选即可。机器人只能收窄全局工具集，加工具要靠预设。', roleAllTools: '全部工具',
-        roleToolsAll: '全选', roleToolsClear: '全不选',
-        roleToolsEmpty: '宿主没有报告可用工具（headless 或没有 tools 服务），暂时没有可勾选的项。',
-        rolePolicyReload: '无法安全保存工具策略。请重新选择机器人并加载工具目录；如有草稿，请先复制内容。', rolePolicyExisting: '请先选择已有机器人再编辑，以保留其工具策略。',
-        rolePolicyEmptyAllow: '该机器人使用允许列表，必须至少保留一个工具；空列表会允许所有工具。', roleToolsNone: '未勾选',
-        roleModel: '模型', roleModelHint: '留在默认就跟随会话的模型。',
-        roleModelDefault: '默认模型', roleCapacity: '工作容量',
-        roleLoad: '同时处理需求数', roleLoadHint: '超出的需求在「待开始」排队，等槽位空出来自动开始。',
-        roleRunning: '正在进行的需求', roleQueued: '排队中',
-        roleNoRunning: '当前没有进行中的需求。', roleSave: '保存机器人',
-        roleDelete: '删除机器人', roleSaved: '已保存「{name}」。',
-        roleDeleted: '机器人已删除。', roleEmpty: '还没有机器人。在右边填表保存。',
-        rolePolicyNone: '全部工具', roleBind: '这个会话的机器人',
-        roleUnbind: '不绑定机器人（全部工具）', tabAgents: '会话',
-        noAgents: '当前没有运行中的 agent。打开一个会话它就会出现在这里。', pickAgent: '从左边选一个 agent。',
-        agentStatus: '状态', agentPreset: '预设',
-        agentTeam: '团队', teamOn: '团队开启',
-        teamOff: '团队关闭', teamUnknown: '团队未知',
-        teamBoard: '团队任务板', noTeamTasks: '这个会话没开 Agent Teams，所以没有团队任务板。',
-        teamEnable: '开启团队', teamDisable: '关闭团队',
-        teamCreateHint: '团队任务挂在 lead 会话上。在这里建一条，团队里任一会话都能认领。', teamSubject: '任务主题',
-        teamCreate: '新建任务', teamClaim: '认领',
-        teamComplete: '完成', teamUnavailable: '这个实例没有挂载 Agent Teams，所以这里只能看、不能管。',
-        teamHint: '团队任务属于某个 lead 会话；agent 本身的管理仍在 DSH 里，这一页只读。', teamTaskId: '任务',
-        teamTaskStatus: '状态', teamTaskOwner: '负责人',
-        teamTaskReady: '就绪', sessionShort: '会话',
-        events: '事件', dead: '死信',
-        pickIssue: '从左边选一条需求。', splitter: '调整左右两栏宽度',
-        splitterHint: '拖动调整宽度；双击或按 Home 恢复默认。',
-      },
-    }
+    // The en/zh dictionaries and the stylesheet are package-local chunks
+    // (client.dicts.js / client.styles.js), loaded by apply() through
+    // require.async so this bundle keeps room for features; a failed chunk load
+    // degrades to bare dictionary keys / no stylesheet instead of breaking apply.
+    /** en/zh pairs from client.dicts.js; {} until (or if) that chunk loads. */
+    let DICTS = {}
 
     // ---- styles ----
 
     let styleElement
     let liveInstalls = 0
+    /** `stylesheet(tokens)` from client.styles.js; undefined when that chunk failed. */
+    let stylesheet
 
     // Shell theme tokens (see the Theme provider: only --dsw-alias-* / --dsw-specific-* exist).
     const BORDER = 'var(--dsw-alias-border-l1, rgba(127,127,127,.28))'
@@ -885,295 +581,10 @@ window.__ModuleLoader__.load({
 
     function installStyles() {
       liveInstalls += 1
-      if (styleElement !== undefined) return () => releaseStyles()
+      if (styleElement !== undefined || typeof stylesheet !== 'function') return () => releaseStyles()
       styleElement = document.createElement('style')
       styleElement.dataset.plugin = PACKAGE
-      styleElement.textContent = `
-/* Typography mirrors the shell instead of a private ladder. Steps are the host's
-   own: 14/24 body (composer + markdown, riding --dsh-content-font-size from
-   Settings → 字号), 14/20 row titles (session list), 13/20 controls (menu items,
-   search, buttons), 12/20 meta lines (session list secondary line), 11/17 tags
-   (host Tag), 10/16 relative time. Sizes live in the token rule below, which also
-   declares the font family; edit them there, not per rule. That rule must list
-   every portal root (.wb-panel, .wb-backdrop, .wb-avatar-pop, .wb-avatar-card):
-   portalToBody() appends those to document.body, so they are outside .wb-panel and
-   their var(--wb-*) lookups would otherwise resolve to nothing. */
-.wb-panel,.wb-backdrop,.wb-avatar-pop,.wb-avatar-card{--wb-ui:13px;--wb-ui-lh:20px;--wb-meta:12px;--wb-meta-lh:20px;--wb-tag:11px;--wb-tag-lh:17px;font-family:var(--dsw-font-family);font-size:14px;line-height:20px}
-.wb-panel{display:flex;flex-direction:column;height:100%;min-height:0;background:transparent;color:${TEXT}}
-.wb-head{display:flex;align-items:center;flex-wrap:wrap;gap:4px 18px;padding:4px 20px;border-bottom:1px solid ${BORDER}}
-.wb-head h2{margin:0;font-size:16px;line-height:22px;font-weight:600;overflow-wrap:anywhere;min-width:0}
-.wb-head-right{display:flex;align-items:center;gap:8px;margin-left:auto;flex-wrap:wrap;justify-content:flex-end;min-width:0}
-.wb-stat{display:inline-flex;align-items:center;gap:3px;font-size:var(--wb-meta);line-height:var(--wb-meta-lh);color:${MUTED};white-space:nowrap;font-variant-numeric:tabular-nums;max-width:100%}
-.wb-stat b{color:${TEXT};font-weight:600}
-.wb-tabs{display:flex;gap:18px;flex-wrap:wrap;min-width:0}
-.wb-tab{padding:9px 2px;border:0;border-bottom:2px solid transparent;background:none;color:${MUTED};font:inherit;font-size:14px;line-height:20px;cursor:pointer;white-space:nowrap}
-.wb-tab:hover{color:${TEXT}}
-.wb-tab[data-on="true"]{border-bottom-color:${ACCENT};color:${TEXT};font-weight:600}
-.wb-toolbar{display:flex;align-items:center;gap:10px;padding:8px 16px 10px;flex-wrap:wrap;border-bottom:1px solid ${BORDER}}
-.wb-seg{display:inline-flex;align-items:center;gap:2px;padding:4px;border:0;border-radius:10px;background:${HOVER};min-width:0;overflow:auto;max-width:100%}
-.wb-seg-item{flex:none;display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 12px;border:0;border-radius:7px;background:transparent;color:${MUTED};font:inherit;font-size:var(--wb-ui);line-height:20px;font-weight:500;cursor:pointer;white-space:nowrap}
-/* The count is a quiet suffix, not a second label: it inherits the item's ink
-   (muted, or primary when selected) and only steps down in weight/size. */
-.wb-seg-count{font-size:var(--wb-tag);line-height:var(--wb-tag-lh);font-variant-numeric:tabular-nums;opacity:.75}
-.wb-seg-item[data-on=true] .wb-seg-count{opacity:.9}
-/* The seg track already sits on the hover ink, so an unselected item hover
-   paints the same translucent ink again: the two washes stack to roughly
-   12–15% ink and read as a darker pill in both themes. Deliberately no
-   shadow — the selected pill stays the only raised surface. */
-.wb-seg-item:hover{background:${HOVER};color:${TEXT}}
-.wb-seg-item[data-on=true]{background:${RAISED};color:${TEXT};box-shadow:var(--dsw-elevation-soft,0 1px 2px rgba(0,0,0,.14))}
-.wb-toolbar-end{display:flex;align-items:center;gap:8px;margin-left:auto;min-width:0}
-.wb-search-wrap{display:inline-flex;align-items:center;gap:5px;padding:0 8px;border:1px solid ${BORDER};border-radius:8px;background:${SURFACE};color:${MUTED};box-sizing:border-box;min-width:0}
-.wb-search-wrap:focus-within{border-color:${ACCENT}}
-.wb-search{width:160px;border:0;outline:none;background:transparent;color:${TEXT};font:inherit;font-size:var(--wb-ui);line-height:var(--wb-ui-lh);padding:5px 0;min-width:0}
-.wb-search::placeholder{color:${MUTED}}
-.wb-density{border:1px solid ${BORDER};background:transparent;color:${MUTED};font:inherit;font-size:var(--wb-meta);line-height:var(--wb-meta-lh);padding:5px 9px;border-radius:8px;cursor:pointer;white-space:nowrap}
-.wb-density:hover{background:${HOVER};color:${TEXT}}
-.wb-quick{display:inline-flex;align-items:center;margin-right:4px}
-.wb-quick-btn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border:1px solid ${BORDER};border-radius:7px;background:${SURFACE};color:${MUTED};cursor:pointer;padding:0}
-.wb-quick-btn:hover{background:${HOVER};color:${TEXT};border-color:${ACCENT}}
-.wb-event-group{margin:0}
-.wb-event-group>summary{display:flex;align-items:center;gap:7px;cursor:pointer;list-style:none;padding:5px 2px;color:${MUTED};font-size:var(--wb-meta);line-height:var(--wb-meta-lh)}
-.wb-event-group>summary::-webkit-details-marker{display:none}
-.wb-event-group>summary:hover{color:${TEXT}}
-.wb-event-group[open]>summary{color:${TEXT}}
-.wb-panel[data-density=compact] .wb-row{padding-top:5px;padding-bottom:5px}
-.wb-panel[data-density=compact] .wb-row-meta{margin-top:3px}
-.wb-panel[data-density=compact] .wb-row-title{-webkit-line-clamp:1}
-.wb-select-wrap{position:relative;display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border:1px solid ${BORDER};border-radius:9px;background:${RAISED};color:${MUTED};font-size:var(--wb-ui);line-height:var(--wb-ui-lh);box-sizing:border-box}
-.wb-select-wrap>span{flex:none}
-.wb-select-wrap select{appearance:none;-webkit-appearance:none;border:0;background:transparent;color:${TEXT};font:inherit;font-size:var(--wb-ui);line-height:var(--wb-ui-lh);padding:1px 16px 1px 0;cursor:pointer;max-width:220px;min-width:0;text-overflow:ellipsis}
-.wb-select-wrap::after{content:'▾';position:absolute;right:7px;pointer-events:none;color:${MUTED};font-size:10px;line-height:16px}
-.wb-select-wrap:focus-within{outline:2px solid rgba(88,166,255,.4);outline-offset:1px}
-.wb-recent{display:inline-flex;align-items:center;gap:4px;min-width:0}
-.wb-recent-item{max-width:132px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:4px 9px;border:1px solid ${BORDER};border-radius:8px;background:transparent;color:${MUTED};font:inherit;font-size:var(--wb-ui);line-height:20px;cursor:pointer;box-sizing:border-box}
-.wb-recent-item:hover{background:${HOVER};color:${TEXT}}
-.wb-project{position:relative;display:inline-flex;min-width:0}
-.wb-project-trigger{display:inline-flex;align-items:center;gap:6px;max-width:230px;padding:4px 9px;border:1px solid ${BORDER};border-radius:9px;background:${RAISED};color:${TEXT};font:inherit;font-size:var(--wb-ui);line-height:20px;cursor:pointer;box-sizing:border-box}
-.wb-project-trigger:hover,.wb-project-trigger[aria-expanded=true]{background:${HOVER}}
-.wb-project-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-.wb-caret{flex:none;color:${MUTED};font-size:10px;line-height:16px}
-.wb-project-menu{position:absolute;top:100%;right:0;z-index:60;min-width:210px;padding-top:6px}
-.wb-project-menu-inner{max-height:320px;overflow:auto;padding:4px;background:${SURFACE};border:1px solid ${BORDER};border-radius:10px;box-shadow:0 10px 28px rgba(0,0,0,.28);box-sizing:border-box}
-.wb-project-item{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border:0;border-radius:7px;background:transparent;color:${TEXT};font:inherit;font-size:var(--wb-ui);line-height:20px;text-align:left;cursor:pointer}
-.wb-project-item:hover{background:${HOVER}}
-.wb-project-item[data-on=true]{background:${SELECTED};font-weight:600}
-.wb-project-item-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wb-project-count{margin-left:auto;color:${MUTED};font-size:var(--wb-meta);line-height:var(--wb-meta-lh);font-weight:400}
-.wb-body{flex:1;overflow:hidden;display:flex;min-height:0;padding-top:8px}
-.wb-list{container-type:inline-size;flex:none;width:38%;min-width:240px;max-width:calc(100% - 240px);box-sizing:border-box;overflow-y:auto;overflow-x:hidden;padding:0 6px 14px;overscroll-behavior:contain}
-.wb-split{flex:none;position:relative;width:9px;margin:0 -4px;cursor:col-resize;touch-action:none}
-.wb-split::before{content:'';position:absolute;top:0;bottom:0;left:4px;width:1px;background:${BORDER}}
-.wb-split:hover::before,.wb-split:focus-visible::before,.wb-split[data-drag=true]::before{left:3px;width:3px;background:${ACCENT}}
-.wb-split:focus-visible{outline:none}
-.wb-row{display:block;box-sizing:border-box;width:100%;text-align:left;padding:10px;border:1px solid transparent;border-radius:10px;background:transparent;color:inherit;font:inherit;cursor:pointer;margin-bottom:2px}
-.wb-row:hover{background:${HOVER};border-color:${BORDER}}
-.wb-row[data-active=true]{background:${SELECTED};border-color:${BORDER};box-shadow:inset 2px 0 0 ${ACCENT}}
-.wb-row-head{display:flex;align-items:flex-start;gap:9px;min-width:0}
-.wb-row-title{flex:1 1 auto;min-width:0;font-weight:400;font-size:14px;line-height:20px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
-.wb-row-side{flex:none;display:flex;align-items:center;margin-left:auto;min-height:22px}
-.wb-row-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:5px;font-size:var(--wb-meta);line-height:20px;color:${MUTED};min-width:0}
-.wb-meta-item{display:inline-flex;align-items:center;gap:4px;font-variant-numeric:tabular-nums;color:${MUTED};white-space:nowrap}
-.wb-meta-item svg{opacity:.7}
-.wb-assign-wrap{position:relative;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;box-sizing:border-box;border:1px dashed ${BORDER};border-radius:50%;color:${MUTED};cursor:pointer;flex:none}
-.wb-assign-wrap:hover{border-color:${ACCENT};color:${ACCENT};background:${HOVER}}
-.wb-assign-wrap select{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;margin:0}
-.wb-assign-plus{font-size:16px;line-height:1;font-weight:500;pointer-events:none;transform:translateY(-.5px)}
-.wb-detail{container-type:inline-size;flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
-.wb-detail-head{flex:none;padding:10px 20px 12px;border-bottom:1px solid ${BORDER};background:transparent}
-.wb-crumb{display:flex;align-items:center;gap:6px;font-size:var(--wb-meta);line-height:var(--wb-meta-lh);color:${MUTED};min-width:0}
-.wb-crumb-project{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:45ch}
-.wb-title{font-size:18px;line-height:26px;font-weight:600;margin:4px 0 8px;overflow-wrap:anywhere;color:${TEXT}}
-.wb-detail-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:var(--wb-meta);line-height:var(--wb-meta-lh);color:${MUTED};min-width:0}
-.wb-detail-scroll{flex:1;min-height:0;overflow:auto;padding:14px 20px 20px;overscroll-behavior:contain}
-.wb-detail-body{flex:1;min-height:0;overflow:auto;padding:14px 20px 20px}
-.wb-detail-foot{flex:none;border-top:1px solid ${BORDER};padding:10px 16px 12px;background:var(--dsw-alias-bg-base,transparent)}
-.wb-table{width:100%;border-collapse:collapse;font-size:var(--wb-ui);line-height:var(--wb-ui-lh);margin:8px 0}
-.wb-table th{text-align:left;font-weight:500;color:${MUTED};padding:4px 8px;border-bottom:1px solid ${BORDER}}
-.wb-table td{padding:4px 8px;border-bottom:1px solid ${BORDER}}
-.wb-pill{display:inline-flex;align-items:center;gap:5px;font-size:var(--wb-tag);line-height:var(--wb-tag-lh);font-weight:500;padding:1px 8px;border-radius:999px;background:${RAISED};color:${MUTED};white-space:nowrap;max-width:100%}
-.wb-pill[data-dot=true]::before{content:'';flex:none;width:6px;height:6px;border-radius:50%;background:currentColor;opacity:.9}
-.wb-pill[data-tone=neutral]{background:rgba(127,127,127,.14);color:${MUTED}}
-.wb-pill[data-tone=info]{background:rgba(88,166,255,.16);color:var(--dsw-alias-state-idle-primary,#3b82f6)}
-.wb-pill[data-tone=warn]{background:rgba(210,153,34,.18);color:var(--dsw-alias-state-warn-primary,#b45309)}
-.wb-pill[data-tone=danger]{background:rgba(229,83,75,.16);color:var(--dsw-alias-state-error-primary,#dc2626)}
-.wb-pill[data-tone=review]{background:rgba(163,113,247,.18);color:var(--dsw-alias-state-review-primary,#7c3aed)}
-.wb-pill[data-tone=success]{background:rgba(63,185,80,.16);color:var(--dsw-alias-state-success-primary,#16a34a)}
-.wb-pill[data-tone=muted]{background:rgba(127,127,127,.12);color:${MUTED}}
-.wb-label{display:inline-flex;align-items:center;gap:4px;font-size:var(--wb-tag);line-height:var(--wb-tag-lh);font-weight:500;padding:1px 7px;border-radius:5px;border:1px solid ${BORDER};color:${MUTED};background:transparent;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wb-tag{display:inline-flex;align-items:center;gap:3px;font-size:var(--wb-tag);line-height:var(--wb-tag-lh);font-weight:500;padding:1px 7px;border-radius:999px;border:1px dashed ${BORDER};color:${MUTED};max-width:150px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wb-card{border:1px solid ${BORDER};border-radius:10px;padding:12px 14px;margin:12px 0;background:${RAISED}}
-.wb-settings{flex:1 1 auto;min-width:0;overflow:auto;padding:14px 18px 28px}
-.wb-settings>.wb-card{max-width:760px}
-.wb-settings .wb-actions{margin-top:4px}
-.wb-settings .wb-settings-scope{margin:10px 0 12px;flex-wrap:wrap}
-.wb-field-head{display:flex;align-items:center;gap:6px;min-width:0}
-.wb-field-name{font-size:var(--wb-ui);line-height:var(--wb-ui-lh);color:${TEXT};font-weight:500}
-.wb-field-help{margin:0;font-size:var(--wb-meta);line-height:var(--wb-meta-lh);color:${MUTED}}
-.wb-settings-custom{margin-left:auto}
-.wb-reset{flex:none;display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border:0;border-radius:6px;background:transparent;color:${MUTED};font:inherit;font-size:var(--wb-meta);line-height:1;cursor:pointer}
-.wb-reset:hover{color:${TEXT};background:${HOVER}}
-.wb-check{display:inline-flex;align-items:center;gap:8px;font-size:var(--wb-ui);line-height:var(--wb-ui-lh);color:${TEXT}}
-.wb-check input{width:auto;margin:0;padding:0}
-.wb-card-title{font-size:var(--wb-ui);line-height:var(--wb-ui-lh);font-weight:600;color:${TEXT};margin:0 0 6px}
-.wb-card h3{margin:0 0 4px;font-size:14px;line-height:20px;font-weight:600}
-.wb-card p{margin:0 0 8px;font-size:var(--wb-ui);line-height:var(--wb-ui-lh);color:${MUTED}}
-.wb-empty{padding:22px;color:${MUTED};font-size:var(--wb-ui);line-height:var(--wb-ui-lh)}
-.wb-pick{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;height:100%;padding:24px;color:${MUTED};font-size:var(--wb-ui);line-height:var(--wb-ui-lh);text-align:center}
-.wb-body-empty{display:block;overflow:auto}
-.wb-empty-card{max-width:560px;margin:34px auto;border:1px dashed ${BORDER};border-radius:12px;padding:18px 20px}
-.wb-empty-card h3{margin:0 0 6px;font-size:16px;line-height:22px;color:${TEXT}}
-.wb-steps{margin:10px 0 14px;padding-left:18px;font-size:var(--wb-ui);line-height:var(--wb-ui-lh);color:${MUTED}}
-.wb-steps li{margin-bottom:5px}
-.wb-issue-body{background:${RAISED};padding:14px 16px;margin:0 0 14px;max-width:820px}
-.wb-issue-body[data-editable=true]{cursor:text;border-radius:8px}
-.wb-issue-body[data-editable=true]:hover{background:${HOVER}}
-.wb-issue-body[data-editable=true]:focus-visible{outline:2px solid ${ACCENT};outline-offset:2px}
-.wb-issue-edit{display:block;box-sizing:border-box;width:100%;min-height:120px;margin:0 0 10px;padding:12px 14px;border:1px solid ${ACCENT};border-radius:8px;background:${SURFACE};color:${TEXT};font:inherit;font-size:var(--dsh-content-font-size,14px);line-height:calc(24px + var(--dsh-content-font-delta,0px));resize:vertical}
-.wb-issue-edit-foot{display:flex;align-items:center;gap:8px;margin:0 0 14px}
-.wb-issue-edit-hint{margin-left:auto;color:${MUTED};font-size:var(--wb-meta);line-height:var(--wb-meta-lh)}
-.wb-issue-edit-error{margin:0 0 10px;color:var(--dsw-alias-state-error-primary,#dc2626);font-size:var(--wb-meta);line-height:var(--wb-meta-lh)}
-.wb-md{font-size:var(--dsh-content-font-size,14px);line-height:calc(24px + var(--dsh-content-font-delta,0px));overflow-wrap:anywhere;color:${TEXT}}
-.wb-md>:first-child{margin-top:0}
-.wb-md>:last-child{margin-bottom:0}
-.wb-md p{margin:0 0 9px}
-.wb-md h1,.wb-md h2,.wb-md h3,.wb-md h4,.wb-md h5,.wb-md h6{margin:14px 0 6px;font-weight:700;line-height:1.32;color:${TEXT}}
-.wb-md h1{font-size:calc(21px + var(--dsh-content-font-delta,0px));line-height:calc(30px + var(--dsh-content-font-delta,0px))}
-.wb-md h2{font-size:calc(19px + var(--dsh-content-font-delta,0px));line-height:calc(28px + var(--dsh-content-font-delta,0px))}
-.wb-md h3{font-size:calc(18px + var(--dsh-content-font-delta,0px));line-height:calc(26px + var(--dsh-content-font-delta,0px))}
-.wb-md h4,.wb-md h5,.wb-md h6{font-size:var(--dsh-content-font-size,14px);font-weight:600;line-height:calc(24px + var(--dsh-content-font-delta,0px))}
-.wb-md ul,.wb-md ol{margin:0 0 9px;padding-left:20px}
-.wb-md li{margin:2px 0}
-.wb-md code{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:calc(12px + var(--dsh-code-font-delta,0px));line-height:calc(19px + var(--dsh-code-font-delta,0px));background:rgba(127,127,127,.14);padding:1px 5px;border-radius:4px}
-.wb-md pre{margin:0 0 10px;padding:10px 12px;border:1px solid ${BORDER};border-radius:8px;background:${SURFACE};overflow:auto}
-.wb-md pre code{background:transparent;padding:0;font-size:var(--dsh-code-font-size,11px);line-height:calc(19px + var(--dsh-code-font-delta,0px));white-space:pre}
-.wb-md blockquote{margin:0 0 10px;padding:2px 0 2px 12px;border-left:3px solid ${BORDER};color:${MUTED}}
-.wb-md hr{border:0;border-top:1px solid ${BORDER};margin:14px 0}
-.wb-md a{color:${ACCENT};text-decoration:none}
-.wb-md a:hover{text-decoration:underline}
-.wb-md table{border-collapse:collapse;margin:0 0 10px;font-size:var(--dsh-content-font-size-secondary,13px);line-height:calc(22px + var(--dsh-content-font-delta-secondary,0px))}
-.wb-md th,.wb-md td{border:1px solid ${BORDER};padding:4px 8px;text-align:left}
-.wb-section-title{display:flex;align-items:center;gap:8px;margin:16px 0 8px;font-size:var(--wb-meta);line-height:var(--wb-meta-lh);font-weight:600;color:${MUTED}}
-.wb-timeline{max-width:820px;display:flex;flex-direction:column;gap:8px}
-.wb-comment{border:1px solid ${BORDER};border-radius:10px;background:${SURFACE};padding:10px 12px}
-.wb-comment[data-actor=human]{border-left:3px solid var(--dsw-alias-state-idle-primary,#3b82f6)}
-.wb-comment[data-actor=agent]{border-left:3px solid var(--dsw-alias-state-success-primary,#16a34a)}
-.wb-comment-head{display:flex;align-items:center;gap:6px;font-size:var(--wb-meta);line-height:var(--wb-meta-lh);color:${MUTED};margin-bottom:5px}
-.wb-comment-actor{color:${TEXT};font-weight:600}
-.wb-comment-link{margin-left:auto;min-width:0}
-.wb-session-link{display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:0;border:0;background:none;color:inherit;font:inherit;font-size:inherit;line-height:inherit;cursor:pointer;text-decoration:underline;text-decoration-style:dotted;text-underline-offset:2px;min-width:0}
-.wb-session-link:hover{color:${ACCENT};text-decoration-style:solid}
-.wb-session-link svg{flex:none;opacity:.65}
-.wb-session-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;max-width:34ch}
-.wb-pill .wb-session-label{max-width:26ch}
-.wb-review-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.wb-review-foot .wb-hint{min-width:0;flex:1 1 180px}
-.wb-event{display:flex;align-items:flex-start;gap:8px;padding:3px 2px;font-size:var(--wb-meta);color:${MUTED};line-height:var(--wb-meta-lh)}
-.wb-event-icon{flex:none;display:inline-flex;align-items:center;justify-content:center;width:20px;height:20px;border-radius:50%;background:${RAISED};color:${MUTED}}
-.wb-event-body{min-width:0;display:flex;flex-wrap:wrap;align-items:center;gap:5px}
-.wb-event-body b{color:${TEXT};font-weight:600}
-.wb-event-body .wb-pill{font-size:var(--wb-tag);padding:0 6px}
-.wb-devtag{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:var(--wb-tag);line-height:var(--wb-tag-lh);color:${MUTED}}
-.wb-callout{display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border:1px solid ${BORDER};border-radius:8px;background:${RAISED};font-size:var(--wb-ui);color:${MUTED};margin:0 0 12px;line-height:var(--wb-ui-lh)}
-.wb-callout b{color:${TEXT};font-weight:600}
-.wb-callout[data-tone=warn]{border-color:rgba(210,153,34,.38);background:rgba(210,153,34,.08)}
-.wb-avatar{flex:none;display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;font-size:12px;font-weight:600;line-height:1;user-select:none}
-.wb-actor-dot{flex:none;width:7px;height:7px;border-radius:50%;display:inline-block;background:${MUTED}}
-.wb-actor-dot[data-actor=human]{background:var(--dsw-alias-state-idle-primary,#3b82f6)}
-.wb-actor-dot[data-actor=agent]{background:var(--dsw-alias-state-success-primary,#16a34a)}
-.wb-form{display:flex;flex-direction:column;gap:6px}
-.wb-form textarea,.wb-form input,.wb-form select{width:100%;box-sizing:border-box;padding:7px 9px;border-radius:8px;border:1px solid ${BORDER};background:${SURFACE};color:inherit;font:inherit;font-size:var(--wb-ui);line-height:var(--wb-ui-lh);resize:vertical}
-.wb-form textarea:focus,.wb-form input:focus{outline:2px solid rgba(88,166,255,.35);outline-offset:0}
-.wb-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}
-.wb-btn{padding:5px 11px;border-radius:7px;border:1px solid ${BORDER};background:${RAISED};color:inherit;font:inherit;font-size:var(--wb-ui);line-height:var(--wb-ui-lh);font-weight:500;cursor:pointer;white-space:nowrap}
-.wb-btn:hover{background:${HOVER}}
-.wb-btn[data-primary=true]{background:${ACCENT};border-color:transparent;color:#fff}
-.wb-btn[data-primary=true]:hover{filter:brightness(1.08)}
-.wb-btn[data-tone=muted]{background:transparent;color:${MUTED}}
-.wb-btn[data-tone=muted]:hover{color:${TEXT};background:${HOVER}}
-.wb-btn:disabled{opacity:.5;cursor:default}
-.wb-hint{font-size:var(--wb-meta);color:${MUTED};line-height:var(--wb-meta-lh);margin:0}
-.wb-composer{display:flex;flex-direction:row;align-items:flex-end;gap:8px;border:1px solid ${BORDER};border-radius:10px;background:${SURFACE};padding:8px 10px}
-.wb-composer textarea{flex:1 1 auto;width:auto;min-width:0;box-sizing:border-box;border:0;background:transparent;color:${TEXT};font-family:var(--dsw-font-family);font-size:var(--dsh-content-font-size,14px);line-height:calc(24px + var(--dsh-content-font-delta,0px));resize:none;outline:none;min-height:calc(24px + var(--dsh-content-font-delta,0px) + 4px);max-height:160px;padding:2px}
-.wb-composer textarea::placeholder{color:${MUTED}}
-@media (pointer:coarse){.wb-composer textarea{font-size:max(16px,var(--dsh-content-font-size,14px))}}
-.wb-composer-foot{display:flex;align-items:center;flex:none;gap:8px;padding-bottom:1px}
-.wb-composer-foot .wb-actions{flex-wrap:nowrap}
-.wb-review{display:flex;flex-direction:column;gap:7px;margin-bottom:8px;padding:8px 10px 9px;border:1px solid rgba(210,153,34,.4);border-radius:10px;background:rgba(210,153,34,.07);box-shadow:inset 3px 0 0 rgba(210,153,34,.8)}
-.wb-review .wb-composer{border-color:rgba(210,153,34,.28)}
-.wb-review-need{flex:none;padding:0 7px;border-radius:999px;background:rgba(210,153,34,.16);color:#8a5a00;font-size:var(--wb-tag);font-weight:600;line-height:var(--wb-tag-lh)}
-.wb-review-hint{font-size:var(--wb-meta);color:${MUTED};line-height:var(--wb-meta-lh)}
-.wb-review-head{display:flex;align-items:center;gap:6px;font-size:var(--wb-meta);line-height:var(--wb-meta-lh);font-weight:600;color:${TEXT};min-width:0;padding:0 2px}
-.wb-role{display:flex;flex-direction:column;gap:2px}
-.wb-field{display:flex;flex-direction:column;gap:5px;margin-bottom:10px;font-size:var(--wb-meta);line-height:var(--wb-meta-lh);color:${MUTED}}
-.wb-field>span{font-size:var(--wb-meta);color:${MUTED}}
-.wb-field input,.wb-field select,.wb-field textarea{width:100%;box-sizing:border-box;padding:7px 9px;border-radius:8px;border:1px solid ${BORDER};background:${SURFACE};color:${TEXT};font:inherit;font-size:var(--wb-ui);line-height:var(--wb-ui-lh);resize:vertical}
-.wb-field input:focus,.wb-field select:focus,.wb-field textarea:focus{outline:2px solid rgba(88,166,255,.35);outline-offset:0;border-color:${ACCENT}}
-.wb-field select{appearance:auto;cursor:pointer}
-.wb-field.wb-check{flex-direction:row;align-items:center;gap:8px}
-.wb-field.wb-check input{width:auto;margin:0;padding:0}
-.wb-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:0 14px}
-.wb-subhead{margin:12px 0 6px;font-size:var(--wb-meta);line-height:var(--wb-meta-lh);font-weight:600;color:${TEXT}}
-.wb-role-avatar{cursor:default}
-.wb-avatar-empty{border:1px dashed ${BORDER};background:transparent}
-.wb-avatar-edit{display:flex;align-items:center;gap:10px;margin-bottom:6px}
-.wb-avatar-pick{position:relative;flex:none;padding:0;border:0;background:none;cursor:pointer;border-radius:50%;line-height:0}
-.wb-avatar-pick:focus-visible{outline:2px solid rgba(88,166,255,.55);outline-offset:2px}
-.wb-avatar-badge{position:absolute;right:-3px;bottom:-3px;display:inline-flex;align-items:center;justify-content:center;width:15px;height:15px;border-radius:50%;background:${ACCENT};color:#fff;border:1.5px solid ${SURFACE};box-sizing:border-box}
-.wb-avatar-pop-backdrop{position:fixed;inset:0;z-index:1290}
-.wb-avatar-pop{position:fixed;z-index:1300;box-sizing:border-box;padding:10px;border:1px solid ${BORDER};border-radius:12px;background:${SURFACE};box-shadow:0 14px 36px rgba(0,0,0,.3);color:${TEXT}}
-.wb-avatar-pop-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;font-size:var(--wb-ui);line-height:var(--wb-ui-lh);font-weight:600}
-.wb-avatar-grid{display:grid;grid-template-columns:repeat(6,1fr);gap:4px}
-.wb-avatar-choice{display:flex;align-items:center;justify-content:center;width:100%;aspect-ratio:1;padding:0;border:1px solid transparent;border-radius:9px;background:transparent;font-size:19px;line-height:1;cursor:pointer}
-.wb-avatar-choice:hover{background:${HOVER}}
-.wb-avatar-choice[data-on=true]{border-color:${ACCENT};background:rgba(88,166,255,.14)}
-.wb-avatar-pop-foot{display:flex;justify-content:flex-end;margin-top:8px;padding-top:8px;border-top:1px solid ${BORDER}}
-.wb-avatar-card{position:fixed;z-index:1200;box-sizing:border-box;padding:10px 12px;border:1px solid ${BORDER};border-radius:10px;background:${SURFACE};box-shadow:0 10px 28px rgba(0,0,0,.28);pointer-events:none;color:${TEXT};font-size:var(--wb-meta);line-height:var(--wb-meta-lh)}
-.wb-avatar-card-head{display:flex;align-items:center;gap:8px;margin-bottom:6px}
-.wb-avatar-card-title{min-width:0}
-.wb-avatar-card-title b{display:block;font-size:var(--wb-ui);line-height:var(--wb-ui-lh);font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wb-avatar-card-id{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:var(--wb-tag);line-height:var(--wb-tag-lh);color:${MUTED};overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wb-avatar-card-row{display:flex;gap:10px;justify-content:space-between;font-size:var(--wb-meta);line-height:var(--wb-meta-lh);color:${MUTED}}
-.wb-avatar-card-row b{color:${TEXT};font-weight:500;text-align:right;min-width:0;overflow-wrap:anywhere}
-.wb-avatar-card-prompt{margin-top:6px;padding-top:6px;border-top:1px solid ${BORDER};color:${MUTED};font-size:var(--wb-meta);line-height:var(--wb-meta-lh);display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
-.wb-owner{padding-left:2px}
-.wb-role-line{flex:1 1 auto;min-width:0;overflow:hidden}
-.wb-role-name{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wb-role-list{list-style:none;margin:0 0 4px;padding:0;display:flex;flex-direction:column;gap:4px}
-.wb-role-list li{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:7px;background:${SURFACE};border:1px solid ${BORDER};font-size:var(--wb-ui);line-height:var(--wb-ui-lh)}
-.wb-role-list-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wb-role-toolbar{display:flex;gap:8px;justify-content:flex-end;margin:6px 0}
-.wb-dot{flex:none;width:6px;height:6px;border-radius:50%;background:${MUTED};opacity:.6}
-.wb-dot[data-tone=live]{background:var(--dsw-alias-state-success-primary,#16a34a);opacity:1}
-.wb-checks{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:4px 10px;max-height:260px;overflow:auto;padding:8px;border:1px solid ${BORDER};border-radius:9px;background:${SURFACE}}
-.wb-check{display:flex;align-items:center;gap:6px;min-width:0;padding:3px 6px;border-radius:6px;font-size:var(--wb-meta);line-height:var(--wb-meta-lh);color:${MUTED};cursor:pointer}
-.wb-check>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.wb-check:hover{background:${HOVER}}
-.wb-check[data-on=true]{color:${TEXT};font-weight:600}
-.wb-check input{cursor:pointer;margin:0}
-.wb-notice{margin:8px 16px 0;padding:7px 10px;border-radius:8px;border:1px solid ${BORDER};background:${RAISED};color:${TEXT};font-size:var(--wb-ui);line-height:var(--wb-ui-lh)}
-.wb-radio{display:flex;gap:8px;flex-wrap:wrap}
-.wb-radio label{display:flex;align-items:flex-start;gap:6px;padding:7px 9px;border:1px solid ${BORDER};border-radius:8px;font-size:var(--wb-meta);line-height:var(--wb-meta-lh);cursor:pointer;flex:1;min-width:180px}
-.wb-radio label[data-on=true]{border-color:rgba(88,166,255,.55);background:rgba(88,166,255,.08)}
-.wb-radio small{display:block;color:${MUTED};font-size:var(--wb-tag);line-height:var(--wb-tag-lh)}
-.wb-error{color:var(--dsw-alias-state-error-primary,#dc2626);padding:8px 16px;font-size:var(--wb-ui);line-height:var(--wb-ui-lh)}
-.wb-backdrop{position:fixed;inset:0;z-index:1000;display:flex;justify-content:flex-end;background:rgba(15,23,42,.38);backdrop-filter:blur(2px)}
-.wb-drawer{display:flex;flex-direction:column;width:min(520px,94vw);height:100%;box-sizing:border-box;background:var(--dsw-alias-bg-base,#fff);border-left:1px solid ${BORDER};box-shadow:-12px 0 32px rgba(15,23,42,.18);animation:wb-slide .18s ease-out}
-.wb-drawer-head{display:flex;align-items:center;gap:8px;padding:14px 20px;border-bottom:1px solid ${BORDER};flex:none}
-.wb-drawer-head h3{margin:0;font-size:16px;line-height:22px;font-weight:600}
-.wb-drawer-head .wb-btn{margin-left:auto;padding:2px 8px;font-size:16px;line-height:1.2;border-color:transparent;background:transparent;color:${MUTED}}
-.wb-drawer-head .wb-btn:hover{background:${HOVER};color:${TEXT}}
-.wb-drawer-body{flex:1;min-height:0;overflow:auto;padding:16px 20px;display:flex;flex-direction:column;gap:0}
-.wb-drawer-foot{flex:none;display:flex;justify-content:flex-end;gap:8px;padding:12px 20px;border-top:1px solid ${BORDER}}
-.wb-drawer .wb-field{margin-bottom:14px}
-.wb-drawer .wb-hint{color:${MUTED}}
-@keyframes wb-slide{from{transform:translateX(20px);opacity:.5}to{transform:translateX(0);opacity:1}}
-.wb-btn:focus-visible,.wb-seg-item:focus-visible,.wb-tab:focus-visible,.wb-row:focus-visible,.wb-assign-wrap:focus-within{outline:2px solid rgba(88,166,255,.55);outline-offset:1px}
-@media (prefers-reduced-motion:reduce){.wb-drawer{animation:none}}
-@media (max-width:760px){.wb-head{padding:4px 14px}.wb-toolbar{padding-left:14px;padding-right:14px}.wb-detail-head,.wb-detail-scroll{padding-left:14px;padding-right:14px}}
-@container (max-width:380px){.wb-role-pills{display:none}}
-@container (max-width:340px){.wb-owner-name{display:none}}
-`
+      styleElement.textContent = stylesheet({ BORDER, SURFACE, RAISED, HOVER, SELECTED, MUTED, TEXT, ACCENT })
       document.head.appendChild(styleElement)
       return () => releaseStyles()
     }
@@ -1450,7 +861,7 @@ window.__ModuleLoader__.load({
     }
 
     /** Tab ids the panel can be on; a stale stored value falls back to `req`. */
-    const TABS = Object.freeze(['req', 'roles', 'settings'])
+    const TABS = Object.freeze(['req', 'events', 'roles', 'settings'])
     function tabOf(value) {
       return TABS.includes(value) ? value : 'req'
     }
@@ -1529,7 +940,7 @@ window.__ModuleLoader__.load({
             toolCatalog: Array.isArray(parsed.toolCatalog) ? parsed.toolCatalog.filter(name => typeof name === 'string') : undefined,
           } : {}),
           model: textOf(parsed.model),
-          load: Number.isFinite(Number(parsed.load)) && Number(parsed.load) >= 1 ? Math.floor(Number(parsed.load)) : 3,
+          load: Number.isFinite(Number(parsed.load)) && Number(parsed.load) >= 1 ? Math.floor(Number(parsed.load)) : '',
         }
       } catch {
         return null
@@ -1562,7 +973,7 @@ window.__ModuleLoader__.load({
             toolCatalog: Array.isArray(draft.toolCatalog) ? draft.toolCatalog.filter(value => typeof value === 'string') : undefined,
           } : {}),
           model: textOf(draft.model),
-          load: Number.isFinite(Number(draft.load)) && Number(draft.load) >= 1 ? Math.floor(Number(draft.load)) : 3,
+          load: Number.isFinite(Number(draft.load)) && Number(draft.load) >= 1 ? Math.floor(Number(draft.load)) : '',
         }))
       } catch {}
     }
@@ -1578,7 +989,7 @@ window.__ModuleLoader__.load({
           try {
             if (storage?.getItem(ROLE_DRAFT_KEY) === storedBefore) persistRoleDraft(storage, null, true)
           } catch {}
-          panel.set({ roleDraft: { id: '', name: '', avatar: '', prompt: '', ...roleDraftPolicy(null, panel.get().tools ?? []), model: '', load: 3 }, roleId: '', notice: t('roleDeleted') })
+          panel.set({ roleDraft: { id: '', name: '', avatar: '', prompt: '', ...roleDraftPolicy(null, panel.get().tools ?? []), model: '', load: '' }, roleId: '', notice: t('roleDeleted') })
         }
         await refresh(remote, t)
       } catch (error) {
@@ -1885,7 +1296,7 @@ window.__ModuleLoader__.load({
       tab: restoreSelection.tab,
       roles: [],
       roleId: restoreRoleDraft === null ? '' : restoreRoleDraft.id,
-      roleDraft: restoreRoleDraft ?? { id: '', name: '', avatar: '', prompt: '', ...roleDraftPolicy(null, []), model: '', load: 3 },
+      roleDraft: restoreRoleDraft ?? { id: '', name: '', avatar: '', prompt: '', ...roleDraftPolicy(null, []), model: '', load: '' },
       tools: [],
       models: [],
       catalog: false,
@@ -1902,6 +1313,19 @@ window.__ModuleLoader__.load({
       comments: [],
       decisions: [],
       status: undefined,
+      // Event tab: one page at a time, newest first. `eventsBefore` is the seq
+      // cursor for "load more" and `eventProjects` the per-project counts the
+      // host reports for the same snapshot, so the chips cannot disagree with
+      // the list.
+      events: [],
+      eventsTotal: 0,
+      eventsHasMore: false,
+      eventsProject: '',
+      eventProjects: [],
+      eventsBefore: 0,
+      eventsBusy: false,
+      eventsLoaded: false,
+      eventsError: undefined,
       error: undefined,
       busy: false,
       // A linked development install can restart its own host from this panel;
@@ -2048,6 +1472,19 @@ window.__ModuleLoader__.load({
       return text === '' ? ['accept'] : ['reject', 'accept']
     }
 
+    /**
+     * Which states still offer the header's "end this requirement" valve.
+     *
+     * `pool` / `open` used to be left out, so a requirement that was never
+     * assigned could not be dropped at all (user report, 2026-11-22); the host
+     * has always accepted `pool|open → closed`. `accepted` / `done` finished
+     * their journey and `closed` already ended, so neither shows the button.
+     */
+    const CLOSABLE_STATES = ['pool', 'open', 'ready', 'in_progress', 'blocked', 'awaiting_acceptance']
+    function canCloseIssue(issue) {
+      return issue !== undefined && issue !== null && CLOSABLE_STATES.includes(issue.state)
+    }
+
     /** Short "how long ago" label; absolute date beyond a day. */
     function relTime(ts) {
       if (typeof ts !== 'number' || Number.isNaN(ts)) return ''
@@ -2114,6 +1551,29 @@ window.__ModuleLoader__.load({
 
     function shortId(id) {
       return typeof id === 'string' && id.length > 10 ? `…${id.slice(-8)}` : String(id ?? '')
+    }
+
+    /** A five-digit code derived from the full id, stable across reloads. */
+    function issueCode(id) {
+      let hash = 0x811c9dc5
+      const text = String(id ?? '')
+      for (let i = 0; i < text.length; i += 1) {
+        hash ^= text.charCodeAt(i)
+        hash = Math.imul(hash, 0x01000193) >>> 0
+      }
+      return String(hash % 100000).padStart(5, '0')
+    }
+
+    /** How long the id chip keeps the "copied" face before it returns to the id. */
+    const ID_COPIED_MS = 1500
+
+    /** The id chip's face and tooltip; the tooltip always carries the full id. */
+    function idChipView(t, id, copied) {
+      const full = String(id ?? '')
+      return {
+        text: copied === true ? t('idCopied') : `#${issueCode(full)}`,
+        title: `${full} · ${t('idCopyHint')}`,
+      }
     }
 
     // ---- markdown -----------------------------------------------------------
@@ -2307,6 +1767,8 @@ window.__ModuleLoader__.load({
       clock: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z', 'M12 6v6l4 2'],
       branch: ['M6 3v12', 'M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M18 9a9 9 0 0 1-9 9'],
       edit: ['M12 20h9', 'M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z'],
+      arrowUp: ['M12 19V5', 'm5 12 7-7 7 7'],
+      arrowDown: ['M12 5v14', 'm19 12-7 7-7-7'],
     }
 
     /** Small stroked icon; no dependency on the host icon set. */
@@ -2518,6 +1980,53 @@ window.__ModuleLoader__.load({
 
     let refreshGeneration = 0
     let issueGeneration = 0
+    let eventsGeneration = 0
+    /** Event tab page size; the host caps a page at 200. */
+    const EVENT_PAGE = 100
+
+    /**
+     * One page of bus events. The tab opens on "all projects" and pages with a
+     * seq cursor, so the 283rd event is one "load more" away instead of hidden
+     * behind a fixed slice of the newest 200.
+     */
+    async function loadEvents(remote, t, options = {}) {
+      const reset = options.reset === true
+      const project = typeof options.project === 'string' ? options.project : (panel.get().eventsProject ?? '')
+      const before = reset ? 0 : panel.get().eventsBefore ?? 0
+      const generation = ++eventsGeneration
+      const isCurrent = () => generation === eventsGeneration && (panel.get().eventsProject ?? '') === project
+      if (typeof remote.listEvents !== 'function') {
+        // Host half is older than this bundle (hard constraint 20): say so instead
+        // of showing an empty list that looks like "no events".
+        panel.set({
+          eventsBusy: false,
+          eventsLoaded: true,
+          eventsError: t('eventsNeedsRestart'),
+          ...(reset ? { events: [], eventsTotal: 0, eventsHasMore: false, eventsBefore: 0 } : {}),
+        })
+        return false
+      }
+      panel.set({ eventsBusy: true, eventsError: undefined, ...(reset ? { events: [], eventsTotal: 0, eventsBefore: 0 } : {}) })
+      try {
+        const page = await callRpc(remote.listEvents(EVENT_PAGE, project, before))
+        if (!isCurrent()) return false
+        const items = reset ? page.items : (panel.get().events ?? []).concat(page.items)
+        const oldest = items.length === 0 ? 0 : items[items.length - 1].seq
+        panel.set({
+          events: items,
+          eventsTotal: typeof page.total === 'number' ? page.total : items.length,
+          eventsHasMore: typeof page.hasMore === 'boolean' ? page.hasMore : page.items.length >= EVENT_PAGE,
+          eventProjects: Array.isArray(page.projects) ? page.projects : panel.get().eventProjects ?? [],
+          eventsBefore: oldest,
+          eventsBusy: false,
+          eventsLoaded: true,
+        })
+        return true
+      } catch (error) {
+        if (isCurrent()) panel.set({ eventsBusy: false, eventsLoaded: true, eventsError: `${t('failed')}: ${messageOf(error)}` })
+        return false
+      }
+    }
     async function refresh(remote, t) {
       const generation = ++refreshGeneration
       panel.set({ busy: true, error: undefined })
@@ -2723,7 +2232,7 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'wb-head' },
         h('h2', null, t('title')),
         h('div', { className: 'wb-tabs' },
-          [['req', t('issues')], ['roles', t('tabRoles')], ['settings', t('tabSettings')]].map(([key, label]) => h('button', {
+          [['req', t('issues')], ['events', t('tabEvents')], ['roles', t('tabRoles')], ['settings', t('tabSettings')]].map(([key, label]) => h('button', {
             key,
             type: 'button',
             className: 'wb-tab',
@@ -2988,6 +2497,41 @@ window.__ModuleLoader__.load({
         copied ? h('p', { className: 'wb-hint' }, t('emptyCopied')) : null)
     }
 
+    /**
+     * The requirement id next to its title, click-to-copy. It copies the full id,
+     * not the shortened face, and stops the click/key from also opening the row
+     * underneath. The confirmation replaces the face for ~1.5s, then the id comes
+     * back; a failed copy keeps the face and stays silent.
+     */
+    function IssueIdChip({ t, id }) {
+      const [copied, setCopied] = React.useState(false)
+      const timer = React.useRef(null)
+      React.useEffect(() => () => {
+        if (timer.current !== null) clearTimeout(timer.current)
+      }, [])
+      const view = idChipView(t, id, copied)
+      const copy = async event => {
+        event.stopPropagation()
+        const ok = await copyText(String(id ?? ''))
+        if (!ok) return
+        setCopied(true)
+        if (timer.current !== null) clearTimeout(timer.current)
+        timer.current = setTimeout(() => {
+          timer.current = null
+          setCopied(false)
+        }, ID_COPIED_MS)
+      }
+      return h('button', {
+        type: 'button',
+        className: 'wb-idchip',
+        title: view.title,
+        'aria-label': view.title,
+        'data-copied': copied ? 'true' : undefined,
+        onClick: copy,
+        onKeyDown: event => { event.stopPropagation() },
+      }, view.text)
+    }
+
     function IssueRow({ t, issue, active, attention, onOpen, roles, onAssign, hideProject, issues, tools, quick, onQuick }) {
       const owner = issue.assignee === null || issue.assignee === undefined ? null : issue.assignee
       const ownerRole = owner === null ? undefined : roles.find(role => role.id === owner)
@@ -3018,7 +2562,9 @@ window.__ModuleLoader__.load({
         },
       },
       h('div', { className: 'wb-row-head' },
-        h('div', { className: 'wb-row-title', title: issue.title }, issue.title),
+        h('div', { className: 'wb-row-main' },
+          h('div', { className: 'wb-row-title', title: issue.title }, issue.title),
+          h(IssueIdChip, { t, id: issue.id })),
         h('div', { className: 'wb-row-side' },
           quick === undefined
             ? null
@@ -3323,14 +2869,19 @@ window.__ModuleLoader__.load({
       return t(key) === key ? '' : t(key)
     }
 
+    /** Where a wake went, or why it went nowhere — the timeline and the event tab share it. */
+    function decisionTarget(t, decision, shell) {
+      const live = typeof decision.sessionId === 'string' && decision.sessionId !== ''
+      if (decision.mode === 'none' || decision.mode === undefined) return t('targetNone')
+      if (decision.mode === 'fresh') {
+        return `${t('targetFresh')}${typeof decision.preset === 'string' ? ` · ${decision.preset}` : ''}`
+      }
+      return h('span', null, t('targetSession'), ' ', live ? h(SessionRef, { t, shell, sessionId: decision.sessionId }) : t('unknownSession'))
+    }
+
     function DecisionRow({ t, decision, shell }) {
       const blocked = decision.suppressed === null || decision.suppressed === undefined ? null : decision.suppressed
-      const live = typeof decision.sessionId === 'string' && decision.sessionId !== ''
-      const target = decision.mode === 'none' || decision.mode === undefined
-        ? t('targetNone')
-        : decision.mode === 'fresh'
-        ? `${t('targetFresh')}${typeof decision.preset === 'string' ? ` · ${decision.preset}` : ''}`
-        : h('span', null, t('targetSession'), ' ', live ? h(SessionRef, { t, shell, sessionId: decision.sessionId }) : t('unknownSession'))
+      const target = decisionTarget(t, decision, shell)
       const kind = typeof decision.type === 'string' && decision.type !== '' ? eventLabel(t, decision.type) : ''
       const outcome = blocked === null ? '' : gateOutcome(t, blocked)
       const pill = h('span', { key: 'pill', className: 'wb-pill', 'data-tone': 'muted', 'data-dot': true }, `${t('suppressed')}: ${gateLabel(t, blocked)}`)
@@ -3343,6 +2894,129 @@ window.__ModuleLoader__.load({
             ? [h('b', { key: 'level' }, levelLabel(t, decision.level)), h('span', { key: 'arrow' }, '→'), target]
             : [pill, outcome === '' ? null : h('span', { key: 'outcome' }, `→ ${outcome}`)]),
         h('span', { className: 'wb-devtag', style: { marginLeft: 'auto', whiteSpace: 'nowrap' } }, relTime(decision.decidedAt)))
+    }
+
+    /**
+     * Who fired an event: the human, the workbench's own pump, or a session —
+     * shown as its bot when the session is bound to one.
+     */
+    function eventActorLabel(t, event, roles) {
+      const by = typeof event?.by === 'string' && event.by !== '' ? event.by : null
+      if (by === null) return { text: t('eventsUnknownBy') }
+      if (by === 'human') return { text: t('actorHuman') }
+      if (by === 'workbench') return { text: t('eventsWorkbench') }
+      const known = roles ?? []
+      const role = known.find(item => item.id === event.byRole) ?? known.find(item => item.id === by)
+      if (role !== undefined) return { text: role.name, role }
+      return { text: shortId(by), sessionId: by }
+    }
+
+    /**
+     * One bus event as a table row: the summary line is the row (time, event,
+     * source, actor, project, wake outcome) and the folded body carries the
+     * subject plus the payload. A native `<details>` keeps every row keyboard
+     * reachable and lets the whole list stay one scroll box.
+     */
+    function EventRow({ t, event, shell, roles }) {
+      const actor = eventActorLabel(t, event, roles)
+      const decision = event.decision ?? null
+      const project = event.project ?? null
+      const projectName = project === null ? t('projectNone') : project.title ?? project.path ?? t('projectNone')
+      const blocked = decision === null ? null : decision.suppressed ?? null
+      const subject = event.subjectKind === null || event.subjectKind === undefined
+        ? ''
+        : `${event.subjectKind} ${shortId(event.subjectId)}`
+      let payloadText = ''
+      try {
+        payloadText = JSON.stringify(event.payload ?? {}, null, 2)
+      } catch {
+        payloadText = ''
+      }
+      if (payloadText.length > 4000) payloadText = `${payloadText.slice(0, 4000)}\n…`
+      return h('details', { className: 'wb-evrow', 'data-seq': event.seq },
+        h('summary', { className: 'wb-evt-grid wb-evsummary' },
+          h('span', { className: 'wb-evtime', title: new Date(event.ts).toLocaleString() }, relTime(event.ts)),
+          h('span', { className: 'wb-evname' },
+            h('span', { className: 'wb-devtag' }, `#${event.seq}`),
+            h('span', { className: 'wb-evtype' }, eventLabel(t, event.type))),
+          h('span', { className: 'wb-pill', 'data-tone': 'muted', title: `${t('eventsSource')}: ${String(event.source ?? '')}` }, String(event.source ?? '')),
+          h('span', { className: 'wb-evactor', title: actor.sessionId ?? actor.text }, actor.text),
+          h('span', { className: 'wb-evproject', title: project?.path ?? '' }, projectName),
+          h('span', { className: 'wb-evcell' },
+            decision === null
+              ? h('span', null, t('eventsNoDecision'))
+              : blocked === null
+                ? h('span', { className: 'wb-evoutcome' },
+                  h('b', null, levelLabel(t, decision.level)),
+                  h('span', null, '→'),
+                  decisionTarget(t, decision, shell))
+                : h('span', { className: 'wb-evoutcome' },
+                  h('span', { className: 'wb-pill', 'data-tone': 'warn', 'data-dot': true }, `${t('suppressed')}: ${gateLabel(t, blocked)}`),
+                  h('span', null, levelLabel(t, decision.level)),
+                  gateOutcome(t, blocked) === '' ? null : h('span', null, `→ ${gateOutcome(t, blocked)}`))),
+          h('span', { className: 'wb-evt-caret', 'aria-hidden': 'true' }, '▸')),
+        h('div', { className: 'wb-evt-detail' },
+          subject === ''
+            ? null
+            : h('div', { className: 'wb-evt-subject' },
+              h('span', { className: 'wb-evlabel' }, t('eventsSubject')),
+              h('span', { className: 'wb-devtag' }, subject)),
+          h('div', { className: 'wb-evpayload' }, h('span', { className: 'wb-evlabel' }, t('eventsPayload'))),
+          h('pre', { className: 'wb-evjson' }, payloadText)))
+    }
+
+    /**
+     * The event tab: every bus event, newest first, one project filter and a
+     * cursor page at a time. Counts come from the same response as the rows, so
+     * a chip can never disagree with the list it filters.
+     */
+    function EventsBody({ t, state, shell, onProject, onLoadMore }) {
+      const items = state.events ?? []
+      const projects = state.eventProjects ?? []
+      const total = projects.reduce((sum, item) => sum + (item.count ?? 0), 0)
+      const active = state.eventsProject ?? ''
+      const choices = [{ key: '', title: t('projectAll'), count: total }]
+        .concat(projects.filter(item => item.key !== '(none)'))
+        .concat(projects.filter(item => item.key === '(none)').map(item => ({ ...item, title: t('projectNone') })))
+      return h('div', { className: 'wb-events' },
+        h('div', { className: 'wb-events-bar' },
+          h('div', { className: 'wb-seg', role: 'group', 'aria-label': t('eventsProject') },
+            choices.map(choice => h('button', {
+              key: choice.key === '' ? '@all' : choice.key,
+              type: 'button',
+              className: 'wb-seg-item',
+              'data-on': active === choice.key,
+              'aria-pressed': active === choice.key,
+              onClick: () => {
+                if (choice.key !== active) onProject(choice.key)
+              },
+            }, choice.title, h('span', { className: 'wb-seg-count' }, String(choice.count ?? 0))))),
+          h('span', { className: 'wb-evtotal' }, t('eventsTotal').replace('{count}', String(state.eventsTotal ?? 0)))),
+        state.eventsError === undefined
+          ? null
+          : h('div', { className: 'wb-callout', 'data-tone': 'warn' }, h(Glyph, { name: 'alert', size: 14 }), h('span', null, state.eventsError)),
+        items.length === 0
+          ? h('div', { className: 'wb-evempty' }, state.eventsBusy === true ? t('eventsLoading') : t('eventsEmpty'))
+          : h('div', { className: 'wb-evlist' },
+            h('div', { className: 'wb-evtable' },
+              h('div', { className: 'wb-evt-grid wb-evt-head' },
+                h('span', null, t('eventsColTime')),
+                h('span', null, t('eventsColEvent')),
+                h('span', null, t('eventsSource')),
+                h('span', null, t('eventsBy')),
+                h('span', null, t('eventsProject')),
+                h('span', null, t('eventsColWake')),
+                h('span', { 'aria-hidden': 'true' })),
+              items.map(event => h(EventRow, { key: event.id, t, event, shell, roles: state.roles })))),
+        state.eventsHasMore === true
+          ? h('div', { className: 'wb-evmore' },
+            h('button', {
+              type: 'button',
+              className: 'wb-btn',
+              disabled: state.eventsBusy === true,
+              onClick: onLoadMore,
+            }, state.eventsBusy === true ? t('eventsLoading') : t('eventsLoadMore')))
+          : null)
     }
 
     /**
@@ -3434,6 +3108,140 @@ window.__ModuleLoader__.load({
       return { attentionById, visible: (state.issues ?? []).filter(matches) }
     }
 
+    // A container with 1–2px of sub-pixel overflow is not a scroll: hiding both
+    // jump buttons is less noise than offering a one-pixel trip.
+    const SCROLL_EDGE_TOLERANCE = 2
+
+    /**
+     * Where a scroll container sits right now. Pure so `node --test` can pin
+     * the edges, the tolerance and the NaN/negative fallbacks without a browser.
+     * `scrollable` is false for content that fits, which is what hides the buttons.
+     */
+    function scrollEdges(input) {
+      const source = input !== null && typeof input === 'object' ? input : {}
+      const size = value => (typeof value === 'number' && Number.isFinite(value) ? Math.max(0, value) : 0)
+      const clientHeight = size(source.clientHeight)
+      const scrollHeight = Math.max(clientHeight, size(source.scrollHeight))
+      const max = scrollHeight - clientHeight
+      const scrollTop = Math.min(size(source.scrollTop), max)
+      const scrollable = max > SCROLL_EDGE_TOLERANCE
+      return {
+        scrollable,
+        atTop: !scrollable || scrollTop <= SCROLL_EDGE_TOLERANCE,
+        atBottom: !scrollable || max - scrollTop <= SCROLL_EDGE_TOLERANCE,
+      }
+    }
+
+    const NO_SCROLL_EDGES = Object.freeze({ scrollable: false, atTop: true, atBottom: true })
+
+    /**
+     * A smooth jump is motion, so it yields to the OS "reduce motion" setting:
+     * `auto` lands on the same edge without the animation. Pure so the mapping
+     * is testable without a browser.
+     */
+    function jumpBehavior(reducedMotion) {
+      return reducedMotion === true ? 'auto' : 'smooth'
+    }
+
+    // Mounting a preset can fail after the session exists. The host records why
+    // in `status.lastPresetError`; expose it so the panel can show it.
+    function presetFailureText(status) {
+      const text = status !== null && typeof status === 'object' ? status.lastPresetError : undefined
+      return typeof text === 'string' && text !== '' ? text : undefined
+    }
+
+    /**
+     * Why a queued requirement has not started yet, when its last start failed.
+     *
+     * The host keeps the failure per requirement (`listIssues().start`): a queue
+     * that only says "waiting" cannot be told apart from a broken preset, which
+     * is exactly the loop this state exists to end. `undefined` = no failure.
+     */
+    function startRetryText(start, t, now = Date.now()) {
+      const error = start !== null && typeof start === 'object' ? start.error : undefined
+      if (typeof error !== 'string' || error === '') return undefined
+      const attempts = Number.isFinite(start.attempts) ? start.attempts : 0
+      const waitMs = Number.isFinite(start.nextStartAt) ? start.nextStartAt - now : 0
+      const when = waitMs > 0
+        ? t('queueStartIn').replace('{seconds}', String(Math.ceil(waitMs / 1000)))
+        : t('queueStartNext')
+      return t('queueStartFailed')
+        .replace('{count}', String(attempts))
+        .replace('{error}', error)
+        .replace('{when}', when)
+    }
+
+    function scrollToEdge(node, edge, behavior = 'smooth') {
+      const top = edge === 'bottom' ? node.scrollHeight : 0
+      if (typeof node.scrollTo === 'function') node.scrollTo({ top, behavior })
+      else node.scrollTop = top
+    }
+
+    /**
+     * The issue detail scroller plus its two floating jump buttons. Edges are
+     * re-measured whenever the container scrolls, its content mutates (a comment
+     * lands, a `<details>` opens), the window resizes, or another requirement is
+     * selected — measuring once at mount goes stale on the first new comment.
+     */
+    function DetailScroll({ t, issueId, children }) {
+      const ref = React.useRef(null)
+      const [edges, setEdges] = React.useState(NO_SCROLL_EDGES)
+      React.useEffect(() => {
+        const node = ref.current
+        if (node === null) return undefined
+        let frame = 0
+        const measure = () => {
+          frame = 0
+          const next = scrollEdges({ scrollTop: node.scrollTop, scrollHeight: node.scrollHeight, clientHeight: node.clientHeight })
+          setEdges(prev => (prev.scrollable === next.scrollable && prev.atTop === next.atTop && prev.atBottom === next.atBottom ? prev : next))
+        }
+        const schedule = () => { if (frame === 0) frame = requestAnimationFrame(measure) }
+        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null
+        observer?.observe(node)
+        const mutation = typeof MutationObserver === 'function' ? new MutationObserver(schedule) : null
+        mutation?.observe(node, { childList: true, subtree: true, attributes: true })
+        node.addEventListener('scroll', schedule, { passive: true })
+        window.addEventListener('resize', schedule)
+        measure()
+        return () => {
+          if (frame !== 0) cancelAnimationFrame(frame)
+          observer?.disconnect()
+          mutation?.disconnect()
+          node.removeEventListener('scroll', schedule)
+          window.removeEventListener('resize', schedule)
+        }
+      }, [issueId])
+      const reducedMotion = () => typeof window !== 'undefined'
+        && typeof window.matchMedia === 'function'
+        && window.matchMedia('(prefers-reduced-motion: reduce)').matches === true
+      const jump = edge => {
+        if (ref.current === null) return
+        scrollToEdge(ref.current, edge, jumpBehavior(reducedMotion()))
+      }
+      return h('div', { className: 'wb-detail-scroll-wrap' },
+        h('div', { className: 'wb-detail-scroll', ref }, children),
+        edges.scrollable && !edges.atTop
+          ? h('button', {
+            type: 'button',
+            className: 'wb-detail-jump',
+            'data-edge': 'top',
+            title: t('scrollTop'),
+            'aria-label': t('scrollTop'),
+            onClick: () => { jump('top') },
+          }, h(Glyph, { name: 'arrowUp', size: 14 }))
+          : null,
+        edges.scrollable && !edges.atBottom
+          ? h('button', {
+            type: 'button',
+            className: 'wb-detail-jump',
+            'data-edge': 'bottom',
+            title: t('scrollBottom'),
+            'aria-label': t('scrollBottom'),
+            onClick: () => { jump('bottom') },
+          }, h(Glyph, { name: 'arrowDown', size: 14 }))
+          : null)
+    }
+
     /**
      * The requirement's text: a document to read, a textarea to edit.
      * A click on the prose starts the edit; a click on a link still follows it.
@@ -3490,6 +3298,7 @@ window.__ModuleLoader__.load({
       const state = usePanel()
       const remote = props.remote
       const shell = props.shell
+      const presetFailure = presetFailureText(state.status)
 
       // Session titles arrive after the first session-list projection; bump a
       // tick when the shell updates so a title replaces the short id in place.
@@ -3509,6 +3318,20 @@ window.__ModuleLoader__.load({
         }, 4000)
         return () => clearTimeout(timer)
       }, [state.notice])
+
+      // The event tab pages from a seq cursor, so it loads page one when the tab
+      // is first opened (or after the project filter moves) rather than on every
+      // render; `eventsLoaded` is what makes that idempotent.
+      React.useEffect(() => {
+        if ((state.tab ?? 'req') !== 'events') return
+        if (state.eventsLoaded === true || state.eventsBusy === true) return
+        void loadEvents(remote, t, { reset: true })
+      }, [state.tab, state.eventsLoaded, state.eventsBusy, remote, t])
+
+      const openEvents = (options = {}) => {
+        panel.set({ eventsLoaded: false })
+        void loadEvents(remote, t, options)
+      }
 
       const draftEntry = issueId => (state.drafts ?? {})[issueId] ?? { c: '', r: '' }
       const setDraft = (issueId, field, text) => {
@@ -3731,17 +3554,20 @@ window.__ModuleLoader__.load({
         }
       }
 
-      // A Ready requirement is either about to start or parked behind a busy
-      // owner; say which, otherwise it looks stuck.
+      // A Ready requirement is either about to start, parked behind a busy
+      // owner, or waiting out a failed start; say which, otherwise it looks stuck.
       const queueCallout = issue !== undefined && issue.state === 'ready'
         ? (() => {
           const owner = issue.assignee ?? ''
           const role = state.roles.find(item => item.id === owner)
           const limit = role?.load ?? 3
           const running = state.issues.filter(item => item.assignee === owner && item.state === 'in_progress').length
-          const text = running >= limit
-            ? t('queueWaiting').replace('{role}', role?.name ?? owner).replace('{running}', String(running)).replace('{limit}', String(limit))
-            : t('queueHint')
+          const startFailure = startRetryText(issue.start, t)
+          const text = startFailure !== undefined
+            ? startFailure
+            : running >= limit
+              ? t('queueWaiting').replace('{role}', role?.name ?? owner).replace('{running}', String(running)).replace('{limit}', String(limit))
+              : t('queueHint')
           return h('div', { className: 'wb-callout', 'data-tone': 'warn' },
             h(Glyph, { name: 'clock', size: 14 }),
             h('span', null, text))
@@ -3779,9 +3605,9 @@ window.__ModuleLoader__.load({
 
       // A requirement that reached `in_progress` never leaves it on its own: the
       // session that was supposed to work on it can die without submitting, so
-      // the manual release valve stays one click away in the header.
-      const canClose = issue !== undefined
-        && ['ready', 'in_progress', 'blocked', 'awaiting_acceptance'].includes(issue.state)
+      // the manual release valve stays one click away in the header. The same
+      // valve drops an invalid or unwanted `pool` requirement.
+      const canClose = canCloseIssue(issue)
 
       const ownerRole = issue === undefined || issue.assignee === null || issue.assignee === undefined
         ? undefined
@@ -3866,7 +3692,10 @@ window.__ModuleLoader__.load({
           h(HeadBar, {
             t,
             state,
-            onRefresh: () => { void refresh(remote, t) },
+            onRefresh: () => {
+              if ((state.tab ?? 'req') === 'events') openEvents({ reset: true })
+              else void refresh(remote, t)
+            },
             onRestart: () => { void restartWorkbench(remote, t) },
             onTab: key => {
               panel.set({ tab: key, error: undefined })
@@ -3981,7 +3810,21 @@ window.__ModuleLoader__.load({
               h('span', { className: 'wb-project-count' }, String(item.count))))))))),
           state.notice === undefined ? null : h('div', { className: 'wb-notice' }, state.notice),
           state.error === undefined ? null : h('div', { className: 'wb-error' }, state.error),
-          (state.tab ?? 'req') === 'settings'
+          presetFailure === undefined ? null : h('div', { className: 'wb-error' }, `${t('presetFailed')}${presetFailure}`),
+          (state.tab ?? 'req') === 'events'
+            ? h(EventsBody, {
+              t,
+              state,
+              shell,
+              // The chips are the only project filter on this tab; switching one
+              // restarts from page one so the counts and the rows always agree.
+              onProject: key => {
+                panel.set({ eventsProject: key, eventsLoaded: false })
+                void loadEvents(remote, t, { reset: true, project: key })
+              },
+              onLoadMore: () => { void loadEvents(remote, t) },
+            })
+            : (state.tab ?? 'req') === 'settings'
             ? h(SettingsBody, { t, state, remote })
             : (state.tab ?? 'req') === 'roles'
             ? h('div', { className: 'wb-body' },
@@ -4001,7 +3844,7 @@ window.__ModuleLoader__.load({
                         prompt: role.prompt,
                         ...roleDraftPolicy(role, state.tools ?? []),
                         model: role.model ?? '',
-                        load: role.load ?? 3,
+                        load: role.load ?? '',
                       },
                       roleError: undefined,
                       notice: undefined,
@@ -4061,13 +3904,15 @@ window.__ModuleLoader__.load({
                   : h(React.Fragment, null,
                     h('div', { className: 'wb-detail-head' },
                       h('div', { className: 'wb-crumb' },
-                        h('span', { className: 'wb-devtag' }, `#${shortId(issue.id)}`),
                         issue.workspaceTitle === null || issue.workspaceTitle === undefined
                           ? null
-                          : h('span', { className: 'wb-crumb-project', title: issue.workspacePath ?? '' }, projectTitle(t, issue)),
-                        h('span', null, '·'),
+                          : h(React.Fragment, null,
+                            h('span', { className: 'wb-crumb-project', title: issue.workspacePath ?? '' }, projectTitle(t, issue)),
+                            h('span', null, '·')),
                         h('span', null, relTime(issue.createdAt))),
-                      h('div', { className: 'wb-title' }, issue.title),
+                      h('div', { className: 'wb-title-row' },
+                        h('div', { className: 'wb-title' }, issue.title),
+                        h(IssueIdChip, { t, id: issue.id })),
                       h('div', { className: 'wb-detail-meta' },
                         h('span', { className: 'wb-pill', 'data-tone': stateTone(issue.state), 'data-dot': true },
                           stateLabel(t, issue.state)),
@@ -4117,7 +3962,7 @@ window.__ModuleLoader__.load({
                             onClick: () => { void closeRequirement() },
                           }, t('closeAction'))
                           : null)),
-                    h('div', { className: 'wb-detail-scroll' },
+                    h(DetailScroll, { t, issueId: issue.id },
                       h(IssueBody, {
                         key: issue.id,
                         t,
@@ -4427,7 +4272,7 @@ window.__ModuleLoader__.load({
 
     function RoleBody(props) {
       const { t, state, remote } = props
-      const empty = { id: '', name: '', avatar: '', prompt: '', ...roleDraftPolicy(null, []), model: '', load: 3 }
+      const empty = { id: '', name: '', avatar: '', prompt: '', ...roleDraftPolicy(null, []), model: '', load: '' }
       const draft = state.roleDraft ?? empty
       const set = (key, value) => panel.set({ roleDraft: { ...draft, [key]: value }, roleError: undefined })
       // The picker is a small fixed popover, not a field: anchored under the
@@ -4474,7 +4319,7 @@ window.__ModuleLoader__.load({
           const result = await botRpc(remote, 'botSave', 'roleSave',
             draft.id.trim(), draft.name.trim(), draft.prompt,
             allow.join(','), deny.join(','), (draft.model ?? '').trim(),
-            Number(draft.load) >= 1 ? Math.floor(Number(draft.load)) : 3,
+            Number(draft.load) >= 1 ? Math.floor(Number(draft.load)) : 0,
             (draft.avatar ?? '').trim(),
           )
           const saved = result.bot ?? result.role
@@ -4614,8 +4459,9 @@ window.__ModuleLoader__.load({
                 type: 'number',
                 min: 1,
                 step: 1,
-                value: draft.load ?? 3,
-                onChange: event => set('load', event.target.value === '' ? 3 : Number(event.target.value)),
+                value: draft.load ?? '',
+                placeholder: t('roleLoadAuto'),
+                onChange: event => set('load', event.target.value === '' ? '' : Number(event.target.value)),
               })),
             h('label', { className: 'wb-field' },
               h('span', null, t('roleModel')),
@@ -4715,6 +4561,20 @@ window.__ModuleLoader__.load({
       /** Project chips, minus the one already shown on the trigger. */
       otherRecentProjects,
       showsCommentBox,
+      /** Whether the detail header offers "end this requirement" for this state. */
+      canCloseIssue,
+      /** The click-to-copy requirement id chip and its pure face/tooltip helper. */
+      IssueIdChip,
+      idChipView,
+      issueCode,
+      /** Detail scroll edges: can it scroll, and is it already at an edge? */
+      scrollEdges,
+      /** Scroll animation is skipped when the OS asks for less motion. */
+      jumpBehavior,
+      /** Why the last session could not mount its preset, for the error bar. */
+      presetFailureText,
+      /** Why a queued requirement's last start attempt failed, for its callout. */
+      startRetryText,
       /** The verdict buttons the review card shows for a given note. */
       reviewButtons,
       /** Remember the project filter so a reload does not silently widen the list. */
@@ -4796,6 +4656,13 @@ window.__ModuleLoader__.load({
       levelLabel, gateLabel, eventLabel, gateOutcome,
       /** One decision row, exported so its wording can be asserted without a browser. */
       DecisionRow,
+      /** Where a wake went: user, fresh session, or a named session (shared wording). */
+      decisionTarget,
+      /** Event tab: one bus event, the list, its actor name and its cursor loader. */
+      eventActorLabel,
+      EventRow,
+      EventsBody,
+      loadEvents,
       /** Why a requirement needs a human, or null (drives the "Needs me" chip). */
       needsMeReason,
       /** 'running' | 'idle' | undefined for a session id against the live list. */
@@ -4828,7 +4695,6 @@ window.__ModuleLoader__.load({
         if (action.type === 'select') return { ...state, issueId: action.issueId }
         return state
       },
-      DICTS,
     }
 
     const name = 'workbench'
@@ -4852,8 +4718,49 @@ window.__ModuleLoader__.load({
       } catch {}
     }
 
+    /**
+     * Load the package-local chunks before anything else in apply().
+     *
+     * They are data only (dictionaries, stylesheet) and live next to this bundle,
+     * so the host serves them from `/plugins/dsh-baton-loop/<name>?rev=<main rev>`.
+     * A chunk URL is frozen for the rev it was fetched with, so editing a chunk
+     * only takes effect after the main file is touched: that bumps the rev and
+     * makes the host re-read every chunk (see
+     * `docs/HANDOFF-2026-11-21-file-size-split.md`).
+     *
+     * Neither chunk may break the panel: a missing dictionary leaves the bound
+     * `t()` returning keys, a missing stylesheet leaves the panel unstyled.
+     * Both are logged, never thrown into apply().
+     */
+    async function loadChunks(ctx) {
+      const warn = message => {
+        try {
+          ctx.logger?.warn(`[workbench] ${message}`)
+        } catch {}
+      }
+      if (typeof require.async !== 'function') {
+        warn('host does not support require.async; chunks unavailable')
+        return
+      }
+      try {
+        const chunk = await require.async('./client.dicts.js')
+        if (chunk?.DICTS === undefined) warn('dictionary chunk has no DICTS export')
+        else DICTS = chunk.DICTS
+      } catch (error) {
+        warn(`dictionary chunk failed: ${error instanceof Error ? error.message : String(error)}`)
+      }
+      try {
+        const chunk = await require.async('./client.styles.js')
+        if (typeof chunk?.stylesheet === 'function') stylesheet = chunk.stylesheet
+        else warn('stylesheet chunk has no stylesheet export')
+      } catch (error) {
+        warn(`stylesheet chunk failed: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    }
+
     async function apply(ctx) {
       dbg('apply:enter')
+      await loadChunks(ctx)
       ctx.effect(() => ctx.locale.register(NS, DICTS), 'workbench: dictionaries')
       ctx.effect(() => installStyles(), 'workbench: stylesheet')
 

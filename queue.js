@@ -110,7 +110,104 @@ async function pumpAssignments() {
   }
 }
 
-async function pumpQueues() {
+/**
+ * Machine-local start-retry state key for one requirement.
+ *
+ * Kept in `meta` (not in the shared project files): it describes this host's
+ * attempts, not the requirement's business state.
+ */
+function startKey(issueId) {
+  return `start:${issueId}`
+}
+
+/** Exponential backoff with a ceiling: base, 2×, 4× … never past the maximum. */
+function startDelay(attempts) {
+  const base = Math.max(0, config.startCooldownMs ?? 0)
+  if (base === 0) return 0
+  const ceiling = Math.max(base, config.startCooldownMaxMs ?? base)
+  return Math.min(base * 2 ** Math.max(0, attempts - 1), ceiling)
+}
+
+/** What the panel shows while a requirement waits out a failed start attempt. */
+function startStatus(issueId) {
+  const value = runtime.store?.get('meta', startKey(issueId))?.value
+  if (value === null || typeof value !== 'object') return null
+  return {
+    attempts: Number.isFinite(value.attempts) ? value.attempts : 0,
+    // `error` is the raw failure (for example the preset name the host rejected).
+    error: typeof value.error === 'string' ? value.error : null,
+    at: Number.isFinite(value.at) ? value.at : 0,
+    nextStartAt: Number.isFinite(value.nextStartAt) ? value.nextStartAt : 0,
+    gaveUp: value.gaveUp === true,
+  }
+}
+
+/**
+ * Send the automated block for a requirement whose session could not be opened.
+ *
+ * The stable dedupe key comes from the attempt epoch (`at`), so re-sending after
+ * a failed emit is swallowed by the bus when the first one landed and required
+ * when it did not — the same pattern the liveness sweep uses for its stop.
+ */
+async function blockIssue(issueId, at, reason) {
+  refreshProjects()
+  const latest = runtime.store.get('issues', issueId)?.issue
+  if (latest === undefined || latest.state !== 'ready' || !projectAvailable(latest)) return
+  await emit({
+    source: 'workbench',
+    type: 'issue.blocked',
+    partition: `issue:${issueId}`,
+    dedupeKey: `start-gaveup:${issueId}:${at}`,
+    subject: { kind: 'issue', id: issueId },
+    // `automated` keeps the policy chain from waking a session that just failed.
+    payload: { issueId, reason, automated: true, by: 'workbench', bySessionId: 'workbench' },
+  })
+}
+
+/**
+ * Record one failed start and wait before the next attempt.
+ *
+ * Without this an unstartable requirement (a wrong `wakePreset`, a missing
+ * `agentPresets` service) was retried six times per pump and again on every
+ * heartbeat: each attempt created a session and rolled it back, so the workspace
+ * and the log churned while the panel showed a single transient error line.
+ */
+async function recordStartFailure(issue, error) {
+  const issueId = issue.id
+  const key = startKey(issueId)
+  const stored = runtime.store.get('meta', key)?.value
+  const attempts = (Number.isFinite(stored?.attempts) ? stored.attempts : 0) + 1
+  const at = Date.now()
+  const message = String(error?.message ?? error)
+  const limit = Math.max(1, config.startRetryLimit ?? 1)
+  runtime.store.put('meta', key, {
+    value: { attempts, at, error: message, nextStartAt: at + startDelay(attempts), assignee: issue.assignee },
+  })
+  if (!await runtime.store.flush()) throw new Error(`cannot persist start failure for ${issueId}: ${runtime.store.lastWriteError}`)
+  runtime.status.lastStartError = { issueId, error: message, attempts, at }
+  trace(`start:failed ${issueId} attempts=${attempts} ${message}`)
+  if (attempts < limit) return
+  // Budget spent: record the intent first, then send the stop. A crash between
+  // the two leaves a `gaveUp` marker the next pump re-sends (see pumpQueues).
+  const reason = `启动会话连续失败 ${attempts} 次：${message}，需人工处理`
+  runtime.store.put('meta', key, {
+    value: { attempts, at, error: message, nextStartAt: 0, gaveUp: true, reason, assignee: issue.assignee },
+  })
+  if (!await runtime.store.flush()) throw new Error(`cannot persist start stop for ${issueId}: ${runtime.store.lastWriteError}`)
+  runtime.status.lastStartError = { issueId, error: message, attempts, at, gaveUp: true, reason }
+  trace(`start:exhausted ${issueId} attempts=${attempts}`)
+  await blockIssue(issueId, at, reason)
+}
+
+/**
+ * Start every queued requirement that has a free slot.
+ *
+ * `attempted` is shared by all passes of one pump (and by the drain that follows
+ * it): a failed start must cost one create/rollback per pump, not one per pass.
+ * The persisted cooldown in `meta` covers the heartbeats after that, so the
+ * create count cannot grow with time while the preset stays broken.
+ */
+async function pumpQueues(attempted = new Set()) {
   if (runtime.queuePumping === true) return
   runtime.queuePumping = true
   try {
@@ -118,13 +215,57 @@ async function pumpQueues() {
     const loads = new Map()
     for (const issue of issues) {
       if (!projectAvailable(issue) || issue.assignee === null || issue.state !== 'ready') continue
+      if (attempted.has(issue.id)) continue
+      const key = startKey(issue.id)
+      const stored = runtime.store.get('meta', key)?.value
+      // A different owner is a different start: the cooldown belonged to the old
+      // agent's preset, not to this requirement forever.
+      if (stored !== undefined && stored !== null && stored.assignee !== issue.assignee) {
+        runtime.store.del('meta', key)
+        if (!await runtime.store.flush()) throw new Error(`cannot persist start retry reset for ${issue.id}`)
+      } else if (stored?.gaveUp === true) {
+        const unblocked = issue.blockedAt == null && typeof issue.updatedAt === 'number' && issue.updatedAt >= (stored.at ?? 0)
+        if (!unblocked) {
+          // The stop was recorded but may never have reached the bus. Re-sending
+          // is free when it landed (stable dedupe key) and required when it did
+          // not; otherwise the requirement would stay `ready` with nothing left
+          // to try, which is the silent stall this path exists to end.
+          if (issue.blockedAt == null) {
+            const reason = typeof stored.reason === 'string'
+              ? stored.reason
+              : `启动会话连续失败 ${stored.attempts ?? 0} 次，需人工处理`
+            trace(`start:exhausted retry ${issue.id} attempts=${stored.attempts ?? 0}`)
+            await blockIssue(issue.id, stored.at ?? 0, reason)
+          }
+          continue
+        }
+        // A human unblocked it: the fix they made deserves a fresh budget.
+        runtime.store.del('meta', key)
+        if (!await runtime.store.flush()) throw new Error(`cannot persist start retry reset for ${issue.id}`)
+        trace(`start:rebudget ${issue.id}`)
+      } else if (Number.isFinite(stored?.nextStartAt) && stored.nextStartAt > Date.now()) {
+        continue
+      }
       const role = getRole(issue.assignee)
       const limit = role?.load ?? config.agentLoad[issue.assignee] ?? knob(issue, 'agentLoadDefault')
       const running = issues.filter(other => other.assignee === issue.assignee && other.state === 'in_progress').length
           + (loads.get(issue.assignee) ?? 0)
       if (running >= limit) { loads.set(issue.assignee, (loads.get(issue.assignee) ?? 0) + 0); continue }
       loads.set(issue.assignee, (loads.get(issue.assignee) ?? 0) + 1)
-      await startIssue(issue)
+      attempted.add(issue.id)
+      try {
+        await startIssue(issue)
+        // A successful start clears the failure budget, including the panel text.
+        if (runtime.store.get('meta', key) !== undefined) {
+          runtime.store.del('meta', key)
+          if (!await runtime.store.flush()) throw new Error(`cannot persist start retry reset for ${issue.id}`)
+        }
+      } catch (error) {
+        // One broken requirement must not block the rest of the queue; each gets
+        // its own backoff and the counts stay per requirement.
+        runtime.status.lastError = `queue: ${error?.message ?? error}`
+        await recordStartFailure(issue, error)
+      }
     }
   } catch (error) {
     trace(`queue:error ${error?.message ?? error}`)
@@ -134,5 +275,5 @@ async function pumpQueues() {
   }
 }
 
-  return { startIssue, pumpAssignments, pumpQueues }
+  return { startIssue, pumpAssignments, pumpQueues, startStatus }
 }

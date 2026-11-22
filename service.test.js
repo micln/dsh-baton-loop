@@ -91,6 +91,29 @@ test('bot bind reports failed and unavailable policy application to the caller',
   }
 })
 
+test('closeIssue answers only after the close has been written', async t => {
+  let written = false
+  const calls = []
+  const Service = await loadWorkbenchService({
+    humanActor: 'human',
+    async closeIssue(issueId, note, by) {
+      calls.push(['close', issueId, note, by])
+      await new Promise(resolve => setTimeout(resolve, 5))
+      written = true
+      return { id: issueId, state: 'closed', labels: [], comments: [], tasks: [] }
+    },
+  })
+  if (!Service) return t.skip('optional Typert peer is absent')
+  const service = Object.create(Service.prototype)
+  const result = await service.closeIssue('iss-1', undefined)
+  // The gateway serializes the reply the moment the handler returns, so a
+  // promise nested in the result is flattened to `{}` and the panel refreshes
+  // before `.baton/issues/<id>.json` holds the close: the row and the chip stay.
+  assert.equal(written, true, 'the reply must not precede the write it reports')
+  assert.deepEqual(JSON.parse(JSON.stringify(result)).issue.state, 'closed')
+  assert.deepEqual(calls, [['close', 'iss-1', '', 'human']])
+})
+
 test('settings RPC forwards the client baseline revision', async t => {
   let received
   const Service = await loadWorkbenchService({
@@ -111,4 +134,25 @@ test('development mode is a global boolean, never a project override', () => {
   assert.deepEqual(normalizeSettings({ devMode: 'false' }), { devMode: false })
   assert.deepEqual(normalizeSettings({ devMode: 'yes' }), {}, 'anything but a boolean is dropped, not guessed')
   assert.equal(projectFields().includes('devMode'), false, 'a project file must not choose whether its instance restarts')
+})
+
+test('the events RPC forwards the page size, the project and the cursor', async t => {
+  const calls = []
+  const Service = await loadWorkbenchService({
+    listEvents: input => {
+      calls.push(input)
+      return { items: [], total: 0, hasMore: false, projects: [] }
+    },
+  })
+  if (!Service) return t.skip('optional Typert peer is absent')
+  const service = Object.create(Service.prototype)
+  assert.deepEqual(service.listEvents(50, 'ws-a', 120), { items: [], total: 0, hasMore: false, projects: [] })
+  service.listEvents(0, '', 0)
+  service.listEvents(undefined, undefined, Number.NaN)
+  assert.deepEqual(calls, [
+    { limit: 50, workspace: 'ws-a', before: 120 },
+    // An empty project means "every project"; the gateway still needs a value.
+    { limit: 0, workspace: undefined, before: 0 },
+    { limit: undefined, workspace: undefined, before: 0 },
+  ])
 })

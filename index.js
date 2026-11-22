@@ -173,6 +173,10 @@ export function apply(ctx, rawConfig, testBackend) {
   async function pump() {
     if (runtime.disposed || runtime.store === undefined) return
     refreshProjects()
+    // Shared by every pass: a requirement whose start failed must cost one
+    // create/rollback per pump, not one per pass (`startCooldownMs: 0` retries
+    // on the next pump instead of spinning inside this one).
+    const attempted = new Set()
     for (let pass = 0; pass < PUMP_PASSES && !runtime.disposed; pass += 1) {
       const blocked = await mutex.run(async () => {
         for (const subscriptionId of [SUBSCRIPTION_PROJECTION, SUBSCRIPTION_DISPATCH]) {
@@ -204,7 +208,7 @@ export function apply(ctx, rawConfig, testBackend) {
       // emits new events, and the next pass consumes them in order.
       if (!runtime.disposed && runtime.suppressPromotions === 0) {
         await pumpAssignments()
-        if (!runtime.disposed) await pumpQueues()
+        if (!runtime.disposed) await pumpQueues(attempted)
         if (!runtime.disposed) await reconcileStalledIssues()
         if (!runtime.disposed) await reconcileStalledTasks()
       }
@@ -372,7 +376,14 @@ export function apply(ctx, rawConfig, testBackend) {
       const issueLeadTarget = event.subject?.kind === 'issue' && decision.mode === 'reuse' &&
         (decision.level === 'L2' || decision.level === 'L-target') && decision.sessionId === issue?.leadSessionId
       await wake(event, decision, issueId, issueLeadTarget)
-      if (issueId !== undefined) {
+      // The budget throttles autonomous wakes (agent loops, recovery sweeps).
+      // A human acting on the requirement must never be silenced by it: panel
+      // comments, verdicts and assignments are not counted. Comments carry the
+      // actor inside `payload.comment` instead of `payload.by`.
+      const humanWake = event.payload?.by === 'human'
+        || event.payload?.bySessionId === 'human'
+        || event.payload?.comment?.actor === 'human'
+      if (issueId !== undefined && !humanWake) {
         const key = `budget:${issueId}`
         const current = runtime.store.get('meta', key)?.value ?? 0
         runtime.store.put('meta', key, { value: current + 1 })
@@ -384,7 +395,10 @@ export function apply(ctx, rawConfig, testBackend) {
   }
 
   const { listRoles, getRole, saveRole, seedRoles, deleteRole, roleOf, bindRole, applyRolePolicy } = createRoles({
-    ctx, runtime, trace, schedulePump, defaultLoad: DEFAULTS.agentLoadDefault,
+    // Read through the config object: applyGlobalSettings() folds the stored
+    // Settings value into it after boot, and a bot saved later must see the
+    // current default instead of the value frozen at construction time.
+    ctx, runtime, trace, schedulePump, defaultLoad: () => config.agentLoadDefault,
   })
 
   const emitSerial = createEmitSerial({ runtime, config, localSessionOrigin, refreshProjects, projectAvailable, prepareProjectWrite, autoAssignTarget, schedulePump })
@@ -420,12 +434,12 @@ export function apply(ctx, rawConfig, testBackend) {
     return runtime.workspaceRegistry
   }
 
-  const { pumpAssignments, pumpQueues } = createQueue({
+  const { pumpAssignments, pumpQueues, startStatus } = createQueue({
     runtime, config, trace, emit, commandKey, localSessionOrigin, refreshProjects, projectAvailable, knob,
     autoAssignTarget, getRole, bindRole, applyRolePolicy, createAgent,
   })
   const { wakePending, reconcileStalledIssues, reconcileStalledTasks } = createLiveness({
-    ctx, runtime, config, trace, emit, commandKey, isLocalOrigin, refreshProjects, projectAvailable, knob, reuseAgent, applyRolePolicy,
+    ctx, runtime, config, trace, emit, commandKey, isLocalOrigin, refreshProjects, projectAvailable, knob, reuseAgent, applyRolePolicy, quietRanges,
   })
   const { wake } = createWake({
     ctx, runtime, config, retirement, refreshProjects, projectAvailable, isLocalOrigin,
@@ -435,7 +449,7 @@ export function apply(ctx, rawConfig, testBackend) {
   const { notifyOutbound, setupIngress } = createIngressHttp({ ctx, runtime, config, trace, emit })
 
 
-  const queries = createQueries({ ctx, runtime, refreshProjects, listRegistryWorkspaces, describeWorkspace, roleOf })
+  const queries = createQueries({ ctx, runtime, refreshProjects, listRegistryWorkspaces, describeWorkspace, roleOf, startStatus })
   const settingsApi = createSettingsApi({
     ctx, runtime, config, trace, schedulePump, pumpNow: () => api.pumpNow(),
     refreshProjects, refreshProjectSettings, settingsWorkspace, projectDirectoryExists, prepareProjectWrite,
@@ -443,7 +457,30 @@ export function apply(ctx, rawConfig, testBackend) {
   })
   const { GLOBAL_SETTINGS_KEY, autoAssignValue, applyGlobalSettings, restartSweep } = settingsApi
 
-  const commands = createCommands({ runtime, config, emit, commandKey, getRole, resolveWorkspace, describeWorkspace, internal: () => internalApi })
+  /**
+   * Host agent preset ids, for validating `wb_task_dispatch({ preset })`.
+   * `null` means the roster is unavailable — the host exposes no
+   * `agentPresets.list()` (headless, cropped) or the call failed — and the
+   * dispatch then keeps its old behaviour: a failed capability probe must never
+   * become a new failure.
+   */
+  async function hostPresetIds() {
+    const presets = ctx.get('agentPresets')
+    if (presets === undefined || typeof presets.list !== 'function') return null
+    try {
+      const list = await presets.list()
+      if (!Array.isArray(list)) return null
+      return list.map(item => item?.id).filter(id => typeof id === 'string' && id !== '')
+    } catch (error) {
+      trace(`presets:list failed ${error?.message ?? error}`)
+      return null
+    }
+  }
+
+  const commands = createCommands({
+    runtime, config, emit, commandKey, getRole, listRoles, listPresets: hostPresetIds, bindRole,
+    resolveWorkspace, describeWorkspace, internal: () => internalApi,
+  })
 
   const api = {
     emit,
