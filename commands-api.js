@@ -14,12 +14,15 @@ import { commentEvent, completionEvent, dispatchEvent } from './commands.js'
  * @param {object} deps.config normalized plugin config.
  * @param {(input: object) => Promise<object>} deps.emit append one event.
  * @param {(type: string, subjectId: string) => string} deps.commandKey per-call dedupe key.
- * @param {(id: string) => (object|undefined)} deps.getRole one role.
+ * @param {(id: string) => (object|undefined)} deps.getRole one role (bot).
+ * @param {() => object[]} deps.listRoles every saved bot, for error messages.
+ * @param {() => Promise<(string[]|null)>} deps.listPresets host agent preset ids, or null when the host does not report them.
+ * @param {(sessionId: string, roleId: (string|null)) => void} deps.bindRole persist a bot binding on a session.
  * @param {(key: string) => (object|undefined)} deps.resolveWorkspace a workspace choice from the panel.
  * @param {(cwd: string) => object} deps.describeWorkspace which project a directory belongs to.
  * @param {() => object} deps.internal the plugin's own api (resolved lazily: it is built after this).
  */
-export function createCommands({ runtime, config, emit, commandKey, getRole, resolveWorkspace, describeWorkspace, internal }) {
+export function createCommands({ runtime, config, emit, commandKey, getRole, listRoles, listPresets, bindRole, resolveWorkspace, describeWorkspace, internal }) {
   return {
     /** Assign a requirement to an agent: pool -> ready, then the queue decides when it starts. */
     async assignIssue({ issueId, assignee, by }) {
@@ -185,20 +188,63 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, res
         runtime.suppressPromotions -= 1
       }
     },
-    /** Shared write path: dispatch from a tool or from the panel. */
+    /**
+     * Shared write path: dispatch from a tool or from the panel.
+     *
+     * `preset` names a host agent preset (`standard`, `mini`) OR a bot id. A bot
+     * supplies the prompt and the tool policy, but not the tool surface: that
+     * still comes from an agent preset, so a fresh dispatch by bot id opens the
+     * session on the default preset and binds the bot to it — the same split
+     * `startIssue` uses for issue sessions. A name that is neither is rejected
+     * before anything is written. A wrong preset used to open a session with no
+     * tools and no project attribution, and the dead letter it left behind kept
+     * waking that crippled session.
+     */
     async dispatchTask({ issueId, prompt, mode = 'reuse', preset, sessionId, initiator, bySessionId }) {
       const issue = issueId === undefined ? undefined : internal().getIssue(issueId)
       const target = mode === 'fresh' ? `session-wb-${randomUUID()}` : sessionId ?? issue?.mainSessionId ?? undefined
+      const wanted = typeof preset === 'string' ? preset.trim() : ''
+      // A bot wins a name collision with a preset, like `startIssue`.
+      const bot = wanted === '' ? undefined : getRole(wanted)
+      let resolvedPreset = wanted === '' ? undefined : wanted
+      if (bot !== undefined) {
+        resolvedPreset = undefined
+      } else if (wanted !== '' && mode === 'fresh') {
+        const available = await listPresets()
+        // `null` means the host did not report its roster (headless, cropped).
+        // Skip the check: a failed capability probe must not become the failure.
+        if (available !== null && !available.includes(wanted)) {
+          const bots = listRoles().map(role => role.id)
+          throw new Error(
+            `preset "${wanted}" is neither a host agent preset nor a bot id: `
+            + `preset takes a host agent preset (e.g. ${available[0] ?? 'standard'}) for the session's tools, and a bot is named by its exact bot id. `
+            + `Available presets: ${available.join(', ') || '(none)'}; bots: ${bots.join(', ') || '(none)'}`,
+          )
+        }
+      }
       const built = dispatchEvent({
         issueId,
         prompt,
         mode,
-        preset,
+        preset: resolvedPreset,
         sessionId: target,
         initiator: initiator ?? { sessionId: bySessionId ?? null, agentId: null },
         bySessionId,
       })
-      const emitted = await internal().emit(built.event)
+      // Bind before the event: the wake resolves the bot when it opens the
+      // session, and a rejected write must not leave a task queued for a session
+      // that is not allowed to run it.
+      const boundId = mode === 'fresh' && bot !== undefined ? target : undefined
+      if (boundId !== undefined) bindRole(boundId, bot.id)
+      let emitted
+      try {
+        emitted = await internal().emit(built.event)
+      } catch (error) {
+        if (boundId !== undefined) {
+          try { bindRole(boundId, null) } catch { /* report the original failure */ }
+        }
+        throw error
+      }
       if (!await runtime.store.flush()) throw new Error('cannot persist task session binding')
       await internal().pumpNow()
       return { taskId: built.taskId, eventId: emitted.event.id, mode, sessionId: target ?? null }

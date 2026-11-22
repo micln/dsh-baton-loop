@@ -212,10 +212,10 @@ test('a task dispatched to a fresh session creates it and delivers the prompt', 
     agents: new Map([[MAIN, main]]),
     createHook: options => created.push(options),
   })
-  const result = await callTool(tools, 'wb_task_dispatch', { prompt: 'review the diff', mode: 'fresh', preset: 'reviewer' }, main)
+  const result = await callTool(tools, 'wb_task_dispatch', { prompt: 'review the diff', mode: 'fresh', preset: 'standard' }, main)
   assert.equal(result.mode, 'fresh')
   assert.equal(created.length, 1)
-  assert.equal(created[0].meta.agentPreset, 'reviewer')
+  assert.equal(created[0].meta.agentPreset, 'standard')
   assert.equal(created[0].sessionId, result.sessionId)
   assert.ok(result.sessionId.startsWith('session-wb-'))
 })

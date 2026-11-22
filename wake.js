@@ -35,11 +35,17 @@ function delay(ms) {
 
 /** Deliver one wake into an existing or a fresh session. */
 async function wake(event, decision, issueId, issueLeadTarget = false) {
+  // The session is decided before the message: a bot bound to a fresh session
+  // (a task dispatched by bot id) contributes its prompt to the message, and the
+  // dedupe compares queued content byte for byte.
+  const plannedSessionId = decision.mode === 'fresh'
+    ? (event.payload?.sessionId ?? `session-wb-${randomUUID()}`)
+    : decision.sessionId
   const targetKey = decision.mode === 'fresh'
     ? `fresh:${decision.preset ?? 'default'}`
     : `reuse:${decision.sessionId}`
   const message = buildWakeMessage(event, decision, targetKey)
-  const boundRole = roleOf(decision.mode === 'reuse' ? decision.sessionId : '') ?? null
+  const boundRole = roleOf(plannedSessionId) ?? null
   const rolePrompt = boundRole === null ? undefined : getRole(boundRole)?.prompt
   if (typeof rolePrompt === 'string' && rolePrompt.trim() !== '') {
     message.content[0].text = `${rolePrompt.trim()}\n\n${message.content[0].text}`
@@ -55,7 +61,7 @@ async function wake(event, decision, issueId, issueLeadTarget = false) {
     return
   }
   const sessionId = decision.mode === 'fresh'
-    ? (prior?.sessionId ?? event.payload?.sessionId ?? `session-wb-${randomUUID()}`)
+    ? (prior?.sessionId ?? plannedSessionId)
     : decision.sessionId
   const stillValid = () => {
     refreshProjects()

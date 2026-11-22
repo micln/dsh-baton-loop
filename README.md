@@ -21,7 +21,7 @@ DSH already knows how to run an agent in a session. It does not know *what* shou
 | `wb_issue_create` | Open an issue: title, body, labels, optional primary session, optional project. |
 | `wb_issue_comment` | Comment on an issue, optionally changing state, labels, or assignee. |
 | `wb_issue_get` / `wb_issue_list` | Read one issue with its comment tail, or list issues by project, state or label. |
-| `wb_task_dispatch` | Dispatch a task to a reused session or a fresh one with an agent preset. |
+| `wb_task_dispatch` | Dispatch a task to a reused session, or open a fresh one on an agent preset or as a bot (a bot id keeps the default preset and applies the bot's prompt and tool policy). |
 | `wb_task_complete` | Close a task; completion returns to the session that dispatched it. |
 | `wb_bus_emit` / `wb_bus_tail` | Emit an arbitrary event onto the bus / read the newest events. |
 | Issue board | A full page in the shell (`main` panel) reached from a sidebar row: issue list, comment stream, comment box and wake decisions. |

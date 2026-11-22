@@ -98,6 +98,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 22. **空数组不是「未知」，`??` 挡不住它。** `projects.js` 的 `refreshProjects()` 曾写 `list ?? config.cwd 兜底`，但全新 web profile 的 `workspaceRegistry.list()` 返回 `[]`（不是 `undefined`），于是插件 boot 成「零项目」，第一次 ingress 直接 400 `project unavailable or invalid: unresolved workspace`（2026-11-22 真实宿主冒烟发现，单测没覆盖因为 stub 默认不给 registry）。规则：区分「没有注册表（`undefined`）」与「注册表是空的（`[]`）」，空列表必须走 `config.cwd` 兜底；这类回退用 `Array.isArray(x) && x.length > 0` 判断，别用 `??`/`||` 想当然。`plugin-projects-journey.test.js` 的「an empty workspace registry keeps config.cwd as a project」与 `scripts/host-smoke.mjs` 的「cwd-only ingress」双重钉死。
 
 23. **验收通过不唤醒会话。** `reviewIssue(accept)` 曾给事件带 `wake: {mode:'reuse', sessionId: leadSessionId}`：dispatch 先按 L-target resume 起已退休的跟进会话，紧接着 `retirement.settle` 又把它 dispose——用户看到的就是「验收通过后会话又跑起来了」，实际那一轮被中途掐掉、没有任何可做的事（没有 `wb_issue_close`，结束需求只能由人操作）。现在 `commands-api.js` 只为 reject 带 `wake`，`policy.js` 对 `issue.reviewed` + `accept` 兜底返回 `mode: none`（`reason: 'acceptance ends the work'`）。**reject 必须继续唤醒**，那是继续改的唯一入口。`plugin-retire.test.js` 的「accepting a requirement ends its follow-up session」断言 `lastWake` 不变。
+24. **`preset` 是「宿主预设 id 或机器人 id」，校验必须在写事件之前。** `wb_task_dispatch({preset})` 曾只当宿主预设：填成机器人 id（`dev`）时 `mountPreset` 报 `Unknown agent preset: dev`，会话照样建出来——没有 `bash`/`write`、没有工作区归属，还留下一条死信，`task.recovery` 接着反复唤醒这个残废会话。现在 `commands-api.js` 的 `dispatchTask`：机器人 id 优先于同名 preset（同 `startIssue`）；机器人分支把 `preset` 换成 `undefined`（会话走 `knob(issue,'wakePreset') ?? config.wakePreset`），并对新建的 `session-wb-*` 调 `bindRole`，让提示词与 allow/deny 生效；既不是机器人、也不在 `agentPresets.list()` 里时**在 `emit` 之前抛错**（不建会话、不发事件、不留死信），错误里列出可用 preset 与机器人 id；`agentPresets.list()` 不可用（headless/裁剪，`index.js` 的 `hostPresetIds()` 返回 `null`）时跳过校验，别让能力探测失败变成新故障。`mode:'reuse'` 不看也不改 `preset`：那是别人已经开着的会话，不改它的工具面。`wake.js` 用 `roleOf(sessionId)` 取绑定（不是 `roleOf('')`），fresh 会话的 id 必须在构造唤醒消息**之前**算出来，机器人的提示词才会拼进消息里（去重按消息内容逐字比较）。`dispatch-preset.test.js` 钉死这四条。
 
 ## 会话结束后的存活检测（liveness）
 
@@ -161,6 +162,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 - 只能减不能加：restrict 是全局工具的黑/白名单；要给机器人加工具必须靠预设 composition（方案 A）或 scoped 注册。
 - 工具限制失败时须报告错误，Baton 自己不唤醒该会话；`agent/created` hook 的失败不能证明外部独立调用会话也被阻止，不能宣称全局权限 fail-closed。
 - 机器人提示词：绑定会话的每次唤醒都把 `role.prompt` 拼在唤醒消息前面。
+- 派单：`wb_task_dispatch` 的 `preset` 可直接填机器人 id——新会话按默认预设（`wakePreset`）打开，机器人的提示词与工具策略绑定到这条会话；填既不是机器人、也不是宿主预设的名字会在写事件前报错（见硬约束 24）。
 - 工具：`wb_bot_list` / `wb_bot_save` / `wb_bot_bind`（工具总数 16）。`wb_bot_save` 的 `load` 缺省取 `agentLoadDefault`（3），`avatar` 可选（空 = 名字首字）。
 - 局限：MCP 是全局 fleet + 项目级挂载，技能靠目录扫描，**都不按机器人**；要按机器人分必须改 `dsh-mcp-autoload` 与技能加载层。
 

@@ -21,7 +21,7 @@ DSH 已经知道怎么在会话里跑一个 agent，但不知道**什么事件�
 | `wb_issue_create` | 建 issue：标题、正文、标签、可选主会话、可选所属项目。 |
 | `wb_issue_comment` | 在 issue 下评论，可顺带改状态、标签、负责人。 |
 | `wb_issue_get` / `wb_issue_list` | 读单个 issue 及其评论尾部，或按项目、状态、标签列 issue。 |
-| `wb_task_dispatch` | 派任务：复用某个会话，或按 preset 开新会话。 |
+| `wb_task_dispatch` | 派任务：复用某个会话，或按宿主预设 / 机器人 id 开新会话（机器人 id 用默认预设，并套用它的提示词与工具策略）。 |
 | `wb_task_complete` | 结束任务；完成结果回到派发它的会话。 |
 | `wb_bus_emit` / `wb_bus_tail` | 往总线发任意事件 / 读最新事件。 |
 | issue 看板 | 壳里的整页（`main` 面板），侧栏一行进入：issue 列表、Markdown 正文、评论与唤醒决策合并的活动流、置底评论框。 |

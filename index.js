@@ -443,7 +443,30 @@ export function apply(ctx, rawConfig, testBackend) {
   })
   const { GLOBAL_SETTINGS_KEY, autoAssignValue, applyGlobalSettings, restartSweep } = settingsApi
 
-  const commands = createCommands({ runtime, config, emit, commandKey, getRole, resolveWorkspace, describeWorkspace, internal: () => internalApi })
+  /**
+   * Host agent preset ids, for validating `wb_task_dispatch({ preset })`.
+   * `null` means the roster is unavailable — the host exposes no
+   * `agentPresets.list()` (headless, cropped) or the call failed — and the
+   * dispatch then keeps its old behaviour: a failed capability probe must never
+   * become a new failure.
+   */
+  async function hostPresetIds() {
+    const presets = ctx.get('agentPresets')
+    if (presets === undefined || typeof presets.list !== 'function') return null
+    try {
+      const list = await presets.list()
+      if (!Array.isArray(list)) return null
+      return list.map(item => item?.id).filter(id => typeof id === 'string' && id !== '')
+    } catch (error) {
+      trace(`presets:list failed ${error?.message ?? error}`)
+      return null
+    }
+  }
+
+  const commands = createCommands({
+    runtime, config, emit, commandKey, getRole, listRoles, listPresets: hostPresetIds, bindRole,
+    resolveWorkspace, describeWorkspace, internal: () => internalApi,
+  })
 
   const api = {
     emit,

@@ -391,7 +391,10 @@ export function registerTools(ctx, api) {
         issueId: { type: 'string', description: 'Issue this task belongs to, when any.' },
         mode: { type: 'string', enum: ['reuse', 'fresh'], description: 'reuse (default) continues a session; fresh opens one.' },
         sessionId: { type: 'string', description: 'Session to reuse; defaults to the issue main session, then the caller.' },
-        preset: { type: 'string', description: 'Agent preset for a fresh session.' },
+        preset: {
+          type: 'string',
+          description: 'Host agent preset id (e.g. standard) or a bot id for a fresh session. A bot id keeps the default preset and binds its prompt and tool policy; any other unknown name is rejected first.',
+        },
       },
       required: ['prompt'],
     },
