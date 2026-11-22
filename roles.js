@@ -12,9 +12,14 @@
  * @param {object} deps.runtime plugin runtime.
  * @param {(message: string) => void} deps.trace debug trace sink.
  * @param {() => void} deps.schedulePump re-queue the pump after a role changes.
- * @param {number} deps.defaultLoad concurrency budget for a role that sets none.
+ * @param {number | (() => number)} deps.defaultLoad concurrency budget for a role that sets none.
+ *   An accessor so a settings change applies to bots saved afterwards.
  */
 export function createRoles({ ctx, runtime, trace, schedulePump, defaultLoad }) {
+  const fleetLoad = () => {
+    const value = typeof defaultLoad === 'function' ? defaultLoad() : defaultLoad
+    return Number.isFinite(value) && value >= 1 ? Math.floor(value) : 3
+  }
 // ---- roles: named agent profiles (方案 B) --------------------------------
 // A role is a named bot: a prompt, an optional model, and a tool policy that
 // is applied to the sessions bound to it. The policy can only *remove* tools
@@ -59,8 +64,10 @@ function saveRole(input) {
     avatar: normalizeAvatar(input.avatar),
     prompt: typeof input.prompt === 'string' ? input.prompt : '',
     model: typeof input.model === 'string' && input.model !== '' ? input.model : null,
-    // How many requirements this agent may run at once (default: the fleet budget).
-    load: Number.isFinite(input.load) && input.load >= 1 ? Math.floor(input.load) : defaultLoad,
+    // How many requirements this agent may run at once. An explicit 0/absent
+    // value follows the current fleet default (the Settings tab's value), so a
+    // bot saved with no number does not freeze yesterday's default into it.
+    load: Number.isFinite(input.load) && input.load >= 1 ? Math.floor(input.load) : fleetLoad(),
     allow,
     deny,
     updatedAt: Date.now(),

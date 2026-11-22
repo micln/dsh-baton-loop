@@ -384,7 +384,10 @@ export function apply(ctx, rawConfig, testBackend) {
   }
 
   const { listRoles, getRole, saveRole, seedRoles, deleteRole, roleOf, bindRole, applyRolePolicy } = createRoles({
-    ctx, runtime, trace, schedulePump, defaultLoad: DEFAULTS.agentLoadDefault,
+    // Read through the config object: applyGlobalSettings() folds the stored
+    // Settings value into it after boot, and a bot saved later must see the
+    // current default instead of the value frozen at construction time.
+    ctx, runtime, trace, schedulePump, defaultLoad: () => config.agentLoadDefault,
   })
 
   const emitSerial = createEmitSerial({ runtime, config, localSessionOrigin, refreshProjects, projectAvailable, prepareProjectWrite, autoAssignTarget, schedulePump })

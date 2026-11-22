@@ -41,7 +41,7 @@ export const SETTINGS_FIELDS = Object.freeze([
     kind: 'int',
     min: 1,
     max: 20,
-    description: 'How many requirements one agent may run at once when its role has no load.',
+    description: 'Concurrency a new bot gets by default; a saved bot keeps its own load.',
   }),
   Object.freeze({
     key: 'wakePreset',

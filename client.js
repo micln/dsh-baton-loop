@@ -649,7 +649,7 @@ window.__ModuleLoader__.load({
         settingsNeedsRestart: 'Settings cannot be safely saved by this host. Restart DSH and reload the settings.',
         settingsReload: 'Reload', settingsReadError: 'Cannot read the project file',
         settingsAutoAssign: 'Auto-assign new requirements', settingsAuto: 'First available bot',
-        settingsNone: 'Off (leave in the pool)', settingsAgentLoad: 'Queue limit per bot',
+        settingsNone: 'Off (leave in the pool)', settingsAgentLoad: 'Default concurrency for new bots',
         settingsWakePreset: 'Session preset', settingsReliveLimit: 'Max automatic revivals',
         settingsReliveCooldown: 'Revival cooldown (ms)', settingsWakeBudget: 'Wake budget per requirement',
         settingsMaxDepth: 'Max cascade depth', settingsMaxWakes: 'Max concurrent wakes',
@@ -659,7 +659,7 @@ window.__ModuleLoader__.load({
         settingsResetHint: 'Back to the global value; saving drops it from this project file.',
         settingsPresetMissing: 'Not in the host preset list',
         settingsHelpAutoAssign: 'Who picks up a requirement nobody assigned: the first bot in order, nobody (it stays in the pool), or one named bot.',
-        settingsHelpAgentLoad: 'How many requirements one bot runs at the same time. More than this waits in the queue instead of failing.',
+        settingsHelpAgentLoad: 'How many requirements a new bot may run at once. A saved bot keeps its own load; leave a bot\'s field empty to follow this default.',
         settingsHelpWakePreset: 'Every wake opens a fresh session from this preset, which decides the tools and skills it gets.',
         settingsHelpReliveLimit: 'How many times a stalled requirement may be restarted automatically before the workbench stops and waits for a person.',
         settingsHelpReliveCooldown: 'Minimum gap between two automatic restarts of the same requirement, in milliseconds.',
@@ -689,8 +689,8 @@ window.__ModuleLoader__.load({
         rolePolicyEmptyAllow: 'This bot has an allow-only policy. At least one tool must remain selected; an empty allow list would grant all tools.',
         roleToolsNone: 'nothing ticked', roleModel: 'model',
         roleModelHint: 'Leave it on the default to inherit from the session.', roleModelDefault: 'default model',
-        roleCapacity: 'Capacity', roleLoad: 'requirements at once',
-        roleLoadHint: 'Extra requirements wait in Ready until a slot frees up.', roleRunning: 'In progress now',
+        roleCapacity: 'Capacity', roleLoad: 'requirements at once', roleLoadAuto: 'Default',
+        roleLoadHint: 'Extra requirements wait in Ready until a slot frees up. Leave it empty to follow the default from Settings.', roleRunning: 'In progress now',
         roleQueued: 'queued', roleNoRunning: 'Nothing running right now.',
         roleSave: 'Save bot', roleDelete: 'Delete bot',
         roleSaved: 'Saved {name}.', roleDeleted: 'Bot deleted.',
@@ -811,7 +811,7 @@ window.__ModuleLoader__.load({
         settingsSaved: '设置已保存。', settingsNeedsRestart: '当前宿主无法安全保存设置，请重启 DSH 并重新加载设置。',
         settingsReload: '重新读取', settingsReadError: '无法读取项目配置文件',
         settingsAutoAssign: '自动认领新需求', settingsAuto: '按顺序选第一个机器人',
-        settingsNone: '关闭（留在需求池）', settingsAgentLoad: '每个机器人的队列上限',
+        settingsNone: '关闭（留在需求池）', settingsAgentLoad: '新机器人的默认并发',
         settingsWakePreset: '会话预设', settingsReliveLimit: '自动续跑次数上限',
         settingsReliveCooldown: '续跑冷却（毫秒）', settingsWakeBudget: '单条需求的唤醒预算',
         settingsMaxDepth: '级联深度上限', settingsMaxWakes: '并发唤醒上限',
@@ -820,7 +820,7 @@ window.__ModuleLoader__.load({
         settingsDevModeOn: '显示重启按钮', settingsCustom: '已覆盖',
         settingsResetHint: '恢复继承全局；保存后这一项会从项目文件里移除。', settingsPresetMissing: '不在宿主的预设列表里',
         settingsHelpAutoAssign: '没人指派的需求由谁接：按顺序第一个机器人、谁都不接（留在需求池），或指定某个机器人。',
-        settingsHelpAgentLoad: '一个机器人同时跑几条需求；超出的排队等待，不会丢单。', settingsHelpWakePreset: '每次唤醒都用这个预设新建会话，它决定会话里有哪些工具和技能。',
+        settingsHelpAgentLoad: '新建机器人时默认同时跑几条需求；已保存的机器人以自己的并发数为准，新建时留空则跟随这里。', settingsHelpWakePreset: '每次唤醒都用这个预设新建会话，它决定会话里有哪些工具和技能。',
         settingsHelpReliveLimit: '需求停滞时最多自动续跑几次；到上限就停下等人处理。', settingsHelpReliveCooldown: '同一条需求两次自动续跑之间至少隔多久（毫秒）。',
         settingsHelpWakeBudget: '一条需求总共能触发多少次唤醒；超出的会被拦下。', settingsHelpMaxDepth: '会话互相唤醒时，最多能沿链路级联多少层。',
         settingsHelpMaxWakes: '本实例同时唤醒的会话数上限。', settingsHelpSweep: '工作台多久检查一次停滞的需求（毫秒）；0 表示关闭心跳。',
@@ -840,7 +840,7 @@ window.__ModuleLoader__.load({
         rolePolicyEmptyAllow: '该机器人使用允许列表，必须至少保留一个工具；空列表会允许所有工具。', roleToolsNone: '未勾选',
         roleModel: '模型', roleModelHint: '留在默认就跟随会话的模型。',
         roleModelDefault: '默认模型', roleCapacity: '工作容量',
-        roleLoad: '同时处理需求数', roleLoadHint: '超出的需求在「待开始」排队，等槽位空出来自动开始。',
+        roleLoad: '同时处理需求数', roleLoadAuto: '默认', roleLoadHint: '超出的需求在「待开始」排队，等槽位空出来自动开始。留空则跟随设置里的默认并发。',
         roleRunning: '正在进行的需求', roleQueued: '排队中',
         roleNoRunning: '当前没有进行中的需求。', roleSave: '保存机器人',
         roleDelete: '删除机器人', roleSaved: '已保存「{name}」。',
@@ -1529,7 +1529,7 @@ window.__ModuleLoader__.load({
             toolCatalog: Array.isArray(parsed.toolCatalog) ? parsed.toolCatalog.filter(name => typeof name === 'string') : undefined,
           } : {}),
           model: textOf(parsed.model),
-          load: Number.isFinite(Number(parsed.load)) && Number(parsed.load) >= 1 ? Math.floor(Number(parsed.load)) : 3,
+          load: Number.isFinite(Number(parsed.load)) && Number(parsed.load) >= 1 ? Math.floor(Number(parsed.load)) : '',
         }
       } catch {
         return null
@@ -1562,7 +1562,7 @@ window.__ModuleLoader__.load({
             toolCatalog: Array.isArray(draft.toolCatalog) ? draft.toolCatalog.filter(value => typeof value === 'string') : undefined,
           } : {}),
           model: textOf(draft.model),
-          load: Number.isFinite(Number(draft.load)) && Number(draft.load) >= 1 ? Math.floor(Number(draft.load)) : 3,
+          load: Number.isFinite(Number(draft.load)) && Number(draft.load) >= 1 ? Math.floor(Number(draft.load)) : '',
         }))
       } catch {}
     }
@@ -1578,7 +1578,7 @@ window.__ModuleLoader__.load({
           try {
             if (storage?.getItem(ROLE_DRAFT_KEY) === storedBefore) persistRoleDraft(storage, null, true)
           } catch {}
-          panel.set({ roleDraft: { id: '', name: '', avatar: '', prompt: '', ...roleDraftPolicy(null, panel.get().tools ?? []), model: '', load: 3 }, roleId: '', notice: t('roleDeleted') })
+          panel.set({ roleDraft: { id: '', name: '', avatar: '', prompt: '', ...roleDraftPolicy(null, panel.get().tools ?? []), model: '', load: '' }, roleId: '', notice: t('roleDeleted') })
         }
         await refresh(remote, t)
       } catch (error) {
@@ -1885,7 +1885,7 @@ window.__ModuleLoader__.load({
       tab: restoreSelection.tab,
       roles: [],
       roleId: restoreRoleDraft === null ? '' : restoreRoleDraft.id,
-      roleDraft: restoreRoleDraft ?? { id: '', name: '', avatar: '', prompt: '', ...roleDraftPolicy(null, []), model: '', load: 3 },
+      roleDraft: restoreRoleDraft ?? { id: '', name: '', avatar: '', prompt: '', ...roleDraftPolicy(null, []), model: '', load: '' },
       tools: [],
       models: [],
       catalog: false,
@@ -4001,7 +4001,7 @@ window.__ModuleLoader__.load({
                         prompt: role.prompt,
                         ...roleDraftPolicy(role, state.tools ?? []),
                         model: role.model ?? '',
-                        load: role.load ?? 3,
+                        load: role.load ?? '',
                       },
                       roleError: undefined,
                       notice: undefined,
@@ -4427,7 +4427,7 @@ window.__ModuleLoader__.load({
 
     function RoleBody(props) {
       const { t, state, remote } = props
-      const empty = { id: '', name: '', avatar: '', prompt: '', ...roleDraftPolicy(null, []), model: '', load: 3 }
+      const empty = { id: '', name: '', avatar: '', prompt: '', ...roleDraftPolicy(null, []), model: '', load: '' }
       const draft = state.roleDraft ?? empty
       const set = (key, value) => panel.set({ roleDraft: { ...draft, [key]: value }, roleError: undefined })
       // The picker is a small fixed popover, not a field: anchored under the
@@ -4474,7 +4474,7 @@ window.__ModuleLoader__.load({
           const result = await botRpc(remote, 'botSave', 'roleSave',
             draft.id.trim(), draft.name.trim(), draft.prompt,
             allow.join(','), deny.join(','), (draft.model ?? '').trim(),
-            Number(draft.load) >= 1 ? Math.floor(Number(draft.load)) : 3,
+            Number(draft.load) >= 1 ? Math.floor(Number(draft.load)) : 0,
             (draft.avatar ?? '').trim(),
           )
           const saved = result.bot ?? result.role
@@ -4614,8 +4614,9 @@ window.__ModuleLoader__.load({
                 type: 'number',
                 min: 1,
                 step: 1,
-                value: draft.load ?? 3,
-                onChange: event => set('load', event.target.value === '' ? 3 : Number(event.target.value)),
+                value: draft.load ?? '',
+                placeholder: t('roleLoadAuto'),
+                onChange: event => set('load', event.target.value === '' ? '' : Number(event.target.value)),
               })),
             h('label', { className: 'wb-field' },
               h('span', null, t('roleModel')),

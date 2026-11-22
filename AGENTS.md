@@ -128,12 +128,12 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 `open`/`done` 是旧数据的别名。完整旅程文档：`../docs/workbench-user-journey.md`。
 
 - **「进行中」是工作流状态，不是存活状态**：会话可能建了没跑、跑完没人提交。面板详情显示跟进会话的存活 pill（靠 `remote.agents()` 的 live 列表判断），也提供「结束这条需求」按钮；停滞时的自动续跑与失败边界见上面的 liveness。
-- **并发上限**：每个机器人一条 `load`（默认 3 = `agentLoadDefault`，大总管出厂 3）。`pumpQueues()` 的判定是
-  `role.load ?? config.agentLoad[owner] ?? config.agentLoadDefault`。**并发满了，需求就停在「待开始」，
+- **并发上限**：机器人自己的 `load` 永远优先；机器人没设（保存时留空/传 0）时取**当前**设置里的 `agentLoadDefault`（`createRoles` 的 `defaultLoad` 是访问器，读 `config.agentLoadDefault`，不是启动时冻结的常量）。设置页改默认只影响之后保存的机器人，已保存的机器人保留自己的值。`pumpQueues()` 的判定是
+  `role.load ?? config.agentLoad[owner] ?? knob(issue, 'agentLoadDefault')`：`config.agentLoad` 是 profile 配置里的按机器人覆盖（面板无入口），最后一段只对「assignee 不是一个已存在机器人」的兜底。**并发满了，需求就停在「待开始」，
   这是队列不是丢单**——面板会写明「正在跑 N 个 / 上限 M」。改机器人并发调 `wb_bot_save({load})`，
   保存后会立刻重排队列（`saveRole` 末尾 `schedulePump()`）。
 - 老库里的机器人没有 `load` 字段：boot 时 `seedRoles()` 按 id 补齐（缺 load 的按出厂值写回），
-  不覆盖用户已设的值。
+  不覆盖用户已设的值。种子机器人 `steward` 出厂 `load: 3` 是显式值，不跟随设置页的默认。
 - **指派**：`api.assignIssue` / `wb_issue_assign` / 面板指派卡 → 发 `issue.assigned`，`pool → ready`。
 - **排队与启动**：`pumpQueues()` 在每个 pump 收尾跑一次；owner 当前 `in_progress` 数小于机器人的负载上限时调用 `startIssue()`：**新建该需求专属会话**
   （`createAgent`，预设 = owner）→ 发 `issue.started`（带 `wake: {mode:'reuse', sessionId}`）→ `in_progress`、`phase='dev'`。
@@ -161,7 +161,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 - 只能减不能加：restrict 是全局工具的黑/白名单；要给机器人加工具必须靠预设 composition（方案 A）或 scoped 注册。
 - 工具限制失败时须报告错误，Baton 自己不唤醒该会话；`agent/created` hook 的失败不能证明外部独立调用会话也被阻止，不能宣称全局权限 fail-closed。
 - 机器人提示词：绑定会话的每次唤醒都把 `role.prompt` 拼在唤醒消息前面。
-- 工具：`wb_bot_list` / `wb_bot_save` / `wb_bot_bind`（工具总数 16）。`wb_bot_save` 的 `load` 缺省取 `agentLoadDefault`（3），`avatar` 可选（空 = 名字首字）。
+- 工具：`wb_bot_list` / `wb_bot_save` / `wb_bot_bind`（工具总数 16）。`wb_bot_save` 的 `load` 缺省取**当前设置里的** `agentLoadDefault`（保存时读 `config.agentLoadDefault`；传 0 或留空同样走默认），`avatar` 可选（空 = 名字首字）。面板新建机器人时并发数留空 = 跟随默认。
 - 局限：MCP 是全局 fleet + 项目级挂载，技能靠目录扫描，**都不按机器人**；要按机器人分必须改 `dsh-mcp-autoload` 与技能加载层。
 
 ### 14. 唤醒会话必须 `select` 预设，`create()` 不会挂载 composition
@@ -277,7 +277,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 | 字段 | scope | 范围 |
 |---|---|---|
 | `autoAssignRole` | 全局 + 项目 | `auto`（第一个机器人）/ `none`（不认领）/ 机器人 id |
-| `agentLoadDefault` | 全局 + 项目 | 1–20 |
+| `agentLoadDefault` | 全局 + 项目 | 1–20；新机器人保存时的默认并发（已保存的机器人以自己的 `load` 为准；最后一段兜底只对非机器人 assignee 生效） |
 | `wakePreset` | 全局 + 项目 | 文本，≤200 |
 | `reliveLimit` | 全局 + 项目 | 1–50 |
 | `reliveCooldownMs` | 全局 + 项目 | 0–86400000 |

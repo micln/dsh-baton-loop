@@ -549,7 +549,7 @@ export function registerTools(ctx, api) {
         model: { type: 'string', description: 'Optional provider/model for sessions created for this bot.' },
         allow: { type: 'array', items: { type: 'string' }, description: 'Keep only these global tools.' },
         deny: { type: 'array', items: { type: 'string' }, description: 'Remove these global tools.' },
-        load: { type: 'number', description: 'How many requirements this agent may run at once; default 1.' },
+        load: { type: 'number', description: 'How many requirements this agent may run at once; 0 follows the Settings default for new bots.' },
       },
       required: ['id'],
     },
