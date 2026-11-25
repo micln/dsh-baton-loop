@@ -39,10 +39,12 @@ export function commentEvent({ issueId, body, actor, bySessionId, state, labels,
 
 /**
  * Event that dispatches a task.
- * @param options - prompt, target mode, and who dispatched it.
+ * @param options - prompt, target mode, who dispatched it, and the optional
+ *   issue state the dispatch implies (a first task on an accepted requirement
+ *   is new work, so the caller reopens it in the same event).
  * @returns bus event input, and the ids the caller has to report back.
  */
-export function dispatchEvent({ issueId, prompt, mode, preset, sessionId, initiator, bySessionId, taskId }) {
+export function dispatchEvent({ issueId, prompt, mode, preset, sessionId, initiator, bySessionId, taskId, state }) {
   const id = taskId ?? newId('task')
   return {
     taskId: id,
@@ -59,6 +61,7 @@ export function dispatchEvent({ issueId, prompt, mode, preset, sessionId, initia
         mode,
         sessionId,
         initiator,
+        state,
         wake: mode === 'fresh' ? { mode: 'fresh', preset } : { mode: 'reuse', sessionId },
         bySessionId,
       },

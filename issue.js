@@ -165,10 +165,15 @@ export function foldIssue(issue, event) {
     const state = payload.state !== undefined && canTransition(ISSUE_TRANSITIONS, issue.state, payload.state)
       ? payload.state
       : issue.state
+    // Moving out of `accepted` invalidates the verdict (a human comment reopens
+    // the requirement); the event log still records when it happened.
+    const settled = state === 'accepted' || state === 'done'
     return {
       ...issue,
       comments,
       state,
+      acceptedBy: settled ? issue.acceptedBy : null,
+      acceptedAt: settled ? issue.acceptedAt : null,
       phase: issue.state === 'in_progress' && (payload.phase === 'dev' || payload.phase === 'test') ? payload.phase : issue.phase,
       assignee: payload.assignee === undefined ? issue.assignee : payload.assignee,
       labels: payload.labels === undefined ? issue.labels : [...payload.labels],
@@ -291,10 +296,21 @@ export function foldIssue(issue, event) {
     return { ...issue, state: payload.state, updatedAt: ts }
   }
   if (type === 'task.dispatched') {
+    // A dispatch may name the issue state it implies: handing work out after
+    // acceptance reopens the requirement. The caller supplies that state because
+    // only it knows this is new work rather than a late receipt; the event log
+    // records it, so a replay reproduces the same state.
+    const implied = payload.state !== undefined && canTransition(ISSUE_TRANSITIONS, issue.state, payload.state)
+      ? payload.state
+      : issue.state === 'open' || issue.state === 'pool' || issue.state === 'ready' ? 'in_progress' : issue.state
+    // Leaving `accepted` invalidates the old verdict; the event log keeps it.
+    const accepted = implied === 'accepted' || implied === 'done'
     return {
       ...issue,
       tasks: [...issue.tasks, payload.taskId],
-      state: issue.state === 'open' || issue.state === 'pool' || issue.state === 'ready' ? 'in_progress' : issue.state,
+      state: implied,
+      acceptedBy: accepted ? issue.acceptedBy : null,
+      acceptedAt: accepted ? issue.acceptedAt : null,
       updatedAt: ts,
     }
   }

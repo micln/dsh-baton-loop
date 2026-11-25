@@ -91,6 +91,36 @@ test('dispatching a task moves an open issue to in_progress and records the task
   assert.deepEqual(issue.tasks, ['task-1'])
 })
 
+test('a dispatch may name the state it implies, and only a legal one is kept', () => {
+  let issue = foldIssue(undefined, created())
+  issue = foldIssue(issue, event('issue.started', { issueId: 'issue-1', sessionId: 's1' }))
+  issue = foldIssue(issue, event('issue.reviewed', { issueId: 'issue-1', verdict: 'accept', by: 'human' }))
+  assert.equal(issue.state, 'accepted')
+  issue = { ...issue, acceptedBy: 'human', acceptedAt: 2_000 }
+
+  const reopened = foldIssue(issue, event('task.dispatched', { taskId: 'task-2', issueId: 'issue-1', state: 'in_progress' }))
+  assert.equal(reopened.state, 'in_progress')
+  assert.equal(reopened.acceptedAt, null, 'the old verdict no longer applies to the reopened requirement')
+  assert.equal(reopened.acceptedBy, null)
+
+  const ignored = foldIssue(issue, event('task.dispatched', { taskId: 'task-3', issueId: 'issue-1', state: 'awaiting_acceptance' }))
+  assert.equal(ignored.state, 'accepted', 'accepted -> awaiting_acceptance is not a legal move')
+})
+
+test('a comment that reopens an accepted requirement drops the old verdict', () => {
+  let issue = foldIssue(undefined, created())
+  issue = foldIssue(issue, event('issue.started', { issueId: 'issue-1', sessionId: 's1' }))
+  issue = foldIssue(issue, event('issue.reviewed', { issueId: 'issue-1', verdict: 'accept', by: 'human' }))
+  const reopened = foldIssue(issue, event('issue.commented', {
+    issueId: 'issue-1',
+    comment: { id: 'c1', actor: 'human', body: 'one more MR' },
+    state: 'in_progress',
+  }))
+  assert.equal(reopened.state, 'in_progress')
+  assert.equal(reopened.acceptedAt, null)
+  assert.equal(reopened.acceptedBy, null)
+})
+
 test('foldIssue never mutates the snapshot it was given', () => {
   const first = foldIssue(undefined, created())
   const frozen = JSON.stringify(first)

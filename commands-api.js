@@ -199,11 +199,28 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
     async addComment({ issueId, body, actor, bySessionId, state, labels, assignee }) {
       const issue = internal().getIssue(issueId)
       if (issue === undefined) throw new Error(`no such issue: ${issueId}`)
+      const who = actor ?? internal().humanActor
+      // A human speaking again after acceptance is new work, not a note on a
+      // finished requirement (issue-2c4f93b9: the board still said "accepted"
+      // while the follower session was working and then waiting for an answer).
+      // Only the person who owns the verdict reopens it; an agent's own status
+      // note must not flip an accepted requirement back on. A caller that passes
+      // an explicit state keeps it — this is a default, not an override.
+      const reopen = state === undefined && who === internal().humanActor
+        && (issue.state === 'accepted' || issue.state === 'done')
       // Guard before the event is appended: the pump scheduled by `emit` starts on
       // a microtask, so raising the flag afterwards would race it.
       runtime.suppressPromotions += 1
       try {
-        const event = await internal().emit(commentEvent({ issueId, body, actor: actor ?? internal().humanActor, bySessionId, state, labels, assignee }))
+        const event = await internal().emit(commentEvent({
+          issueId,
+          body,
+          actor: who,
+          bySessionId,
+          state: reopen ? 'in_progress' : state,
+          labels,
+          assignee,
+        }))
         await internal().pumpNow({ promote: false })
         return { issueId, commentId: event.event.payload.comment.id, eventId: event.event.id, state: internal().getIssue(issueId)?.state }
       } finally {
@@ -224,6 +241,11 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
      */
     async dispatchTask({ issueId, prompt, mode = 'reuse', preset, sessionId, initiator, bySessionId }) {
       const issue = issueId === undefined ? undefined : internal().getIssue(issueId)
+      // A task handed out after acceptance is new work (a follow-up MR, a merge
+      // step), not a note on finished work: the issue travels back to in_progress
+      // in the same event, so the board cannot keep showing "accepted" while a
+      // session is working on it again.
+      const reopen = issue !== undefined && (issue.state === 'accepted' || issue.state === 'done')
       const target = mode === 'fresh' ? `session-wb-${randomUUID()}` : sessionId ?? issue?.mainSessionId ?? undefined
       const wanted = typeof preset === 'string' ? preset.trim() : ''
       // A bot wins a name collision with a preset, like `startIssue`.
@@ -252,6 +274,7 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
         sessionId: target,
         initiator: initiator ?? { sessionId: bySessionId ?? null, agentId: null },
         bySessionId,
+        state: reopen ? 'in_progress' : undefined,
       })
       // Bind before the event: the wake resolves the bot when it opens the
       // session, and a rejected write must not leave a task queued for a session
