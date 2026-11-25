@@ -211,6 +211,12 @@ test('the sidebar entry is a sidebar.panellist row selecting the main page', asy
     locale: { register() {}, bind: () => key => key },
     remote: { $mount: async () => {} },
     inject(names, callback) {
+      // The pending-decision feed is optional: a client without ui-session keeps
+      // the panel and never badges a session, so the stub resolves it separately.
+      if (names.length === 1 && names[0] === 'uiSession') {
+        callback({ uiSession: { pendingInteractions: { getSnapshot: () => new Map(), subscribe: () => () => {} } }, effect })
+        return
+      }
       assert.deepEqual(names, ['remote.workbench'], 'the panel only resolves inside its Remote scope')
       callback(scope)
     },

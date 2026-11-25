@@ -1303,6 +1303,9 @@ window.__ModuleLoader__.load({
       roleError: undefined,
       notice: undefined,
       agents: [],
+      // sessionId → the shell's pending interaction for that session (question,
+      // plan review or approval). Fed by `ctx.inject(['uiSession'], …)` in apply.
+      pending: {},
       sessionId: '',
       team: undefined,
       issueId: restoreSelection.issueId,
@@ -1519,18 +1522,107 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The short, renderable face of one pending interaction from the shell's
+     * `uiSession.pendingInteractions` registry (a question, a plan review or an
+     * approval). Keeping only these fields makes the value safe to hold in panel
+     * state and lets a bundle swap keep rendering it.
+     */
+    function pendingSummary(interaction) {
+      if (interaction === undefined || interaction === null || typeof interaction !== 'object') return undefined
+      const questions = Array.isArray(interaction.questions) ? interaction.questions : []
+      const first = questions[0] ?? {}
+      return {
+        kind: typeof interaction.kind === 'string' && interaction.kind !== '' ? interaction.kind : 'question',
+        count: questions.length,
+        header: typeof first.header === 'string' ? first.header.trim() : '',
+        question: typeof first.question === 'string' ? first.question.trim() : '',
+        toolName: typeof interaction.toolName === 'string' ? interaction.toolName : '',
+        reason: typeof interaction.reason === 'string' ? interaction.reason.trim() : '',
+      }
+    }
+
+    /** `sessionId -> pendingSummary` for the whole live map, ready for panel state. */
+    function pendingDecisions(interactions) {
+      const out = {}
+      if (interactions === undefined || interactions === null || typeof interactions.forEach !== 'function') return out
+      interactions.forEach((interaction, sessionId) => {
+        const summary = pendingSummary(interaction)
+        const id = typeof interaction?.sessionId === 'string' && interaction.sessionId !== '' ? interaction.sessionId : sessionId
+        if (summary !== undefined && typeof id === 'string' && id !== '') out[id] = summary
+      })
+      return out
+    }
+
+    /**
+     * Normalize whichever pending-interaction feed this client build exposes.
+     *
+     * The installed web client publishes `uiSession.sessionStatus` (rows carry
+     * `pendingInteraction`); the source checkout publishes the older
+     * `uiSession.pendingInteractions` map directly. Both are
+     * `HostObservable<ReadonlyMap<SessionId, …>>`, so the panel only needs a
+     * `getSnapshot()`/`subscribe()` pair over sessionId → interaction.
+     */
+    function pendingFeed(uiSession) {
+      if (uiSession === undefined || uiSession === null) return undefined
+      const status = uiSession.sessionStatus
+      if (status !== undefined && status !== null && typeof status.getSnapshot === 'function') {
+        return {
+          getSnapshot: () => {
+            const out = new Map()
+            for (const [sessionId, row] of status.getSnapshot()) {
+              if (row?.pendingInteraction !== undefined && row.pendingInteraction !== null) out.set(sessionId, row.pendingInteraction)
+            }
+            return out
+          },
+          subscribe: listener => status.subscribe(listener),
+        }
+      }
+      const pending = uiSession.pendingInteractions
+      if (pending !== undefined && pending !== null && typeof pending.getSnapshot === 'function') return pending
+      return undefined
+    }
+
+    /** The pending interaction belonging to one requirement's session, if any. */
+    function pendingDecision(pending, issue) {
+      if (pending === undefined || pending === null || typeof pending !== 'object' || issue === undefined || issue === null) return undefined
+      for (const id of [issue.leadSessionId, issue.mainSessionId]) {
+        if (typeof id === 'string' && id !== '' && pending[id] !== undefined) return pending[id]
+      }
+      return undefined
+    }
+
+    /** One line naming what that session is blocked on. */
+    function pendingText(pending, t) {
+      if (pending === undefined || pending === null) return ''
+      if (pending.kind === 'approval') {
+        return pending.toolName === ''
+          ? t('decisionApproval')
+          : t('decisionApprovalTool').replace('{tool}', pending.toolName)
+      }
+      const base = pending.question === ''
+        ? t('decisionQuestionNoText')
+        : t('decisionQuestion').replace('{question}', pending.question)
+      return pending.count > 1 ? `${base} ${t('decisionMore').replace('{count}', String(pending.count - 1))}` : base
+    }
+
+    /**
      * Why this requirement is waiting on a human, or null when it is not.
      *
-     * `blocked` and `awaiting_acceptance` are explicit human steps. `in_progress`
-     * only is not: the follow-up session owns it — unless that session is missing,
-     * gone, or went idle without submitting, in which case nothing will move it
-     * again (the host only re-creates sessions that vanished from `agents.list()`,
-     * and an idle session is still listed).
+     * `blocked` and `awaiting_acceptance` are explicit human steps. A live
+     * pending interaction (the shell knows this session is blocked on this
+     * browser's answer) is the clearest signal of all and applies whatever the
+     * workflow state is — an accepted requirement whose session asked something
+     * new is still waiting on you. `in_progress` only is not: the follow-up
+     * session owns it — unless that session is missing, gone, or went idle
+     * without submitting, in which case nothing will move it again (the host
+     * only re-creates sessions that vanished from `agents.list()`, and an idle
+     * session is still listed).
      */
-    function needsMeReason(issue, agents, now = Date.now()) {
+    function needsMeReason(issue, agents, now = Date.now(), pending = undefined) {
       if (issue === undefined || issue === null) return null
       if (issue.state === 'blocked') return 'blocked'
       if (issue.state === 'awaiting_acceptance') return 'review'
+      if (pending !== undefined && pending !== null && issue.state !== 'closed') return 'decision'
       if (issue.state !== 'in_progress') return null
       const lead = issue.leadSessionId
       if (typeof lead !== 'string' || lead === '') return 'unbound'
@@ -2532,19 +2624,30 @@ window.__ModuleLoader__.load({
       }, view.text)
     }
 
-    function IssueRow({ t, issue, active, attention, onOpen, roles, onAssign, hideProject, issues, tools, quick, onQuick }) {
+    /** Tooltip for the one-click shortcut a "needs me" row offers. */
+    function quickLabel(t, quick) {
+      if (quick === 'accept') return t('quickAccept')
+      if (quick === 'open') return t('decisionAction')
+      return t('quickUnblock')
+    }
+
+    function IssueRow({ t, issue, active, attention, pending, onOpen, roles, onAssign, hideProject, issues, tools, quick, onQuick }) {
       const owner = issue.assignee === null || issue.assignee === undefined ? null : issue.assignee
       const ownerRole = owner === null ? undefined : roles.find(role => role.id === owner)
       const canAssign = owner === null && (issue.state === 'pool' || issue.state === 'open') && roles.length > 0
       // Only the invisible worker failures need a badge; blocked/review already
-      // read from the state pill, so repeating them would just add noise.
+      // read from the state pill, so repeating them would just add noise. A
+      // session blocked on an answer is invisible in the state, so it gets one.
       const attentionLabel = attention === 'ended'
         ? t('sessionEnded')
         : attention === 'idle'
         ? t('sessionIdle')
         : attention === 'unbound'
         ? t('noWorkerSession')
+        : attention === 'decision'
+        ? t('sessionDecision')
         : null
+      const attentionHint = attention === 'decision' ? pendingText(pending, t) : ''
       const open = () => onOpen()
       return h('div', {
         className: 'wb-row',
@@ -2572,11 +2675,11 @@ window.__ModuleLoader__.load({
               h('button', {
                 type: 'button',
                 className: 'wb-quick-btn',
-                title: quick === 'accept' ? t('quickAccept') : t('quickUnblock'),
-                'aria-label': quick === 'accept' ? t('quickAccept') : t('quickUnblock'),
+                title: quickLabel(t, quick),
+                'aria-label': quickLabel(t, quick),
                 onClick: event => { event.stopPropagation(); onQuick(quick, issue.id) },
                 onKeyDown: event => event.stopPropagation(),
-              }, h(Glyph, { name: quick === 'accept' ? 'check' : 'bolt', size: 13 }))),
+              }, h(Glyph, { name: quick === 'accept' ? 'check' : quick === 'open' ? 'branch' : 'bolt', size: 13 }))),
           canAssign
             ? h('label', {
               className: 'wb-assign-wrap',
@@ -2616,7 +2719,7 @@ window.__ModuleLoader__.load({
             className: 'wb-pill',
             'data-tone': 'danger',
             'data-dot': true,
-            title: `${t('filterNeedsMe')}: ${attentionLabel}`,
+            title: attentionHint === '' ? `${t('filterNeedsMe')}: ${attentionLabel}` : `${attentionLabel}: ${attentionHint}`,
           }, attentionLabel),
         issue.commentCount > 0
           ? h('span', {
@@ -3095,8 +3198,10 @@ window.__ModuleLoader__.load({
      */
     function visibleOf(state) {
       const attentionById = new Map()
+      const pending = state.pending ?? {}
+      const now = Date.now()
       for (const item of state.issues ?? []) {
-        const reason = needsMeReason(item, state.agents)
+        const reason = needsMeReason(item, state.agents, now, pendingDecision(pending, item))
         if (reason !== null) attentionById.set(item.id, reason)
       }
       const filter = state.filter ?? 'all'
@@ -3516,12 +3621,26 @@ window.__ModuleLoader__.load({
       }
 
       const onQuick = (action, issueId) => {
-        if (action === 'accept') void acceptFromRow(issueId)
-        else void unblockFromRow(issueId)
+        if (action === 'accept') {
+          void acceptFromRow(issueId)
+          return
+        }
+        if (action === 'open') {
+          // The answer belongs to the conversation's own composer; the board only
+          // gets the human there without opening the requirement first.
+          const item = panel.get().issues.find(entry => entry.id === issueId)
+          const sessionId = item?.leadSessionId ?? item?.mainSessionId
+          if (typeof sessionId === 'string' && sessionId !== '' && shell !== undefined && typeof shell.open === 'function') shell.open(sessionId)
+          return
+        }
+        void unblockFromRow(issueId)
       }
-      const quickOf = item => filter !== 'needs_me'
-        ? undefined
-        : item.state === 'awaiting_acceptance' ? 'accept' : item.state === 'blocked' ? 'unblock' : undefined
+      const quickOf = item => {
+        if (filter !== 'needs_me') return undefined
+        if (item.state === 'awaiting_acceptance') return 'accept'
+        if (item.state === 'blocked') return 'unblock'
+        return pendingDecision(panel.get().pending ?? {}, item) === undefined ? undefined : 'open'
+      }
 
       /** End the selected requirement so the slot it holds is free again. */
       async function unblockRequirement() {
@@ -3594,6 +3713,27 @@ window.__ModuleLoader__.load({
             onClick: () => { void unblockRequirement() },
           }, t('unblockAction')))
         : null
+
+      // A session blocked on an answer cannot move until a human does something,
+      // and the workflow state cannot show it: say what it is waiting for and
+      // hand the user the one click that reaches the conversation.
+      const waiting = issue === undefined ? undefined : pendingDecision(state.pending ?? {}, issue)
+      const waitingSession = issue === undefined ? undefined : issue.leadSessionId ?? issue.mainSessionId
+      const decisionCallout = waiting === undefined
+        ? null
+        : h('div', { className: 'wb-callout', 'data-tone': 'warn' },
+          h(Glyph, { name: 'alert', size: 14 }),
+          h('span', null,
+            h('b', null, t('sessionDecision')),
+            ' ',
+            pendingText(waiting, t)),
+          shell === undefined || typeof shell.open !== 'function' || typeof waitingSession !== 'string' || waitingSession === ''
+            ? null
+            : h('button', {
+              type: 'button',
+              className: 'wb-btn',
+              onClick: () => { shell.open(waitingSession) },
+            }, t('decisionAction')))
 
       // A requirement the human parked with "no agent" will never be claimed by
       // the automatic assigner, so the pool must say why instead of looking stuck.
@@ -3887,6 +4027,7 @@ window.__ModuleLoader__.load({
                     tools: state.tools,
                     active: item.id === state.issueId,
                     attention: attentionById.get(item.id),
+                    pending: pendingDecision(state.pending ?? {}, item),
                     onOpen: () => { void openIssue(remote, t, item.id) },
                     onAssign: (issueId, roleId) => { void assignFromRow(remote, t, issueId, roleId) },
                     // The top project select already scopes the list, so repeating
@@ -3971,6 +4112,7 @@ window.__ModuleLoader__.load({
                         onSave: text => saveBody(text),
                       }),
                       blockedCallout,
+                      decisionCallout,
                       heldCallout,
                       queueCallout,
                       h('h3', { className: 'wb-section-title' },
@@ -4665,6 +4807,12 @@ window.__ModuleLoader__.load({
       loadEvents,
       /** Why a requirement needs a human, or null (drives the "Needs me" chip). */
       needsMeReason,
+      /** The shell's live pending interactions, joined to a requirement's session. */
+      pendingSummary,
+      pendingDecisions,
+      pendingFeed,
+      pendingDecision,
+      pendingText,
       /** 'running' | 'idle' | undefined for a session id against the live list. */
       sessionStatus,
       unavailableSessionOrigin,
@@ -4771,6 +4919,24 @@ window.__ModuleLoader__.load({
         console.warn('[workbench] remote surface unavailable:', error)
         return
       }
+
+      // The shell already publishes "this session waits for a human" (questions,
+      // plan reviews, approvals). The installed client exposes it on
+      // `uiSession.sessionStatus` (each row carries `pendingInteraction`); the
+      // source checkout exposes the older `pendingInteractions` map. Join both
+      // shapes here so a plugin update does not depend on which one is loaded.
+      // Optional service: a client without ui-session keeps the panel and simply
+      // never badges a session.
+      ctx.inject(['uiSession'], uiScope => {
+        const feed = pendingFeed(uiScope.uiSession)
+        if (feed === undefined) {
+          dbg('pending:feed-missing')
+          return
+        }
+        const publish = () => panel.set({ pending: pendingDecisions(feed.getSnapshot()) })
+        publish()
+        uiScope.effect(() => feed.subscribe(publish), 'workbench: pending decisions')
+      })
 
       // `remote.workbench` only resolves inside a scope that injects it: reading
       // it off the plugin context itself throws "cannot get property ... without inject".
