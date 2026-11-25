@@ -255,6 +255,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 - **`projectKey()` 顺序必须是 `workspaceId → workspacePath → id → path`**：先取 `path` 会让所有项目 chip 点不出内容。
 - **草稿清除必须显式**：空表单只跳过写入，绝不 `removeItem`（硬约束 19）。
 - **正文阅读态不要边框**：用户要求「像文档、不像输入框」；点开才切 `textarea`，`⌘/Ctrl+Enter` 保存。
+- **会话头部有「回到需求」**（2026-11-25）：`conversation.session.header.actions` 上注册 `issue-back`（`order: 5`，`slots.inject` 等声明），按 `issue.leadSessionId` / `mainSessionId` 反查绑定，只给绑定会话显示紧凑 chip；点击走模块级跳转状态 + `layout.selectPanel(PANEL_ID)`，`layout` 缺失只记录不报错。细节见 [`docs/PANEL-CLIENT.md`](docs/PANEL-CLIENT.md)「从会话头部跳回需求」，`session-jump.test.js` 钉死。
 - **「事件」tab 列出总线历史，右上角的数字只是摘要**：`remote.listEvents(limit, workspace, before)`（`queries.js` 的 `listEvents`）按 seq 降序、`before` 游标分页，每行带 `by`/`byRole`/`project`/`decision`，面板按表格渲染（表头 + 每行 `<details>`，共用同一条 grid 模板，窄屏横向滚动）；项目归属只读发射时写的 `eventProject:<id>` meta，没记录就归 `(none)`。不要用 `busTail`（固定最近 200 条）替代，也不要按 partition 猜项目。细节见 [`docs/PANEL-CLIENT.md`](docs/PANEL-CLIENT.md)「事件 tab」。
 - **文案走 `DICTS` en/zh 两套**，标签用 `tokenLabel(t, prefix, value)` 拼键，不要手写 `${prefix}${value}`（`L-target` 会错拼成 `levelL-target`）。
 - **待开始的 callout 先看 `issue.start`**：`listIssues()` 每行带 `start`（`queue.js` 的 `startStatus`，没有失败为 `null`），非空时用 `core.startRetryText(start, t)` 显示「上次启动失败（第 N 次）：错误 + 下次重试倒计时」，否则才回落到 `queueWaiting` / `queueHint`；只写「等待槽位」会让写错的预设看起来像正常排队。

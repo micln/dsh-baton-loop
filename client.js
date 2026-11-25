@@ -1378,6 +1378,119 @@ window.__ModuleLoader__.load({
 
     const panel = createPanelStore()
 
+    // ---- session header: the way back to the requirement ----
+
+    /**
+     * Order inside `conversation.session.header.actions`. The seat is a single
+     * row rendered in ascending order before the session utilities, and shipped
+     * entries sit at 10 (sub-agent) and 20 (jobs): 5 keeps this contextual
+     * "go back" ahead of them, and the chip stays compact because overflow is
+     * clipped and faded.
+     */
+    const SESSION_BACK_ORDER = 5
+    /** Host seat for title-adjacent session actions. */
+    const SESSION_ACTION_SLOT = 'conversation.session.header.actions'
+
+    /**
+     * The requirement a session is bound to.
+     *
+     * Two fields bind a session: `leadSessionId` (the session that works on the
+     * requirement) and `mainSessionId` (the session that created it). The lead
+     * wins while it is alive; a creator keeps its way back once the lead is
+     * retired. Closed requirements still answer — the binding is the criterion,
+     * not the workflow state.
+     */
+    function issueForSession(issues, sessionId) {
+      if (!Array.isArray(issues)) return null
+      if (typeof sessionId !== 'string' || sessionId === '') return null
+      const bound = issues.filter(issue => issue !== null && typeof issue === 'object')
+      return bound.find(issue => issue.leadSessionId === sessionId)
+        ?? bound.find(issue => issue.mainSessionId === sessionId)
+        ?? null
+    }
+
+    /** A jump that arrived while the page was unmounted. */
+    let pendingJump = null
+    const jumpListeners = new Set()
+
+    /**
+     * Ask the workbench page to show one requirement.
+     *
+     * The page can already be mounted (the shell keeps the last `main` panel
+     * alive behind a conversation) or not mounted yet, so the request goes to
+     * both: `panel.set` persists the selection for a later mount, and the
+     * subscribers catch a page that is mounted but hidden. localStorage alone
+     * is not enough — a mounted page never re-reads it.
+     */
+    function requestJump(issueId) {
+      if (typeof issueId !== 'string' || issueId === '') return
+      panel.set({ tab: 'req', issueId, issue: undefined, busy: true, error: undefined })
+      pendingJump = issueId
+      for (const listener of [...jumpListeners]) {
+        try {
+          listener(issueId)
+        } catch (error) {
+          dbg(`jump: listener failed: ${messageOf(error)}`)
+        }
+      }
+    }
+
+    function takeJump() {
+      const issueId = pendingJump
+      pendingJump = null
+      return issueId
+    }
+
+    function subscribeJump(listener) {
+      jumpListeners.add(listener)
+      return () => { jumpListeners.delete(listener) }
+    }
+
+    /**
+     * The header action's click: request the jump, then open the whole page.
+     * `layout` is optional and `selectPanel` throws for an unregistered panel,
+     * so both failures stay silent — the pending jump still lands the next time
+     * the page is opened.
+     */
+    function jumpBack(layout, issue) {
+      if (issue === null || typeof issue !== 'object') return
+      if (typeof issue.id !== 'string' || issue.id === '') return
+      requestJump(issue.id)
+      if (layout === undefined || layout === null || typeof layout.selectPanel !== 'function') return
+      try {
+        layout.selectPanel(PANEL_ID)
+      } catch (error) {
+        dbg(`jump: selectPanel failed: ${messageOf(error)}`)
+      }
+    }
+
+    /**
+     * Load one requirement into the page without reseeding the list first.
+     *
+     * The list is filtered by project and a jump can point at a row the current
+     * filter hides, so widen to that requirement's project; an "all projects"
+     * filter (`''`) already shows every row and is left alone.
+     */
+    async function jumpToIssue(remote, t, issueId) {
+      if (typeof issueId !== 'string' || issueId === '') return
+      const generation = ++issueGeneration
+      const isCurrent = () => generation === issueGeneration && panel.get().issueId === issueId
+      panel.set({ tab: 'req', issueId, issue: undefined, busy: true, error: undefined })
+      try {
+        const view = await callRpc(remote.getIssue(issueId))
+        if (!isCurrent()) return
+        const current = panel.get()
+        const project = projectKey(view.issue)
+        if (current.project !== '' && current.project !== project) panel.set({ project })
+        await refresh(remote, t)
+        if (!isCurrent()) return
+        panel.set({ issue: view.issue, comments: view.comments, decisions: view.decisions, busy: false })
+      } catch (error) {
+        if (!isCurrent()) return
+        panel.set({ busy: false, error: `${t('failed')}: ${messageOf(error)}` })
+      }
+    }
+
     /**
      * Default roster, mirrored from the host seeds. The host seeds on boot, but
      * a running host that predates that change (or a store created between
@@ -2206,6 +2319,60 @@ window.__ModuleLoader__.load({
       })
     }
 
+    /**
+     * Session-header action: the way back to the requirement this session works
+     * on.
+     *
+     * The seat is one clipped row before the session utilities, so the trigger
+     * is a single compact chip: a return arrow plus the requirement's five-digit
+     * code. The binding comes from the issue snapshot (`leadSessionId` first,
+     * then `mainSessionId`); the host exposes no query "issue by session", and
+     * a session bound to nothing renders nothing. A failing snapshot degrades to
+     * "unbound" instead of breaking the header.
+     */
+    function IssueBackAction(props) {
+      const { t, remote, sessionId, open } = props
+      const [issue, setIssue] = React.useState(null)
+      React.useEffect(() => {
+        if (typeof sessionId !== 'string' || sessionId === '') return undefined
+        let live = true
+        callRpc(remote.listIssues(200, ''))
+          .then(result => {
+            if (live) setIssue(issueForSession(result?.items, sessionId))
+          })
+          .catch(error => {
+            dbg(`session jump: listIssues failed: ${messageOf(error)}`)
+            if (live) setIssue(null)
+          })
+        return () => { live = false }
+      }, [sessionId])
+      if (issue === null) return null
+      const code = `#${issueCode(issue.id)}`
+      const label = t('backToIssue').replace('{code}', code)
+      const title = typeof issue.title === 'string' && issue.title !== '' ? `${label} · ${issue.title}` : label
+      return h('button', {
+        type: 'button',
+        className: 'wb-jump',
+        title,
+        'aria-label': label,
+        onClick: () => open(issue),
+      },
+        h('svg', {
+          viewBox: '0 0 16 16',
+          width: 14,
+          height: 14,
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1.4,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': 'true',
+        },
+          h('path', { d: 'M9.5 3.8 5.3 8l4.2 4.2' }),
+          h('path', { d: 'M5.7 8H13' })),
+        h('span', null, code))
+    }
+
     async function reopenSelection(remote, t) {
       const issueId = panel.get().issueId
       if (!await refresh(remote, t)) return
@@ -2214,9 +2381,14 @@ window.__ModuleLoader__.load({
     }
 
     function WorkbenchPage(props) {
-      // The shell mounts the page only while its sidebar row is selected.
+      // The shell may mount the page fresh (no previous selection) or keep it
+      // mounted behind a conversation: take the pending jump on mount, then
+      // follow later jumps for as long as this page instance lives.
       React.useEffect(() => {
-        void reopenSelection(props.remote, props.t)
+        const pending = takeJump()
+        if (pending !== null) void jumpToIssue(props.remote, props.t, pending)
+        else void reopenSelection(props.remote, props.t)
+        return subscribeJump(issueId => { void jumpToIssue(props.remote, props.t, issueId) })
       }, [])
       try {
         return PageBody(props)
@@ -4615,6 +4787,10 @@ window.__ModuleLoader__.load({
       refresh,
       openIssue,
       reopenSelection,
+      /** Session header: the requirement bound to a session, and the jump back. */
+      issueForSession,
+      jumpToIssue,
+      sessionJump: { request: requestJump, take: takeJump, subscribe: subscribeJump },
       refreshSelectedIssue,
       submitCompose,
       restartWorkbench,
@@ -4792,6 +4968,10 @@ window.__ModuleLoader__.load({
         if (drift !== null) console.warn('[workbench] wire descriptor drift:', drift)
         const t = scope.locale.bind(NS)
         const sessionShell = createSessionShell(scope)
+        // `layout` resolves after this scope (optional service); the header
+        // action reads the current value at click time, so a late layout still
+        // opens the page.
+        const layoutRef = { current: undefined }
 
         // A `main` panel is the shell's own full page: the centre column renders
         // it, and the sidebar row registered under the same id selects it. That
@@ -4814,13 +4994,29 @@ window.__ModuleLoader__.load({
         }, PanelIcon))
         dbg('register:row-arm')
 
+        // Session header: "back to the requirement". Registered through
+        // `slots.inject` because the seat is declared only once a conversation
+        // mounts; the action itself hides when the session is bound to nothing.
+        const disposeBack = slots.inject(SESSION_ACTION_SLOT, () => slots.register({
+          name: SESSION_ACTION_SLOT,
+          id: 'issue-back',
+          order: SESSION_BACK_ORDER,
+          locale: NS,
+          inject: () => ({ t, remote, open: issue => jumpBack(layoutRef.current, issue) }),
+        }, IssueBackAction))
+        dbg('register:session-action-arm')
+
         scope.effect(() => () => {
           try {
-            if (typeof disposeRow === 'function') disposeRow()
+            if (typeof disposeBack === 'function') disposeBack()
           } finally {
-            if (typeof disposePage === 'function') disposePage()
+            try {
+              if (typeof disposeRow === 'function') disposeRow()
+            } finally {
+              if (typeof disposePage === 'function') disposePage()
+            }
           }
-        }, 'workbench: page and row')
+        }, 'workbench: page, row and session action')
 
         // The layout store is in memory only, so a restart always lands on the
         // last conversation with an open sidebar. Put the user back on the
@@ -4830,6 +5026,7 @@ window.__ModuleLoader__.load({
         // `ui-layout` must not keep the panel PENDING.
         scope.inject(['layout'], layoutScope => {
           const layout = layoutScope.layout
+          layoutRef.current = layout
           const storage = panelStorage()
           const stopView = restoreLastView(layout, storage)
           // The sidebar preference is shell-wide, not panel-scoped: it is
@@ -4838,6 +5035,7 @@ window.__ModuleLoader__.load({
           const stopSidebar = watchSidebar(layout, storage, doc)
           const stopRowClicks = watchPanelRowClicks(layout, doc)
           layoutScope.effect(() => () => {
+            if (layoutRef.current === layout) layoutRef.current = undefined
             stopView()
             stopSidebar()
             stopRowClicks()

@@ -240,8 +240,9 @@ test('the sidebar entry is a sidebar.panellist row selecting the main page', asy
     'the bench top is part of the artwork')
   assert.equal(rows[0].component({}).props.width, 16, 'a shell that asks for no size gets 16')
   assert.ok(injections.includes('sidebar.panellist'), 'the row waits for the shell to declare its seat')
-  assert.deepEqual(registrations.map(row => row.options.name).sort(), ['main', 'sidebar.panellist'],
-    'the entry does not fall back to a composer dock')
+  assert.deepEqual(registrations.map(row => row.options.name).sort(),
+    ['conversation.session.header.actions', 'main', 'sidebar.panellist'],
+    'the entry adds a session-header action but does not fall back to a composer dock')
   assert.equal(styleHost.length, 1, 'the stylesheet is installed once')
   assert.deepEqual(layout.selected, [PANEL_ID], 'a restart re-opens the page the user left open')
   assert.equal(layout.toggled, 1, 'a restart also re-collapses the sidebar the user closed')
