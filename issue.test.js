@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   foldIssue, foldTask, replayIssue, replayTask, emptyIssue, canTransition,
-  ISSUE_TRANSITIONS, TASK_TRANSITIONS, commentTail,
+  ISSUE_TRANSITIONS, TASK_TRANSITIONS, commentTail, MAX_CRITERIA,
+  parseCriteria, parseEvidence, acceptanceGaps,
 } from './issue.js'
 
 let seq = 0

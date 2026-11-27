@@ -90,9 +90,15 @@ test('a fresh store ships a usable roster so assignment is never empty', async (
   const main = fakeAgent(MAIN)
   const { tools } = await boot({ agents: new Map([[MAIN, main]]) })
   const listed = await callTool(tools, 'wb_bot_list', {}, main)
-  assert.deepEqual(listed.bots.map(role => role.id), ['steward'])
+  // Steward stays first: the automatic assigner claims the first bot, and that
+  // must keep being the dispatcher rather than the reviewer.
+  assert.deepEqual(listed.bots.map(role => role.id), ['steward', 'verifier'])
   assert.equal(listed.bots[0].name, '大总管')
   assert.equal(listed.bots[0].avatar, '🧭')
+  assert.equal(listed.bots[1].name, '审查员')
+  assert.equal(listed.bots[1].avatar, '🔍')
+  assert.equal(listed.bots[1].load, 2)
+  assert.match(listed.bots[1].prompt, /独立核对需求与验收标准/)
   assert.ok(listed.bots.every(role => role.allow.length === 0 && role.deny.length === 0))
 })
 
@@ -328,6 +334,16 @@ test('the wake message names its event and its reason', () => {
   assert.match(text, /\[wb:e000000000004\]/)
   assert.match(text, /needs review/)
   assert.match(text, /issue\/issue-1/)
+})
+
+test('a start wake tells the follower how to submit evidence for the criteria', () => {
+  const text = wakeMessageText(
+    { id: 'e000000000005', type: 'issue.started', source: 'workbench', partition: 'issue:issue-1', payload: { issueId: 'issue-1' }, subject: { kind: 'issue', id: 'issue-1' } },
+    { level: 'L1', mode: 'reuse', sessionId: 's', reason: 'issue owner session' },
+  )
+  assert.match(text, /wb_issue_submit/)
+  assert.match(text, /evidence/)
+  assert.match(text, /缺证据会被拒绝/)
 })
 
 test('an invalid event is refused and leaves no trace', async () => {

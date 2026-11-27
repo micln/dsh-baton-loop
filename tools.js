@@ -10,6 +10,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { acceptanceGaps, parseCriteria, parseEvidence } from './issue.js'
 
 /** Permissive output schema: the tool runtime validates values as lossless JSON. */
 const ANY_OBJECT = Object.freeze({ type: 'object', additionalProperties: true })
@@ -72,7 +73,8 @@ export function registerTools(ctx, api) {
   register(tool(
     'wb_issue_create',
     'Create a workbench issue: the durable requirement card every agent and human can comment on. '
-      + 'Returns the issue id. Use it when the request outlives one turn.',
+      + 'Returns the issue id. Use it when the request outlives one turn. '
+      + 'Acceptance criteria are optional; each criterion with a `command` can be judged automatically by its exit code.',
     {
       type: 'object',
       additionalProperties: false,
@@ -88,6 +90,19 @@ export function registerTools(ctx, api) {
         mainSessionId: {
           type: 'string',
           description: 'Session that should receive comments and state changes. Defaults to the calling session.',
+        },
+        criteria: {
+          type: 'array',
+          description: 'Acceptance criteria. A criterion with `command` is judged by that command\'s exit code; one without it needs a manual verdict.',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              text: { type: 'string', description: 'What must be true.' },
+              command: { type: 'string', description: 'Command proving it; exit code 0 means pass.' },
+            },
+            required: ['text'],
+          },
         },
       },
       required: ['title'],
@@ -111,6 +126,7 @@ export function registerTools(ctx, api) {
           by: actor.sessionId,
           bySessionId: actor.sessionId ?? undefined,
           cwd: actor.cwd,
+          ...(args.criteria === undefined ? {} : { criteria: parseCriteria(args.criteria) }),
           ...(typeof args.workspace === 'string' && args.workspace !== ''
             ? api.describeWorkspaceById(args.workspace)
             : api.describeWorkspace(actor.cwd)),
@@ -150,26 +166,59 @@ export function registerTools(ctx, api) {
   register(tool(
     'wb_issue_submit',
     'Submit the requirement you own for human acceptance. Use it when the work (including any test '
-      + 'round) is done; the requirement moves to awaiting acceptance.',
+      + 'round) is done; the requirement moves to awaiting acceptance. When the requirement carries '
+      + 'acceptance criteria, pass one evidence entry per criterion: a command criterion needs the '
+      + 'command and exitCode 0, a manual one needs verdict "pass" or "fail". Missing evidence is rejected.',
     {
       type: 'object',
       additionalProperties: false,
       properties: {
         issueId: { type: 'string', description: 'Requirement id.' },
         summary: { type: 'string', description: 'What was done, for the reviewer.' },
+        evidence: {
+          type: 'array',
+          description: 'One entry per acceptance criterion. A criterion with `command` uses command + exitCode; one without it uses verdict.',
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            properties: {
+              criterionId: { type: 'string', description: 'Criterion id from the requirement.' },
+              command: { type: 'string', description: 'Command that was run, when the criterion names one.' },
+              exitCode: { type: 'integer', description: 'Exit code of that command; 0 means pass.' },
+              verdict: { type: 'string', enum: ['pass', 'fail'], description: 'Manual verdict for a criterion without a command.' },
+              digest: { type: 'string', description: 'Optional hash of the output, e.g. sha256:…' },
+              excerpt: { type: 'string', description: 'Optional short output excerpt.' },
+              note: { type: 'string', description: 'Optional note for the reviewer.' },
+            },
+            required: ['criterionId'],
+          },
+        },
       },
       required: ['issueId'],
     },
     async (args, exec) => {
       const actor = actorOf(exec)
       const issueId = requireString(args, 'issueId')
+      // Validate before anything is written: a rejected submit must not append an
+      // event, move the requirement to awaiting acceptance, or leave evidence
+      // behind. The reviewer would otherwise see a gate that was never checked.
+      const issue = api.getIssue(issueId)
+      const evidence = parseEvidence(args.evidence)
+      const gaps = acceptanceGaps(issue?.criteria ?? [], evidence)
+      if (gaps.length > 0) throw new Error(`cannot submit: ${gaps.join('; ')}`)
       const event = await api.emit({
         source: 'tool',
         type: 'issue.submitted',
         dedupeKey: commandKey('issue.submitted', issueId),
         partition: `issue:${issueId}`,
         subject: { kind: 'issue', id: issueId },
-        payload: { issueId, by: actor.sessionId, bySessionId: actor.sessionId ?? undefined, summary: args.summary },
+        payload: {
+          issueId,
+          by: actor.sessionId,
+          bySessionId: actor.sessionId ?? undefined,
+          summary: args.summary,
+          ...(args.evidence === undefined ? {} : { evidence }),
+        },
       })
       await api.pumpNow()
       return { issueId, state: api.getIssue(issueId)?.state ?? 'unknown', eventId: event.event.id }
@@ -318,7 +367,7 @@ export function registerTools(ctx, api) {
 
   register(tool(
     'wb_issue_get',
-    'Read one workbench issue: metadata, state, and the most recent comments (oldest first).',
+    'Read one workbench issue: metadata, state, acceptance criteria and their evidence, and the most recent comments (oldest first).',
     {
       type: 'object',
       additionalProperties: false,
@@ -342,6 +391,9 @@ export function registerTools(ctx, api) {
           labels: issue.labels,
           assignee: issue.assignee,
           mainSessionId: issue.mainSessionId,
+          criteria: issue.criteria ?? [],
+          evidence: issue.evidence ?? [],
+          submittedBy: issue.submittedBy ?? null,
           tasks: issue.tasks,
           createdAt: issue.createdAt,
           updatedAt: issue.updatedAt,

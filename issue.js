@@ -62,6 +62,150 @@ export function canTransition(table, from, to) {
   return table[from].includes(to)
 }
 
+/** Longest accepted criterion text / command, in characters. */
+export const MAX_CRITERION_TEXT = 2000
+export const MAX_CRITERION_COMMAND = 2000
+/** A requirement may carry at most this many acceptance criteria. */
+export const MAX_CRITERIA = 20
+
+/** Copy criteria already folded into a snapshot, keeping their ids. */
+function copyCriteria(previous) {
+  if (!Array.isArray(previous)) return []
+  const copied = []
+  for (let index = 0; index < previous.length && copied.length < MAX_CRITERIA; index += 1) {
+    const item = previous[index]
+    if (item === null || typeof item !== 'object') continue
+    const text = typeof item.text === 'string' ? item.text.trim() : ''
+    if (text === '') continue
+    const entry = {
+      id: typeof item.id === 'string' && item.id !== '' ? item.id : `crit-${index + 1}`,
+      text: text.slice(0, MAX_CRITERION_TEXT),
+    }
+    const command = typeof item.command === 'string' ? item.command.trim() : ''
+    if (command !== '') entry.command = command.slice(0, MAX_CRITERION_COMMAND)
+    copied.push(entry)
+  }
+  return copied
+}
+
+/**
+ * Parsed acceptance criteria, tolerant of anything an older caller sent.
+ *
+ * - `undefined` (or a non-array) keeps the previous list: models that omit the
+ *   field must not wipe the criteria a human wrote.
+ * - A plain string is one manual criterion.
+ * - Ids are reused positionally from `previous`, so editing a list does not
+ *   invalidate the evidence that already points at the untouched rows.
+ *
+ * @param input - raw `criteria` payload from an event or a tool argument.
+ * @param previous - criteria already folded into the snapshot.
+ * @returns new array; never shares objects with the input.
+ */
+export function parseCriteria(input, previous = []) {
+  if (input === undefined || !Array.isArray(input)) return copyCriteria(previous)
+  const base = Array.isArray(previous) ? previous : []
+  const parsed = []
+  for (let index = 0; index < input.length && parsed.length < MAX_CRITERIA; index += 1) {
+    const item = input[index]
+    let text = ''
+    let command = ''
+    if (typeof item === 'string') {
+      text = item
+    } else if (item !== null && typeof item === 'object' && !Array.isArray(item)) {
+      if (typeof item.text === 'string') text = item.text
+      if (typeof item.command === 'string') command = item.command
+    } else {
+      continue
+    }
+    text = text.trim()
+    if (text === '') continue
+    const previousId = base[index]?.id
+    const entry = {
+      id: typeof previousId === 'string' && previousId !== '' ? previousId : `crit-${index + 1}`,
+      text: text.slice(0, MAX_CRITERION_TEXT),
+    }
+    command = command.trim()
+    if (command !== '') entry.command = command.slice(0, MAX_CRITERION_COMMAND)
+    parsed.push(entry)
+  }
+  return parsed
+}
+
+/**
+ * One evidence row per criterion. Tolerant like `parseCriteria`: an entry
+ * without a usable `criterionId` is dropped, and a mistyped field is omitted
+ * rather than silently counted (a string `"0"` exit code must not pass).
+ *
+ * @param input - raw `evidence` payload from an event or a tool argument.
+ * @returns new array of evidence rows.
+ */
+export function parseEvidence(input) {
+  if (!Array.isArray(input)) return []
+  const parsed = []
+  for (const item of input) {
+    if (item === null || typeof item !== 'object' || Array.isArray(item)) continue
+    const criterionId = typeof item.criterionId === 'string' ? item.criterionId.trim() : ''
+    if (criterionId === '') continue
+    const entry = { criterionId }
+    const command = typeof item.command === 'string' ? item.command.trim() : ''
+    if (command !== '') entry.command = command.slice(0, 2000)
+    if (Number.isInteger(item.exitCode)) entry.exitCode = item.exitCode
+    if (item.verdict === 'pass' || item.verdict === 'fail') entry.verdict = item.verdict
+    if (typeof item.digest === 'string' && item.digest !== '') entry.digest = item.digest.slice(0, 128)
+    if (typeof item.excerpt === 'string' && item.excerpt !== '') entry.excerpt = item.excerpt.slice(0, 500)
+    if (typeof item.note === 'string' && item.note !== '') entry.note = item.note.slice(0, 1000)
+    parsed.push(entry)
+  }
+  return parsed
+}
+
+/**
+ * What is still missing before a requirement may be accepted.
+ *
+ * A criterion with a `command` passes only on a matching evidence row that ran
+ * that command with exit code 0; a criterion without one needs an explicit
+ * `verdict`. No criteria at all means no gate: requirements written before this
+ * field existed keep their old, evidence-free acceptance path.
+ *
+ * @param criteria - folded acceptance criteria.
+ * @param evidence - folded evidence rows.
+ * @returns human-readable gaps; an empty array means "acceptable".
+ */
+export function acceptanceGaps(criteria, evidence) {
+  if (!Array.isArray(criteria) || criteria.length === 0) return []
+  const rows = Array.isArray(evidence) ? evidence : []
+  const gaps = []
+  for (const criterion of criteria) {
+    if (criterion === null || typeof criterion !== 'object') continue
+    const id = typeof criterion.id === 'string' && criterion.id !== '' ? criterion.id : ''
+    if (id === '') continue
+    const mine = rows.filter(row => row !== null && typeof row === 'object' && row.criterionId === id)
+    const command = typeof criterion.command === 'string' ? criterion.command.trim() : ''
+    if (command !== '') {
+      const runs = mine.filter(row => typeof row.command === 'string' && row.command !== '')
+      if (runs.length === 0) {
+        gaps.push(`missing evidence for ${id}`)
+        continue
+      }
+      if (runs.some(row => row.exitCode === 0)) continue
+      const failed = runs.find(row => Number.isInteger(row.exitCode))
+      if (failed === undefined) {
+        // A command row with no usable exit code proves nothing.
+        gaps.push(`missing evidence for ${id}`)
+        continue
+      }
+      gaps.push(`criterion ${id} failed (exitCode=${failed.exitCode})`)
+      continue
+    }
+    if (mine.some(row => row.verdict === 'fail')) {
+      gaps.push(`criterion ${id} marked failed`)
+      continue
+    }
+    if (!mine.some(row => row.verdict === 'pass')) gaps.push(`missing verdict for ${id}`)
+  }
+  return gaps
+}
+
 /** An issue with no comments and no tasks. */
 export function emptyIssue(id, { title, body, labels, assignee, mainSessionId, by, ts, workspaceId, workspaceTitle, workspacePath, leadSessionId, autoAssign }) {
   return {
@@ -92,6 +236,13 @@ export function emptyIssue(id, { title, body, labels, assignee, mainSessionId, b
     resumeState: null,
     comments: [],
     tasks: [],
+    // Acceptance: what must be proven, what was submitted as proof, and who
+    // accepted it. Old snapshots fold with these defaults via the screen reads.
+    criteria: [],
+    evidence: [],
+    submittedBy: null,
+    acceptedIndependently: null,
+    acceptanceOverride: false,
     wakeCount: 0,
     createdAt: ts,
     updatedAt: ts,
@@ -145,6 +296,7 @@ export function foldIssue(issue, event) {
         by: payload.by,
         ts,
       }),
+      criteria: parseCriteria(payload.criteria),
       createdAt: ts,
       updatedAt: ts,
     }
@@ -238,11 +390,16 @@ export function foldIssue(issue, event) {
     // current one, so a caller that only rewrites the body cannot wipe the title.
     const title = typeof payload.title === 'string' ? payload.title.trim() : ''
     const body = typeof payload.body === 'string' ? payload.body : undefined
-    if (title === '' && body === undefined) return issue
+    const rewritten = payload.criteria !== undefined
+    if (title === '' && body === undefined && !rewritten) return issue
+    // Evidence points at the *old* wording: once the criteria change, no
+    // submitted proof can be trusted against the new list.
+    const criteria = rewritten ? parseCriteria(payload.criteria, issue.criteria) : issue.criteria
     return {
       ...issue,
       title: title === '' ? issue.title : title,
       body: body === undefined ? issue.body : body,
+      ...(rewritten ? { criteria, evidence: [] } : {}),
       updatedAt: ts,
     }
   }
@@ -264,7 +421,14 @@ export function foldIssue(issue, event) {
   }
   if (type === 'issue.submitted') {
     if (!canTransition(ISSUE_TRANSITIONS, issue.state, 'awaiting_acceptance')) return issue
-    return { ...issue, state: 'awaiting_acceptance', phase: null, updatedAt: ts }
+    return {
+      ...issue,
+      state: 'awaiting_acceptance',
+      phase: null,
+      evidence: parseEvidence(payload.evidence),
+      submittedBy: payload.by ?? null,
+      updatedAt: ts,
+    }
   }
   if (type === 'issue.reviewed') {
     const accept = payload.verdict === 'accept'
@@ -275,6 +439,11 @@ export function foldIssue(issue, event) {
       state: next,
       acceptedBy: accept ? (payload.by ?? 'human') : null,
       acceptedAt: accept ? ts : null,
+      // Who judged it and how: a verdict from neither the owner nor the
+      // submitter is the independent review the contract asks for. A rejection
+      // clears the flag; `submittedBy` stays as history.
+      acceptedIndependently: accept ? payload.independent === true : null,
+      acceptanceOverride: accept ? payload.override === true : false,
       updatedAt: ts,
     }
   }
