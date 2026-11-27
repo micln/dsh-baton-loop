@@ -87,13 +87,13 @@ export async function loadWorkbenchService(api) {
       return issueView(issue)
     }
 
-    /** Human verdict on a submitted requirement. */
-    async reviewIssue(issueId, verdict, body) {
+    /** Human verdict on a submitted requirement. `override` skips the evidence gate (panel only). */
+    async reviewIssue(issueId, verdict, body, override) {
       if (typeof body === 'string' && body.trim() !== '') {
         await api.addComment({ issueId, body: body.trim(), actor: api.humanActor })
         await api.pumpNow()
       }
-      const issue = await api.reviewIssue({ issueId, verdict, by: api.humanActor })
+      const issue = await api.reviewIssue({ issueId, verdict, by: api.humanActor, override: override === true })
       return issueView(issue)
     }
 
@@ -162,10 +162,11 @@ export async function loadWorkbenchService(api) {
       return { issue: issueView(issue) }
     }
 
-    /** Create a requirement from the panel, optionally starting a chosen agent on it. */
-    async createIssue(title, body, workspace, assignee, autoAssign) {
+    /** Create a requirement from the panel, optionally starting a chosen agent and carrying criteria. */
+    async createIssue(title, body, workspace, assignee, autoAssign, criteria) {
       if (typeof title !== 'string' || title.trim() === '') throw new Error('title is required')
-      return { issue: await api.createIssue({ title, body, workspace, assignee, autoAssign }) }
+      const parsed = parseCriteriaJson(criteria)
+      return { issue: await api.createIssue({ title, body, workspace, assignee, autoAssign, ...(parsed === undefined ? {} : { criteria: parsed }) }) }
     }
 
     /** Team board of one lead session. */
@@ -201,7 +202,9 @@ export async function loadWorkbenchService(api) {
       const issue = api.getIssue(issueId)
       if (issue === undefined) throw new Error(`no such issue: ${issueId}`)
       return {
-        issue: issueView(issue, wakeCounts(api).get(issue.id)),
+        // The detail view is where a human judges the evidence, so only this
+        // read carries it; the board/list read stays small.
+        issue: issueView(issue, wakeCounts(api).get(issue.id), true),
         comments: issue.comments.map(comment => ({
           id: comment.id,
           actor: comment.actor,
@@ -219,10 +222,16 @@ export async function loadWorkbenchService(api) {
       return api.addComment({ issueId, body: body.trim(), actor: api.humanActor })
     }
 
-    /** Human edit of a requirement's own text; an empty title keeps the current one. */
-    async updateIssue(issueId, title, body) {
+    /** Human edit of a requirement's own text and criteria; an empty title keeps the current one. */
+    async updateIssue(issueId, title, body, criteria) {
       if (typeof body !== 'string') throw new Error('issue body is required')
-      return api.updateIssue({ issueId, title: typeof title === 'string' ? title : '', body })
+      const parsed = parseCriteriaJson(criteria)
+      return api.updateIssue({
+        issueId,
+        title: typeof title === 'string' ? title : '',
+        body,
+        ...(parsed === undefined ? {} : { criteria: parsed }),
+      })
     }
 
     /** Dispatch a task from the panel. */
@@ -316,14 +325,45 @@ function decisionsAbout(api, issueId) {
     .slice(-20)
 }
 
-/** Panel-shaped issue row; keeps `body` short so one issue cannot flood the list. */
-export function issueView(issue, wakeCount) {
-  return {
+/**
+ * Decode the panel's criteria argument.
+ *
+ * The Remote descriptor carries a STRING (a JSON array), but a direct caller may
+ * pass an array. An empty string means "not provided": creation then has no
+ * criteria and an edit keeps the current list. Anything else must decode to an
+ * array; silently dropping a malformed payload would lose what the human typed.
+ *
+ * @param value - raw argument from the Remote call.
+ * @returns an array, or undefined when the argument is absent/empty.
+ */
+export function parseCriteriaJson(value) {
+  if (value === undefined || value === null) return undefined
+  if (Array.isArray(value)) return value
+  if (typeof value !== 'string' || value.trim() === '') return undefined
+  let parsed
+  try {
+    parsed = JSON.parse(value)
+  } catch {
+    throw new Error('criteria must be a JSON array')
+  }
+  if (!Array.isArray(parsed)) throw new Error('criteria must be a JSON array')
+  return parsed
+}
+
+/**
+ * Panel-shaped issue row; keeps `body` short so one issue cannot flood the list.
+ *
+ * Criteria and submission metadata are always present so the panel can explain
+ * the acceptance gate; `evidence` is opt-in because only the detail view needs
+ * it and a long command list would bloat every board refresh.
+ */
+export function issueView(issue, wakeCount, withEvidence = false) {
+  const view = {
     id: issue.id,
     title: issue.title,
     body: typeof issue.body === 'string' ? issue.body.slice(0, 2000) : '',
     state: issue.state,
-    labels: [...issue.labels],
+    labels: [...(issue.labels ?? [])],
     assignee: issue.assignee,
     // False means "parked in the pool on purpose", so the panel can explain it
     // instead of showing a bare "unassigned" pill.
@@ -340,6 +380,11 @@ export function issueView(issue, wakeCount) {
     workspaceId: issue.workspaceId ?? null,
     workspaceTitle: issue.workspaceTitle ?? null,
     workspacePath: issue.workspacePath ?? null,
+    // Acceptance contract, always visible: what must be proven and who proved it.
+    criteria: Array.isArray(issue.criteria) ? issue.criteria.map(criterion => ({ ...criterion })) : [],
+    submittedBy: issue.submittedBy ?? null,
+    acceptedIndependently: issue.acceptedIndependently ?? null,
+    acceptanceOverride: issue.acceptanceOverride === true,
     commentCount: issue.comments.length,
     taskCount: issue.tasks.length,
     // The real count comes from the decision log (see wakeCounts); the folded
@@ -348,6 +393,10 @@ export function issueView(issue, wakeCount) {
     createdAt: issue.createdAt,
     updatedAt: issue.updatedAt,
   }
+  if (withEvidence === true) {
+    view.evidence = Array.isArray(issue.evidence) ? issue.evidence.map(row => ({ ...row })) : []
+  }
+  return view
 }
 
 /** Panel-shaped bus event. */
