@@ -48,6 +48,14 @@ export const DEFAULTS = Object.freeze({
   reliveCooldownMs: 60_000,
   reliveLimit: 3,
   /**
+   * How many automatic recoveries one locally queued task gets before it stops
+   * and reports to a human. Requirements use `reliveLimit`; a task is a smaller
+   * unit of work, so its budget is separate and config-only — this is how this
+   * machine treats a failing task, not a per-project preference (the settings
+   * tab deliberately has no field for it).
+   */
+  maxTaskAttempts: 3,
+  /**
    * Opening a session for a queued requirement can fail (a wrong `wakePreset`,
    * a missing presets service). Each failure waits before the next attempt —
    * base, 2×, 4× … capped — and once `startRetryLimit` attempts are spent the
@@ -72,6 +80,9 @@ export const DEFAULTS = Object.freeze({
 export function normalizeConfig(raw) {
   const config = raw ?? {}
   const positive = (value, fallback) => (Number.isInteger(value) && value > 0 ? value : fallback)
+  // Clamped rather than rejected: an out-of-range budget is a typo, and refusing
+  // to start the plugin over it would be worse than using the nearest sane value.
+  const bounded = (value, min, max, fallback) => (Number.isInteger(value) ? Math.min(max, Math.max(min, value)) : fallback)
   return {
     ...DEFAULTS,
     ...config,
@@ -81,6 +92,7 @@ export function normalizeConfig(raw) {
       ? config.reliveCooldownMs
       : DEFAULTS.reliveCooldownMs,
     reliveLimit: positive(config.reliveLimit, DEFAULTS.reliveLimit),
+    maxTaskAttempts: bounded(config.maxTaskAttempts, 1, 20, DEFAULTS.maxTaskAttempts),
     startRetryLimit: positive(config.startRetryLimit, DEFAULTS.startRetryLimit),
     startCooldownMs: Number.isInteger(config.startCooldownMs) && config.startCooldownMs >= 0
       ? config.startCooldownMs
