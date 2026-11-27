@@ -293,6 +293,11 @@ async function reconcileStalledTasks() {
   try {
     const live = liveSessionIds()
     const limit = config.maxTaskAttempts
+    // Quiet hours do not spend a task's recovery budget: the dispatch gate would
+    // drop the wake anyway, and counting it would eventually fail a task that was
+    // never actually retried. The event is still emitted so the suppressed
+    // decision stays visible in the panel's history.
+    const quiet = inQuietHours(Date.now(), quietRanges)
     for (const [, row] of runtime.store.entries('tasks')) {
       const task = row.task
       if (task?.state !== 'queued' || typeof task.sessionId !== 'string' || task.sessionId === '') continue
@@ -366,9 +371,10 @@ async function reconcileStalledTasks() {
           summary: '在原会话继续这个任务',
         },
       })
-      runtime.store.put('meta', key, { value: { ...mark, attempts: mark.attempts + 1, at: Date.now(), eventId: result?.event?.id ?? null } })
+      const counted = quiet ? mark.attempts : mark.attempts + 1
+      runtime.store.put('meta', key, { value: { ...mark, attempts: counted, at: Date.now(), eventId: result?.event?.id ?? null } })
       if (!await runtime.store.flush()) throw new Error('cannot persist recovery attempt')
-      runtime.status.lastTaskRecovery = { taskId: task.id, action: 'rewake', attempt: mark.attempts + 1 }
+      runtime.status.lastTaskRecovery = { taskId: task.id, action: 'rewake', attempt: counted }
     }
     await runtime.store.flush()
   } catch (error) {
