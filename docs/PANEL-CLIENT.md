@@ -54,3 +54,38 @@
 - 去向：`mode=fresh` 是新会话 + preset，`mode=none` 说「不唤醒」，`reuse` 显示「会话」+ `SessionRef`（会话标题优先，取不到标题退到 `shortId`）。**`sessionId` 缺失 / null / 非字符串时必须显示「未知会话」**，不能让 `SessionRef` 返回 `null` 留下「会话」后面一片空白。`decision.sessionId` 目前由 `service.js` 的 `decisionView` 从存储透传，历史决策可能没有该字段，别假设它一定在。
 - **不要把 `decision.reason` 直接渲染**：它是给日志看的英文句子，会重复且不可读（被拦截时宿主还会往里追加 `(suppressed: …)`）。
 - 变量走宿主主题 token（只有 `--dsw-alias-*` / `--dsw-specific-*` 存在，`--dsh-color-*` 是旧名，写了取不到值）并都带 fallback；样式表用引用计数（`liveInstalls`），最后一个实例卸载才移除。
+
+## 面板硬点（原 AGENTS.md，2026-11-27 移入）
+
+
+**改 `client.js` 的 UI 之前必读 [`docs/PANEL-CLIENT.md`](docs/PANEL-CLIENT.md)**：组件布局、CSS 类名、字号 token、持久化键、Markdown 渲染器、项目切换菜单、搜索与快捷键等完整约定都在那里（2026-11-21 从本文件移出，因为 AGENTS.md 超过宿主 65536 字节注入预算会被截断）。这里只留最容易踩死的硬点：
+
+- **整页走 `main` 槽**：`slots.register({ name: 'main', key: PANEL_ID })` + `sidebar.panellist` 同一 id；**不要注册 `sidebar` 本座**（会替换整个导航列），也不要拿 `shell.overlay` 装整页（用户明确否掉）。
+- **`layout` 是可选服务**：用 `scope.inject(['layout'], …)`，不进硬 `inject`；`remote.workbench` 只能在 `ctx.inject(['remote.workbench'], …)` 里读，且 `inject` 列表必须含 `remote`。
+- **会话「等你决策」直接从宿主读，不自己猜**：宿主把待处理交互挂在 `uiSession` 上——**已安装的 web 客户端是 `uiSession.sessionStatus` 的每行 `pendingInteraction`**，源码 checkout 是旧的 `uiSession.pendingInteractions` map（两者都是 `HostObservable<ReadonlyMap>`，`pendingFeed` 两种都认，别只按其中一种写）。交互 kind 是 `question` / `plan-review` / `approval`，问题带 `questions`、审批带 `toolName`/`reason`。它同样是可选服务：`ctx.inject(['uiSession'], …)`，不进硬 `inject`；client 半只把它压成 `state.pending`（`pendingSummary` / `pendingDecisions`），按 `leadSessionId` 再退 `mainSessionId` 关联到需求（`pendingDecision`）。`needsMeReason(issue, agents, now, pending)` 多一个 `decision` 原因：**任何非 closed 的需求只要会话在等回答/授权都算「需要我」**，包括 `accepted`（issue-2c4f93b9 的误解来源就是「已验收 + 会话还在问」）；「需要我」筛选与 chip 计数沿用同一函数，行内 pill 写「等你决策」、行内动作是「去会话处理」（`shell.open`），详情页多一个 callout 写清问题/授权并用同一个跳转。**不要在面板里自己答题/授权**：答案所有权在宿主的 composer/waterfall（审批还有 live root 约束），工作台只负责看见和送人过去。`wire-misc.test.js` / `pending-decision.test.js` 钉死。
+- **样式只引宿主主题 token**（`--dsw-alias-*` / `--dsw-specific-*`；`--dsh-color-*` 是旧名取不到值）并带 fallback；`<style>` 注入做引用计数（`liveInstalls`），归零才 remove。
+- **字号只允许 10/12/14/16/18/19**（`typography.test.js` 钉死），正文与输入框跟随 `--dsh-content-font-size`；曾把 71 处字号整体 +1，被用户当场否掉。
+- **token 规则必须列出所有 portal 根**：`.wb-panel, .wb-backdrop, .wb-avatar-pop, .wb-avatar-card`，漏一个那个浮层的字号就回落成 14px。
+- **页脚同时只有一个输入框**：`showsCommentBox(issue)` 判定，`awaiting_acceptance` 只显示验收卡；验收默认只有「通过验收」，写批注后才出现「打回」（`reviewButtons(note)`）。
+- **设置项用原生 `<select>`**：用户明确嫌 checkbox/radio 难用（`wakePreset`）；项目切换与头像预设是另一套交互，见 docs。
+- **`projectKey()` 顺序必须是 `workspaceId → workspacePath → id → path`**：先取 `path` 会让所有项目 chip 点不出内容。
+- **草稿清除必须显式**：空表单只跳过写入，绝不 `removeItem`（硬约束 19）。
+- **正文阅读态不要边框**：用户要求「像文档、不像输入框」；点开才切 `textarea`，`⌘/Ctrl+Enter` 保存。
+- **「事件」tab 列出总线历史，右上角的数字只是摘要**：`remote.listEvents(limit, workspace, before)`（`queries.js` 的 `listEvents`）按 seq 降序、`before` 游标分页，每行带 `by`/`byRole`/`project`/`decision`，面板按表格渲染（表头 + 每行 `<details>`，共用同一条 grid 模板，窄屏横向滚动）；项目归属只读发射时写的 `eventProject:<id>` meta，没记录就归 `(none)`。不要用 `busTail`（固定最近 200 条）替代，也不要按 partition 猜项目。细节见 [`docs/PANEL-CLIENT.md`](docs/PANEL-CLIENT.md)「事件 tab」。
+- **文案走 `DICTS` en/zh 两套**，标签用 `tokenLabel(t, prefix, value)` 拼键，不要手写 `${prefix}${value}`（`L-target` 会错拼成 `levelL-target`）。
+- **「关系」tab 不能自己写死一套策略或状态机，也不能拿事件日志做统计**：视图数据全部来自宿主 `flows` RPC（`queries.flows` 只调用 `buildFlows`，不读 store）。状态含义、事件、触发器、消费方、设计迁移都定义在 `flows.js`；`flows.test.js` 逐条验证设计迁移合法且能被 `foldIssue`/`foldTask` 复现。两个前端视图（状态模型 / 事件模型）用固定 viewBox 的 SVG 画生命周期与事件全景，矩阵按「事件 × 触发器/消费方」渲染；窄屏横向滚动。旧宿主没有 `flows` 方法时显示「重启 DSH」，不要展示空态。详见 [`docs/FLOWS.md`](docs/FLOWS.md) 与 [`docs/PANEL-CLIENT.md`](docs/PANEL-CLIENT.md)「关系 tab」。
+- **待开始的 callout 先看 `issue.start`**：`listIssues()` 每行带 `start`（`queue.js` 的 `startStatus`，没有失败为 `null`），非空时用 `core.startRetryText(start, t)` 显示「上次启动失败（第 N 次）：错误 + 下次重试倒计时」，否则才回落到 `queueWaiting` / `queueHint`；只写「等待槽位」会让写错的预设看起来像正常排队。
+
+## 面板入口与诊断（原 AGENTS.md，2026-11-27 移入）
+
+
+- **UI 是 `main` 整页，不是浮层抽屉**：`slots.register({ name: 'main', key: PANEL_ID })` 注册页面本体，`slots.register({ name: 'sidebar.panellist', id: PANEL_ID })` 注册选它的侧栏行；行和页面用同一个 id，点击由 shell 自己派发 `layout.selectPanel(id)`。这是宿主「插件」「插件市场」页的同一套做法（见 `ui-plugin-manager` / `dsh-market`），页面因此长在 shell 自己的分栏里，而不是盖在会话上的一整块自造深色区域。
+- **侧栏行图标是手绘的「桌面 + 显示器」工作台字形**：`PanelIcon` 直接返回内联 `<svg viewBox="0 0 16 16">`（1px `currentColor` 描边、圆角连接），尺寸跟 shell 传的 16（展开）/18（窄栏）走；**不要把图标包在自己的 wrapper 里**，宿主按行内直接子元素对齐。不依赖 primitives：宿主图标集没有工作台语义的字形（checklist 像待办、四宫格像应用、gauge 像仪表盘），用户明确说看不出是工作台。`sidebar.test.js` 钉死 svg 结构、viewBox、尺寸透传与默认 16。
+- **不要注册 `sidebar` 本座**：它是 `single` + `replaceRisk: shadows-shipped-ui`，注册即替换整个导航列（工作区/会话列表一起消失）。
+- **不要自己画全屏浮层当页面**：`shell.overlay` 只能做浮层（toast、浮窗），拿它装整页会得到「另一个 app」的观感——用户明确否掉过这版。整页一律走 `main`。
+- 会话 UI 的座位在会话挂载后才声明，所以用 `slots.inject(seat, register)` 等声明；直接 `register` 会抛 `slot "<name>" is not declared`。
+- `remote.workbench` 只能在 `ctx.inject(['remote.workbench'], scope => …)` 里读，在插件 ctx 上直接读会抛 `cannot get property "remote" without inject`；`inject` 列表还必须包含 `remote`。
+- Typert 服务类必须自己写 `constructor(ctx) { super(ctx, 'workbench') }`：Cordis 以 `(ctx, config)` 实例化，基类会把 config 当成服务名，面板就会报 `active Service "workbench" is unavailable`。
+- 存储 per-record 键必须匹配 `/^[a-zA-Z0-9_-]+$/`：`decisions`/`claims`/`dedupe`/`meta` 的键里带冒号会让整次 flush 失败且错误被吞掉（`store.lastWriteError`）。`store.js` 的 `toPathKey` 统一做可读前缀 + sha1 后缀转换，**不要绕过 Store 直接写 host 表**。
+- 面板入口不可见时用 `?wbdebug=1` 打开页面，诊断信息会以 `[data-wb-debug]` 节点显示在左下角（平时不产生任何节点）。
+- fresh 会话需要 provider/model：`agentOptionsFor()` 先读 `ctx.get('agentDefaultModel').currentSelection()`，再被 `config.agentDefaults` 覆盖；两者都没有就抛 `no provider/model`。

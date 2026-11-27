@@ -1,0 +1,40 @@
+# 设置（全局 / 项目）
+
+从 `AGENTS.md` 拆出（2026-11-27）。设置字段表、作用域与面板约定。
+
+## 设置（全局 / 项目，2026-11-21）
+
+面板第三个 tab「设置」编辑同一组旋钮，分两层：
+
+- **全局**：`meta` 表的 `settingsGlobal` 键（键名不能带冒号——per-record 清洗器会把非法字符换成哈希后缀，读的时候按键前缀找不到）。启动时 `applyGlobalSettings()` 把它折进 `config`，所以预算/队列/心跳的读取点不用关心来源。
+- **项目**：`<workspace>/.baton/settings.json`，保存项目覆盖字段，其余继承全局。旧 `.agents/baton-loop.json` 只作为离线迁移来源，不是新存储的实时备份或并行事实源。
+- 外部更改、冲突与单文件写入边界见上面的「存储位置与改名」；设置集成仍在进行，错误处理和并发保障应以最终实现及验证为准。
+
+字段与 scope（`settings.js` 的 `SETTINGS_FIELDS` 是唯一事实源）：
+
+| 字段 | scope | 范围 |
+|---|---|---|
+| `autoAssignRole` | 全局 + 项目 | `auto`（第一个机器人）/ `none`（不认领）/ 机器人 id |
+| `agentLoadDefault` | 全局 + 项目 | 1–20；新机器人保存时的默认并发（已保存的机器人以自己的 `load` 为准；兜底只对非机器人 assignee 生效） |
+| `wakePreset` | 全局 + 项目 | 文本，≤200 |
+| `reliveLimit` | 全局 + 项目 | 1–50 |
+| `reliveCooldownMs` | 全局 + 项目 | 0–86400000 |
+| `perIssueWakeBudget` | 全局 + 项目 | 1–1000；只统计自动唤醒（人工评论/验收/指派不计），人工指派或解除阻塞会清零 |
+| `maxDepth` | 仅全局 | 1–32 |
+| `maxConcurrentWakes` | 仅全局 | 1–64 |
+| `reliveSweepMs` | 仅全局 | 0–86400000，0 = 关心跳 |
+| `devMode` | 仅全局 | 布尔；`true` 时面板头部出现「重启 DSH」（设置页可勾，profile 的 `config.devMode` 也认） |
+
+消费点统一走 `knob(issue, key)`（项目层优先、否则 `config`）：`dispatch()` 的 `maxDepth`/`perIssueWakeBudget`、`pumpQueues()` 的 `agentLoadDefault`、`createAgent()` 的 `wakePreset`、`reconcileStalled*()` 的 `reliveCooldownMs`/`reliveLimit`、`pumpAssignments()` 的 `autoAssignTarget(issue)`。**加新的按项目旋钮时把读取点改成 `knob()`，不要直接读 `config`。**
+
+启动失败重试的三个旋钮（`startRetryLimit` / `startCooldownMs` / `startCooldownMaxMs`）**不在 `SETTINGS_FIELDS` 里**：它们描述本机怎么处理一次失败启动，不是需求的业务偏好，只认 profile `config`。
+
+- `reliveSweepMs` 默认 30s（`DEFAULTS` 里新增）；改成 0 时 `restartSweep()` 清掉 interval 不再起。心跳只在 `applyGlobalSettings()` 之后启动，否则存下来的间隔不会生效。
+- `autoAssignRole` 的三态：`undefined` = 第一个机器人，`null` = 关闭，字符串 = 指定机器人 id。`normalizeSettings`/`applyGlobalSettings` 负责在 `'auto'`/`'none'` 与 `undefined`/`null` 之间翻译，别在别处再写一份。
+- 契约：`settings(workspace)` 与 `saveSettings(scope, workspace, values, revision)` 两个 RPC；`values` 是 JSON 字符串，项目保存使用读取结果中的 revision，全局保存传空串。`wire.js` 与 `client.js` 镜像须逐字段一致；以集成后的 `wire.test.js` 验证，不以旧结果代替。
+- 面板（2026-11-21 用户改版后）：作用域是**一层平铺的 tab**——第一个是「全局」，后面每个工作区一个 tab（`.wb-seg` 行，点哪个就 `loadSettings(remote,t,key)` 拉哪层），**不要再退回「两个按钮 + 项目下拉」**（用户原话：直接展开成一层 tab 页）。`state.settingsWorkspace` 是唯一的作用域来源（空串 = 全局），`settingsLayer` 字段已删。
+- 表单每一项 = 标题 + 控件 + 一句说明（`SETTINGS_HELP` → `settingsHelp*` 文案，en/zh 两套）。**加字段必须同时加说明**：用户报过「除了标题什么都没有，看不懂」。
+- `wakePreset` 是**原生单选框**（`<select>` 下拉，**不要用 radio / checkbox**——用户明确说「原生的 check box 太难用了」），选项来自宿主 `agentPresets.list()`（`settings()` 返回 `presets: [{id,name,description,broken}]`）；宿主没报告预设或值不在列表里时退回文本框/额外选项，不要当能力探测失败就报错。用户明确否掉了手填文本框。
+- 项目层里被覆盖的字段显示「已覆盖」pill + ↺ 重置按钮：`settingsOverridden(global, project, key, draft)`（`core` 导出）判定「文件里有这个键 且 表单值仍与全局不同」；点 ↺ 把表单值写成全局值，保存时 diff 自然把该键从文件删掉，等于恢复继承。用户把值改回全局值时标记会自动消失，这是预期行为，不是没生效。
+- 纯函数 `settingsFormValues(global, project, layer)` 与 `settingsWorkspaceKey(item)` 也挂在 `core` 上；`tabOf()` 是五个 tab（需求/事件/关系/机器人/设置）的唯一归一化入口（`readSelection`/`persistSelection`/`draftSignature` 都用它）。
+- 旧实现的设置测试曾覆盖归一化、作用域、差异、损坏文件及项目自动认领；新路径和错误处理须随本次集成重新核验。空覆盖写入空 settings 对象，不删除文件；无法读取有效基线或遇到不支持字段时不得覆盖。
