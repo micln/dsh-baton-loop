@@ -4,7 +4,11 @@
 结论的时效性以小节标题里的日期为准，最新一条在最上面。**未验证项不要当成已完成。**
 
 
-**最新一条（优先看）：真实宿主冒烟（2026-11-22，隔离 `DSH_HOME` + 临时 web profile，未碰用户的 `web`/`desktop`）**
+**最新一条（优先看）：关系模型视图的真实宿主冒烟（2026-11-25，隔离 `DSH_HOME` + 临时 web profile，未碰用户的 `web`/`desktop`）**
+
+`node scripts/host-smoke.mjs` **PASS 21/21**（新增 `relation views`）：`workbench/flows` 返回 **12 个状态（需求 7 + 子任务 5）、19 种事件、5 类触发器、5 类消费方、16 条设计迁移（需求 13 + 子任务 3）**。视图不再读事件日志或项目状态（`queries-flows.test.js` 用一个「一读就抛错」的 store 钉死）。设计迁移逐条由 `flows.test.js` 验证：合法（`ISSUE_TRANSITIONS` / `TASK_TRANSITIONS`）且用 `foldIssue` / `foldTask` 能复现目标状态。面板端两个视图、SVG 图、矩阵、旧宿主降级与过期响应由 `flows-tab.test.js` 覆盖；**没有**在真实浏览器里截图核对排版与窄屏横向滚动，这一项仍未验证。设计原文见 [`FLOWS.md`](FLOWS.md)。
+
+**前一条：真实宿主冒烟（2026-11-22，隔离 `DSH_HOME` + 临时 web profile，未碰用户的 `web`/`desktop`）**
 
 `node scripts/host-smoke.mjs`（20 项检查，零依赖）**PASS 20/20**，另做了一次手工冒烟；`dsh` 0.2.2-rc.5。
 

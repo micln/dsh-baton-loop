@@ -247,6 +247,49 @@ window.__ModuleLoader__.load({
 .wb-evpayload{padding-bottom:2px}
 .wb-evjson{margin:4px 0 0;padding:8px;max-height:240px;overflow:auto;border-radius:7px;background:${RAISED};color:${TEXT};font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:var(--wb-tag);line-height:var(--wb-tag-lh);white-space:pre-wrap;word-break:break-word}
 .wb-evmore{display:flex;justify-content:center;padding:10px 0 4px}
+/* Relations tab: definitions, not history. The two diagrams are SVG (fixed
+   viewBox, horizontal scroll on narrow panels); every table shares one row grid.
+   The matrix is 1 event column + 5 triggers + 5 consumers. */
+.wb-flows{flex:1;min-height:0;display:flex;flex-direction:column;padding-top:8px}
+.wb-flow-view{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:2px 16px 24px}
+.wb-flow-view .wb-subhead{margin:14px 0 6px}
+.wb-flow-view .wb-hint{margin:0 0 8px}
+.wb-flow-counts{margin:0 0 10px;color:${TEXT};font-size:var(--wb-ui);line-height:var(--wb-ui-lh);font-weight:600;font-variant-numeric:tabular-nums}
+.wb-flow-diagram{overflow-x:auto;border:1px solid ${BORDER};border-radius:10px;background:${RAISED};padding:6px 0}
+.wb-flow-svg{display:block;width:100%;min-width:840px;height:auto}
+.wb-flow-box rect{fill:${SURFACE};stroke:${BORDER};stroke-width:1}
+.wb-flow-box[data-dashed=true] rect{fill:transparent;stroke-dasharray:4 3}
+.wb-flow-box-name{fill:${TEXT};font-size:var(--wb-meta);font-weight:600}
+.wb-flow-box-sub{fill:${MUTED};font-size:var(--wb-tag)}
+.wb-flow-edge{fill:none;stroke:${MUTED};stroke-width:1.2}
+.wb-flow-edge-dashed{stroke-dasharray:4 3}
+.wb-flow-arrowhead{fill:${MUTED}}
+.wb-flow-number circle{fill:${RAISED};stroke:${MUTED};stroke-width:1}
+.wb-flow-number text{fill:${TEXT};font-size:10px;font-weight:600}
+.wb-flow-table{display:flex;flex-direction:column;border:1px solid ${BORDER};border-radius:10px;background:${RAISED};overflow-x:auto}
+.wb-flow-row{display:grid;align-items:center;gap:10px;padding:7px 12px;border-top:1px solid ${BORDER};font-size:var(--wb-ui);line-height:var(--wb-ui-lh);color:${MUTED}}
+.wb-flow-row:first-child{border-top:0}
+.wb-flow-mhead{color:${MUTED};font-weight:500;white-space:nowrap}
+.wb-flow-state-table .wb-flow-row{grid-template-columns:minmax(120px,150px) minmax(260px,1.7fr) minmax(160px,1fr);min-width:640px}
+.wb-flow-moves .wb-flow-row{grid-template-columns:52px minmax(140px,1fr) minmax(200px,1.5fr) minmax(100px,.7fr) minmax(160px,1fr);min-width:760px}
+.wb-flow-event-table .wb-flow-row{grid-template-columns:minmax(160px,1.1fr) minmax(220px,1.5fr) minmax(200px,1.4fr) minmax(140px,.9fr);min-width:780px}
+.wb-flow-event{color:${TEXT};font-weight:600;min-width:0}
+.wb-flow-wake{min-width:0}
+.wb-flow-muted{color:${MUTED};font-weight:400}
+.wb-flow-num{font-variant-numeric:tabular-nums;text-align:right;color:${TEXT}}
+.wb-flow-states-inline{display:inline-flex;flex-wrap:wrap;gap:4px;min-width:0}
+.wb-flow-matrix{display:flex;flex-direction:column;border:1px solid ${BORDER};border-radius:10px;background:${RAISED};overflow-x:auto}
+.wb-flow-mrow{display:grid;grid-template-columns:minmax(190px,1.5fr) repeat(10,minmax(44px,.42fr));align-items:center;gap:0 6px;padding:6px 10px;border-top:1px solid ${BORDER};font-size:var(--wb-meta);line-height:var(--wb-meta-lh);min-width:820px}
+.wb-flow-mrow:first-child{border-top:0}
+.wb-flow-mevent{color:${TEXT};font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wb-flow-mcell{text-align:center;color:${MUTED};font-variant-numeric:tabular-nums}
+.wb-flow-mcell[data-group=trigger][data-on=true]{color:var(--dsw-alias-state-idle-primary,#3b82f6);font-weight:600}
+.wb-flow-mcell[data-group=consumer][data-on=true]{color:var(--dsw-alias-state-success-primary,#16a34a);font-weight:600}
+.wb-flow-mhead .wb-flow-mcell{color:${MUTED};font-size:var(--wb-tag);line-height:var(--wb-tag-lh);white-space:nowrap}
+.wb-flow-defs{display:flex;flex-direction:column;border:1px solid ${BORDER};border-radius:10px;background:${RAISED};margin-top:6px}
+.wb-flow-def{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px;padding:7px 12px;border-top:1px solid ${BORDER};font-size:var(--wb-ui);line-height:var(--wb-ui-lh)}
+.wb-flow-def:first-child{border-top:0}
+.wb-flow-def b{color:${TEXT};font-weight:600}
 .wb-devtag{font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:var(--wb-tag);line-height:var(--wb-tag-lh);color:${MUTED}}
 .wb-callout{display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border:1px solid ${BORDER};border-radius:8px;background:${RAISED};font-size:var(--wb-ui);color:${MUTED};margin:0 0 12px;line-height:var(--wb-ui-lh)}
 .wb-callout b{color:${TEXT};font-weight:600}

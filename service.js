@@ -253,6 +253,11 @@ export async function loadWorkbenchService(api) {
       })
     }
 
+    /** Event subscriptions plus the state graph, with counts scoped to one project. */
+    flows(workspace) {
+      return api.flows({ workspace: typeof workspace === 'string' ? workspace : '' })
+    }
+
     /** Wake decisions, including the gates that stopped a wake. */
     listDecisions(limit, includeSuppressed) {
       return { items: api.listDecisions({ includeSuppressed: includeSuppressed === true, limit: Math.min(limit ?? 20, 200) }).map(decisionView) }

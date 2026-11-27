@@ -15,6 +15,7 @@
     "ingress.js",
     "policy.js",
     "issue.js",
+    "flows.js",
     "store.js",
     "project-files.js",
     "domain-owner.js",

@@ -11,6 +11,43 @@
 /** Decision levels, highest priority first. */
 export const LEVELS = Object.freeze(['L0', 'L1', 'L2', 'L3', 'L4'])
 
+/**
+ * The subscription chain, in match order. This is the data the panel's
+ * "event subscriptions" view renders; `decide()` below is the behaviour, and
+ * the two must stay one story (same order, same targets).
+ */
+export const SUBSCRIPTION_CHAIN = Object.freeze([
+  Object.freeze({ level: 'L-target', when: 'producer_wake', target: 'producer' }),
+  Object.freeze({ level: 'L0', when: 'task_receipt', target: 'initiator' }),
+  Object.freeze({ level: 'L1', when: 'task_subject', target: 'task' }),
+  Object.freeze({ level: 'L2', when: 'issue_subject', target: 'issue' }),
+  Object.freeze({ level: 'L3', when: 'stored_rule', target: 'rule' }),
+  Object.freeze({ level: 'L4', when: 'nothing_matched', target: 'none' }),
+])
+
+/**
+ * Events that are recorded but deliberately wake nobody, checked before the
+ * chain. `when` holds exact payload fields; an empty object means "the type is
+ * enough". The panel renders this table, so it must stay the implementation
+ * rather than a copy of it.
+ */
+export const NO_WAKE_CASES = Object.freeze([
+  Object.freeze({ id: 'relocated', type: 'issue.relocated', level: 'L2', when: Object.freeze({}), reason: 'project metadata change' }),
+  Object.freeze({ id: 'text_edit', type: 'issue.updated', level: 'L2', when: Object.freeze({}), reason: 'requirement text edit' }),
+  Object.freeze({ id: 'accepted', type: 'issue.reviewed', level: 'L2', when: Object.freeze({ verdict: 'accept' }), reason: 'acceptance ends the work' }),
+  Object.freeze({ id: 'automated_stop', type: 'issue.blocked', level: 'L2', when: Object.freeze({ automated: true }), reason: 'automatic stop ends the work' }),
+])
+
+/** The no-wake case one event matches, if any. */
+export function noWakeCase(event) {
+  for (const entry of NO_WAKE_CASES) {
+    if (entry.type !== event.type) continue
+    const payload = event.payload ?? {}
+    if (Object.entries(entry.when).every(([key, value]) => payload[key] === value)) return entry
+  }
+  return undefined
+}
+
 /** Parse `"23:30-08:00"` into minutes of day; invalid ranges are dropped. */
 export function parseQuietHours(ranges) {
   const out = []
@@ -87,32 +124,12 @@ export function decide(event, context) {
     }
   }
 
-  // Moving a requirement between projects is bookkeeping: waking anyone for it
-  // would restart work for a metadata edit.
-  if (event.type === 'issue.relocated') {
-    return { level: 'L2', mode: 'none', reason: 'project metadata change' }
-  }
-
-  // Editing a requirement's text is bookkeeping, like relocating it: waking a
-  // session for a typo fix would restart work for a metadata change.
-  if (event.type === 'issue.updated') {
-    return { level: 'L2', mode: 'none', reason: 'requirement text edit' }
-  }
-
-  // Acceptance ends the work: the follower session is retired right after this
-  // event, so waking it only burns one interrupted turn. A rejection still
-  // wakes it, because that is how the work continues.
-  if (event.type === 'issue.reviewed' && event.payload?.verdict === 'accept') {
-    return { level: 'L2', mode: 'none', reason: 'acceptance ends the work' }
-  }
-
-  // An automatic stop is the end of the line, not a request for more work: the
-  // sweep already woke this session `reliveLimit` times without progress, so
-  // waking it again would re-open the requirement it just stopped and burn a turn
-  // for nothing. A human blocking a requirement still wakes its owner.
-  if (event.type === 'issue.blocked' && event.payload?.automated === true) {
-    return { level: 'L2', mode: 'none', reason: 'automatic stop ends the work' }
-  }
+  // Bookkeeping and end-of-work events never wake anyone: moving or editing a
+  // requirement is a metadata change, acceptance retires its session, and an
+  // automatic stop already said the work must not continue. A human block and a
+  // rejection still wake the owner, because those are how work changes hands.
+  const noWake = noWakeCase(event)
+  if (noWake !== undefined) return { level: noWake.level, mode: 'none', reason: noWake.reason }
 
   if (event.type === 'task.completed' || event.type === 'task.failed') {
     const task = tasks(event.payload?.taskId)

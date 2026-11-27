@@ -82,8 +82,8 @@ const stateOf = extra => ({
   ...extra,
 })
 
-test('the tab is one of the four panel tabs and opens on every project', () => {
-  assert.deepEqual(core.TABS, ['req', 'events', 'roles', 'settings'])
+test('the tab is one of the panel tabs and opens on every project', () => {
+  assert.deepEqual(core.TABS, ['req', 'events', 'flows', 'roles', 'settings'])
   assert.equal(core.tabOf('events'), 'events')
   // Restoring a stale selection must not land on a tab that no longer exists.
   assert.equal(core.tabOf('nope'), 'req')

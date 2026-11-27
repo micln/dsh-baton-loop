@@ -5,6 +5,7 @@
  * Extracted from index.js; behaviour is unchanged.
  */
 import { basename } from 'node:path'
+import { buildFlows } from './flows.js'
 import { toPathKey } from './store.js'
 
 /** Page size the event list defaults to; the panel asks for one page at a time. */
@@ -212,6 +213,15 @@ export function createQueries({ ctx, runtime, refreshProjects, listRegistryWorks
         hasMore: remaining.length > items.length,
         projects: [...projects.values()].sort((left, right) => right.count - left.count),
       }
+    },
+    /**
+     * The state and event model definitions. This is not a look at the event log
+     * or at project counts: it returns the designed states, events, triggers,
+     * consumers and transitions. `workspace` stays on the call so a future
+     * per-project override can merge its model here.
+     */
+    flows({ workspace } = {}) {
+      return buildFlows({ workspace: typeof workspace === 'string' ? workspace : '' })
     },
     /** Live agents (one per running session), with the project and team each belongs to. */
     agents() {

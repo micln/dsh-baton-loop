@@ -84,6 +84,8 @@ node migrate-lean.mjs --project <项目绝对路径> --source <域目录> [--sou
 
 **继续上次的工作状态。** 如果上次正在看工作台，刷新页面或重启 DSH 后会回到工作台；选中的项目、需求、标签页、状态筛选和搜索内容都保存在本机，草稿、密度和两栏宽度也会保留。切换到会话或其他页面会清除「上次在工作台」的记录。宽窗口下点击侧栏工作台入口时，展开的侧栏会收起；侧栏的收起状态也会记住，窄窗口由宿主自动收起则不记为个人偏好。
 
+**两个关系视图。** 「关系」标签页描述机器本身，而不是统计历史。*状态模型* 定义 7 个需求状态与 5 个子任务状态（各自含义、哪些是终态/保留态），画出生命周期，并列出 13 条需求设计迁移与 3 条子任务迁移，每条都带触发事件和条件。*事件模型* 画出事件全景（触发器 → 写入/状态投影 → 本地总线 → 消费方），定义 19 种事件，并给出「事件 × 触发器/消费方」矩阵以及 5 类触发器、5 类消费方。定义都在宿主侧（`policy.js`、`issue.js`、`flows.js`），页面不会和行为脱节；`flows.js` 已接收项目 key 并返回 `source`，这是未来按项目覆盖的接缝。
+
 两个布局里看不出来的点：
 
 - **评论就是唤醒的手柄，但它不会新建会话。** issue 绑了会话，评论会唤醒那个会话；没绑，评论照样记录，总线同时落一条 *未路由* 决策——在同一条活动流里能看到，不会有东西悄悄消失。写评论也不会顺带推进别的需求：不会认领需求池里的单、不会启动排队的单、不会复活停滞的会话。
@@ -194,7 +196,7 @@ npm test          # node --test，离线、无需安装
 npm pack --dry-run
 ```
 
-结构：`index.js`（宿主插件：装配、总线推进、dispatch、boot/dispose），其组成部分拆在 `emit-event.js`（单事件写入路径）、`projects.js`（`.baton/` 快照）、`settings-api.js`、`roles.js`、`queue.js`、`liveness.js`、`agent-sessions.js`、`wake.js` / `wake-message.js`、`queries.js`、`commands-api.js`、`ingress-http.js`、`plugin-config.js`、`restart.js`；`workspace-sync.js`（把会话挂回 cwd 所属工作区）、`bus.js`（信封、claim/lease、游标、死信）、`policy.js`（决策链与闸门）、`issue.js`（issue/task 状态机辅助函数）、`store.js`（storage-domain 表 + 同步影子）、`tools.js`（十六个工具）、`commands.js`（工具与面板共用的载荷构造）、`service.js` + `wire.js` + `typert.js`（Remote 面）、`client.js`（浏览器 bundle）。
+结构：`index.js`（宿主插件：装配、总线推进、dispatch、boot/dispose），其组成部分拆在 `emit-event.js`（单事件写入路径）、`projects.js`（`.baton/` 快照）、`settings-api.js`、`roles.js`、`queue.js`、`liveness.js`、`agent-sessions.js`、`wake.js` / `wake-message.js`、`queries.js`、`commands-api.js`、`ingress-http.js`、`plugin-config.js`、`restart.js`；`workspace-sync.js`（把会话挂回 cwd 所属工作区）、`bus.js`（信封、claim/lease、游标、死信）、`policy.js`（决策链与闸门）、`issue.js`（issue/task 状态机辅助函数）、`flows.js`（状态与事件模型定义：状态、事件、触发器、消费方、设计迁移）、`store.js`（storage-domain 表 + 同步影子）、`tools.js`（十六个工具）、`commands.js`（工具与面板共用的载荷构造）、`service.js` + `wire.js` + `typert.js`（Remote 面）、`client.js`（浏览器 bundle）。
 
 `WB_DEBUG=1` 会把启动轨迹写到 `/tmp/wb-workbench-debug.log`。
 

@@ -19,6 +19,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 
 | 文件 | 内容 |
 |---|---|
+| [`docs/FLOWS.md`](docs/FLOWS.md) | 状态与事件模型：7+5 个状态的含义、16 条设计迁移、19 种事件、触发器、消费方、Mermaid 关系图；面板「关系」tab 的权威定义 |
 | [`docs/PANEL-CLIENT.md`](docs/PANEL-CLIENT.md) | 面板（`client.js`）的结构与 UI 约定：布局、CSS 类、字号 token、持久化键、Markdown 渲染器、项目切换、搜索与快捷键。改 UI 前必读 |
 | [`docs/VALIDATION.md`](docs/VALIDATION.md) | 验证状态与证据（真实宿主冒烟、真实模型端到端、三态建需求、重启按钮）；结论按日期看，未验证项在文末 |
 
@@ -52,6 +53,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 | `bus.js` | 信封归一化、去重、seq、claim/lease、游标、死信、级联深度 | 是（`bus.test.js`） |
 | `policy.js` | 决策链 L-target/L0/L1/L2/L3/L4 + 闸门顺序 | 是（`policy.test.js`） |
 | `issue.js` | issue/task 状态机与事件处理辅助函数；共享历史不得回放覆盖状态文件 | 是（`issue.test.js`） |
+| `flows.js` | 面板「关系」tab 的状态/事件模型定义：状态含义、13+3 条设计迁移、19 种事件、5 类触发器、5 类消费方。**不读事件日志、不统计历史**；迁移由 `flows.test.js` 逐条对 `foldIssue`/`foldTask` 验证。**未来按项目自定义的接缝在 `buildFlows()`**（合并项目定义并把 `source` 改为 `'project'`）。设计原文 [`docs/FLOWS.md`](docs/FLOWS.md) | 是（`flows.test.js`） |
 | `store.js` | storage-domain 表封装 + 同步影子（未落盘的写立刻可读） | 是（plugin-*.test 用内存 stub） |
 | `tools.js` | 16 个 agent 工具（手写 ToolDefinition，不 import 宿主） | 是 |
 | `ingress.js` | 入口签名规则（GitHub/通用 header、HMAC 常量时间比较），不碰总线 | 是（`ingress.test.js`） |
@@ -201,7 +203,8 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 
 完整记录（最新一条在最上面，含真实宿主冒烟、真实模型端到端、三态建需求、重启按钮）见 [`docs/VALIDATION.md`](docs/VALIDATION.md)。
 
-- **最新：2026-11-22 真实宿主冒烟**（隔离 `DSH_HOME` + 临时 web profile）`node scripts/host-smoke.mjs` PASS 20/20；当场修掉「空 `workspaceRegistry.list()` 不回退」与「descriptor 漂移误报」两个缺陷（硬约束 22）。
+- **最新：2026-11-25 真实宿主冒烟**（隔离 `DSH_HOME` + 临时 web profile）`node scripts/host-smoke.mjs` PASS 21/21，新增 `relation views` 检查：`workbench/flows` 返回 12 个状态、19 种事件、5 类触发器、5 类消费方、16 条设计迁移。关系视图的面板渲染只有单测，真实浏览器截图核对未做。
+- **2026-11-22 真实宿主冒烟** PASS 20/20；当场修掉「空 `workspaceRegistry.list()` 不回退」与「descriptor 漂移误报」两个缺陷（硬约束 22）。
 - **尚未验证**：`desktop` profile、真实 GitHub webhook、真实 LLM turn 与验收闭环、整进程重启后的域持久性、多实例双写、面板渲染自动化、`config.strictStoragePath`。
 - 改 host 半或入口逻辑后**先跑 `node scripts/host-smoke.mjs`**，再叫人验证；它不覆盖面板渲染与真实模型 turn。
 
@@ -239,7 +242,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 - 表单每一项 = 标题 + 控件 + 一句说明（`SETTINGS_HELP` → `settingsHelp*` 文案，en/zh 两套）。**加字段必须同时加说明**：用户报过「除了标题什么都没有，看不懂」。
 - `wakePreset` 是**原生单选框**（`<select>` 下拉，**不要用 radio / checkbox**——用户明确说「原生的 check box 太难用了」），选项来自宿主 `agentPresets.list()`（`settings()` 返回 `presets: [{id,name,description,broken}]`）；宿主没报告预设或值不在列表里时退回文本框/额外选项，不要当能力探测失败就报错。用户明确否掉了手填文本框。
 - 项目层里被覆盖的字段显示「已覆盖」pill + ↺ 重置按钮：`settingsOverridden(global, project, key, draft)`（`core` 导出）判定「文件里有这个键 且 表单值仍与全局不同」；点 ↺ 把表单值写成全局值，保存时 diff 自然把该键从文件删掉，等于恢复继承。用户把值改回全局值时标记会自动消失，这是预期行为，不是没生效。
-- 纯函数 `settingsFormValues(global, project, layer)` 与 `settingsWorkspaceKey(item)` 也挂在 `core` 上；`tabOf()` 是四个 tab（需求/事件/机器人/设置）的唯一归一化入口（`readSelection`/`persistSelection`/`draftSignature` 都用它）。
+- 纯函数 `settingsFormValues(global, project, layer)` 与 `settingsWorkspaceKey(item)` 也挂在 `core` 上；`tabOf()` 是五个 tab（需求/事件/关系/机器人/设置）的唯一归一化入口（`readSelection`/`persistSelection`/`draftSignature` 都用它）。
 - 旧实现的设置测试曾覆盖归一化、作用域、差异、损坏文件及项目自动认领；新路径和错误处理须随本次集成重新核验。空覆盖写入空 settings 对象，不删除文件；无法读取有效基线或遇到不支持字段时不得覆盖。
 
 ## 面板（client 半）结构
@@ -259,6 +262,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 - **正文阅读态不要边框**：用户要求「像文档、不像输入框」；点开才切 `textarea`，`⌘/Ctrl+Enter` 保存。
 - **「事件」tab 列出总线历史，右上角的数字只是摘要**：`remote.listEvents(limit, workspace, before)`（`queries.js` 的 `listEvents`）按 seq 降序、`before` 游标分页，每行带 `by`/`byRole`/`project`/`decision`，面板按表格渲染（表头 + 每行 `<details>`，共用同一条 grid 模板，窄屏横向滚动）；项目归属只读发射时写的 `eventProject:<id>` meta，没记录就归 `(none)`。不要用 `busTail`（固定最近 200 条）替代，也不要按 partition 猜项目。细节见 [`docs/PANEL-CLIENT.md`](docs/PANEL-CLIENT.md)「事件 tab」。
 - **文案走 `DICTS` en/zh 两套**，标签用 `tokenLabel(t, prefix, value)` 拼键，不要手写 `${prefix}${value}`（`L-target` 会错拼成 `levelL-target`）。
+- **「关系」tab 不能自己写死一套策略或状态机，也不能拿事件日志做统计**：视图数据全部来自宿主 `flows` RPC（`queries.flows` 只调用 `buildFlows`，不读 store）。状态含义、事件、触发器、消费方、设计迁移都定义在 `flows.js`；`flows.test.js` 逐条验证设计迁移合法且能被 `foldIssue`/`foldTask` 复现。两个前端视图（状态模型 / 事件模型）用固定 viewBox 的 SVG 画生命周期与事件全景，矩阵按「事件 × 触发器/消费方」渲染；窄屏横向滚动。旧宿主没有 `flows` 方法时显示「重启 DSH」，不要展示空态。详见 [`docs/FLOWS.md`](docs/FLOWS.md) 与 [`docs/PANEL-CLIENT.md`](docs/PANEL-CLIENT.md)「关系 tab」。
 - **待开始的 callout 先看 `issue.start`**：`listIssues()` 每行带 `start`（`queue.js` 的 `startStatus`，没有失败为 `null`），非空时用 `core.startRetryText(start, t)` 显示「上次启动失败（第 N 次）：错误 + 下次重试倒计时」，否则才回落到 `queueWaiting` / `queueHint`；只写「等待槽位」会让写错的预设看起来像正常排队。
 
 ## 命令

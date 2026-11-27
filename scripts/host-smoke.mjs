@@ -621,6 +621,20 @@ try {
     return `events/${found.name} type=${found.record.type}`
   })
 
+  await check('relation views', async () => {
+    const value = await rpc('workbench/flows', { workspace: '' })
+    if (!Array.isArray(value?.events) || value.events.length === 0) throw new Error('flows returned no event definitions')
+    if (!Array.isArray(value?.transitions?.issue) || value.transitions.issue.length === 0) throw new Error('no designed issue moves')
+    if (!Array.isArray(value?.transitions?.task) || value.transitions.task.length === 0) throw new Error('no designed task moves')
+    const counts = value.counts ?? {}
+    if (counts.events !== value.events.length) throw new Error(`event count ${counts.events} != ${value.events.length}`)
+    if (counts.issueStates !== value.states.issue.length) throw new Error('issue state count mismatch')
+    if (counts.taskStates !== value.states.task.length) throw new Error('task state count mismatch')
+    if (counts.triggers !== value.triggers.length) throw new Error('trigger count mismatch')
+    if (counts.consumers !== value.consumers.length) throw new Error('consumer count mismatch')
+    return `states=${counts.issueStates + counts.taskStates} events=${counts.events} triggers=${counts.triggers} consumers=${counts.consumers} moves=${value.transitions.issue.length + value.transitions.task.length}`
+  })
+
   await check('project owner lock', async () => {
     const file = join(WORKSPACE, '.baton', 'owner.lock')
     if (!existsSync(file)) throw new Error(`missing ${file}`)

@@ -387,6 +387,12 @@ export const WORKBENCH_SPEC = Object.freeze([
     },
   },
   {
+    method: 'flows',
+    description: 'State and event model definitions: states, events, triggers, consumers and the designed transitions.',
+    params: [optional('workspace', STRING, 'Project key for a future per-project model override; empty uses the built-in model.')],
+    result: RECORD,
+  },
+  {
     method: 'listDecisions',
     description: 'Wake decisions, including suppressed ones when asked.',
     params: [optional('limit', NUMBER, 'How many rows, default 20.'), optional('includeSuppressed', BOOLEAN, 'Include gates that stopped a wake.')],

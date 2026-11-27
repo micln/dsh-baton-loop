@@ -46,11 +46,11 @@ test('header combines navigation and actions, retaining all tab and button callb
   assert.equal(tabs.props.className, 'wb-tabs')
   assert.equal(actions.props.className, 'wb-head-right')
   const buttons = tabs.children.flat()
-  assert.deepEqual(buttons.map(button => button.props.key), ['req', 'events', 'roles', 'settings'])
-  assert.deepEqual(buttons.map(button => button.props['data-on']), [false, false, true, false])
+  assert.deepEqual(buttons.map(button => button.props.key), ['req', 'events', 'flows', 'roles', 'settings'])
+  assert.deepEqual(buttons.map(button => button.props['data-on']), [false, false, false, true, false])
   for (const button of buttons) button.props.onClick()
   for (const button of actions.children.filter(child => child?.type === 'button')) button.props.onClick()
-  assert.deepEqual(calls, ['req', 'events', 'roles', 'settings', 'compose', 'restart', 'refresh'])
+  assert.deepEqual(calls, ['req', 'events', 'flows', 'roles', 'settings', 'compose', 'restart', 'refresh'])
 })
 
 /** Stub enough of the DOM for `apply()` to install its stylesheet. */

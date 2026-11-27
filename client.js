@@ -393,6 +393,12 @@ window.__ModuleLoader__.load({
         },
       },
       {
+        method: 'flows',
+        description: 'State and event model definitions: states, events, triggers, consumers and the designed transitions.',
+        params: [optional('workspace', STRING, 'Project key for a future per-project model override; empty uses the built-in model.')],
+        result: RECORD,
+      },
+      {
         method: 'listDecisions',
         description: 'Wake decisions, including suppressed ones when asked.',
         params: [optional('limit', NUMBER, 'How many rows, default 20.'), optional('includeSuppressed', BOOLEAN, 'Include gates that stopped a wake.')],
@@ -861,7 +867,7 @@ window.__ModuleLoader__.load({
     }
 
     /** Tab ids the panel can be on; a stale stored value falls back to `req`. */
-    const TABS = Object.freeze(['req', 'events', 'roles', 'settings'])
+    const TABS = Object.freeze(['req', 'events', 'flows', 'roles', 'settings'])
     function tabOf(value) {
       return TABS.includes(value) ? value : 'req'
     }
@@ -1329,6 +1335,13 @@ window.__ModuleLoader__.load({
       eventsBusy: false,
       eventsLoaded: false,
       eventsError: undefined,
+      // Relations tab: one host payload, scoped to `flowsProject`, plus which of
+      // the two views is showing. `flows` stays undefined until the tab opens.
+      flows: undefined,
+      flowsView: 'state',
+      flowsProject: null,
+      flowsBusy: false,
+      flowsError: undefined,
       error: undefined,
       busy: false,
       // A linked development install can restart its own host from this panel;
@@ -2119,6 +2132,35 @@ window.__ModuleLoader__.load({
         return false
       }
     }
+    let flowsGeneration = 0
+    /**
+     * One relation snapshot for one project. The host derives it from its own
+     * policy/state modules, so this loader only moves data into the panel and
+     * guards against a host that predates the `flows` RPC.
+     */
+    async function loadFlows(remote, t, options = {}) {
+      const project = typeof options.project === 'string' ? options.project : (panel.get().project ?? '')
+      const generation = ++flowsGeneration
+      const isCurrent = () => generation === flowsGeneration && (panel.get().project ?? '') === project
+      // A snapshot is only meaningful for the project it was read for: drop the
+      // old one when the scope moves so the header and the rows cannot disagree.
+      const changed = (panel.get().flowsProject ?? null) !== project
+      if (typeof remote.flows !== 'function') {
+        panel.set({ flowsBusy: false, flowsProject: project, flowsError: t('flowsNeedsRestart'), ...(changed ? { flows: undefined } : {}) })
+        return false
+      }
+      panel.set({ flowsBusy: true, flowsError: undefined, ...(changed ? { flows: undefined } : {}) })
+      try {
+        const data = await callRpc(remote.flows(project))
+        if (!isCurrent()) return false
+        panel.set({ flows: data, flowsBusy: false, flowsProject: project })
+        return true
+      } catch (error) {
+        if (isCurrent()) panel.set({ flowsBusy: false, flowsProject: project, flowsError: `${t('failed')}: ${messageOf(error)}` })
+        return false
+      }
+    }
+
     async function refresh(remote, t) {
       const generation = ++refreshGeneration
       panel.set({ busy: true, error: undefined })
@@ -2166,6 +2208,10 @@ window.__ModuleLoader__.load({
           dev: status.dev === true,
           busy: false,
         })
+        // State counts and event totals move with the store: refresh the visible
+        // relation snapshot alongside the board instead of waiting for a project
+        // switch. The load is guarded by project and generation, like every other.
+        if ((panel.get().tab ?? 'req') === 'flows') void loadFlows(remote, t)
         return true
       } catch (error) {
         if (isCurrent()) panel.set({ busy: false, error: `${t('failed')}: ${messageOf(error)}` })
@@ -2324,7 +2370,7 @@ window.__ModuleLoader__.load({
       return h('div', { className: 'wb-head' },
         h('h2', null, t('title')),
         h('div', { className: 'wb-tabs' },
-          [['req', t('issues')], ['events', t('tabEvents')], ['roles', t('tabRoles')], ['settings', t('tabSettings')]].map(([key, label]) => h('button', {
+          [['req', t('issues')], ['events', t('tabEvents')], ['flows', t('tabFlows')], ['roles', t('tabRoles')], ['settings', t('tabSettings')]].map(([key, label]) => h('button', {
             key,
             type: 'button',
             className: 'wb-tab',
@@ -3122,6 +3168,334 @@ window.__ModuleLoader__.load({
           : null)
     }
 
+    const flowStateName = (t, id) => tokenLabel(t, 'state_', id)
+    const flowStateMeaning = (t, id) => tokenLabel(t, 'flowStateMeaning_', id)
+    const flowEventMeaning = (t, type) => tokenLabel(t, 'flowEventMeaning_', type)
+    const flowTriggerName = (t, id) => tokenLabel(t, 'flowTrigger_', id)
+    const flowTriggerHint = (t, id) => tokenLabel(t, 'flowTriggerHint_', id)
+    const flowConsumerName = (t, id) => tokenLabel(t, 'flowConsumer_', id)
+    const flowConsumerHint = (t, id) => tokenLabel(t, 'flowConsumerHint_', id)
+    const flowConsumerScope = (t, id) => tokenLabel(t, 'flowConsumerScope_', id)
+    const flowShort = (t, id) => tokenLabel(t, 'flowShort_', id)
+    const flowCond = (t, id) => tokenLabel(t, 'flowCond_', id)
+    const flowWakeName = (t, id) => tokenLabel(t, 'flowTarget_', id)
+    function flowOptional(t, prefix, value) {
+      if (typeof value !== 'string' || value === '') return ''
+      const key = `${prefix}${value}`
+      return t(key) === key ? '' : t(key)
+    }
+    /** One arrowhead definition; each diagram needs its own marker id. */
+    function flowDefs(markerId) {
+      return h('defs', null, h('marker', {
+        id: markerId,
+        markerWidth: 8,
+        markerHeight: 8,
+        refX: 6,
+        refY: 3,
+        orient: 'auto',
+      }, h('path', { d: 'M0,0 L6,3 L0,6', className: 'wb-flow-arrowhead' })))
+    }
+    function flowBox({ x, y, w, h: height, title, sub, dashed, className, key }) {
+      return h('g', {
+        key, className: `wb-flow-box${className === undefined ? '' : ` ${className}`}`,
+        'data-dashed': dashed === true ? 'true' : undefined,
+      },
+      h('rect', { x, y, width: w, height, rx: 9 }),
+      h('text', {
+        x: x + w / 2,
+        y: sub === undefined ? y + height / 2 : y + height / 2 - 6,
+        textAnchor: 'middle',
+        dominantBaseline: 'middle',
+        className: 'wb-flow-box-name',
+      }, title),
+      sub === undefined ? null : h('text', {
+        x: x + w / 2,
+        y: y + height / 2 + 8,
+        textAnchor: 'middle',
+        dominantBaseline: 'middle',
+        className: 'wb-flow-box-sub',
+      }, sub))
+    }
+    function flowEdge(d, markerId, dashed, key) {
+      return h('path', {
+        key, d,
+        className: dashed === true ? 'wb-flow-edge wb-flow-edge-dashed' : 'wb-flow-edge',
+        markerEnd: `url(#${markerId})`,
+      })
+    }
+    /** A connector without an arrowhead (trunks and fan-in segments). */
+    function flowLine(d, key) { return h('path', { key, d, className: 'wb-flow-edge' }) }
+    function flowNumber(x, y, n, tone) {
+      return h('g', { className: 'wb-flow-number', 'data-tone': tone },
+        h('circle', { cx: x, cy: y, r: 8 }),
+        h('text', { x, y: y + 3.5, textAnchor: 'middle' }, String(n)))
+    }
+    /** The designed requirement lifecycle, drawn as numbered moves. */
+    function IssueStateDiagram({ t, data }) {
+      const marker = 'wb-flow-arrow-state'
+      const has = id => data.transitions.issue.some(edge => edge.id === id)
+      const num = (id, x, y, tone) => (has(id) ? flowNumber(x, y, id, tone) : null)
+      return h('div', { className: 'wb-flow-diagram' },
+        h('svg', {
+          className: 'wb-flow-svg',
+          viewBox: '0 0 900 270',
+          role: 'img',
+          'aria-label': t('flowIssueStateDiagram'),
+        },
+        flowDefs(marker),
+        flowBox({ x: 30, y: 70, w: 118, h: 34, title: flowStateName(t, 'pool') }),
+        flowBox({ x: 188, y: 70, w: 118, h: 34, title: flowStateName(t, 'ready') }),
+        flowBox({ x: 360, y: 70, w: 118, h: 34, title: flowStateName(t, 'in_progress') }),
+        flowBox({ x: 532, y: 70, w: 118, h: 34, title: flowStateName(t, 'awaiting_acceptance') }),
+        flowBox({ x: 712, y: 70, w: 118, h: 34, title: flowStateName(t, 'accepted') }),
+        flowBox({ x: 360, y: 200, w: 118, h: 34, title: flowStateName(t, 'blocked') }),
+        flowBox({ x: 712, y: 200, w: 118, h: 34, title: flowStateName(t, 'closed') }),
+        flowEdge('M148 87 L188 87', marker),
+        flowEdge('M306 87 L360 87', marker),
+        flowEdge('M478 87 L532 87', marker),
+        flowEdge('M650 87 L712 87', marker),
+        flowEdge('M591 70 C560 24 450 24 419 70', marker),
+        flowEdge('M771 104 C730 160 460 160 419 104', marker),
+        flowEdge('M432 104 L432 200', marker),
+        flowEdge('M456 200 L456 104', marker),
+        flowEdge('M360 217 L247 217 L247 104', marker),
+        flowEdge('M771 104 L771 200', marker),
+        num(1, 168, 72), num(2, 333, 72), num(3, 505, 72), num(4, 681, 72),
+        num(5, 505, 22), num(6, 595, 148), num(7, 444, 152),
+        num(8, 468, 152), num(9, 252, 208), num(10, 783, 152)))
+    }
+    /** Subtask lifecycle: three moves, plus the two states no event produces. */
+    function TaskStateDiagram({ t, data }) {
+      const marker = 'wb-flow-arrow-task'
+      return h('div', { className: 'wb-flow-diagram' },
+        h('svg', {
+          className: 'wb-flow-svg', style: { minWidth: '620px' },
+          viewBox: '0 0 620 150',
+          role: 'img',
+          'aria-label': t('flowTaskStateDiagram'),
+        },
+        flowDefs(marker),
+        flowBox({ x: 60, y: 55, w: 118, h: 34, title: flowStateName(t, 'queued') }),
+        flowBox({ x: 240, y: 25, w: 118, h: 34, title: flowStateName(t, 'done') }),
+        flowBox({ x: 240, y: 85, w: 118, h: 34, title: flowStateName(t, 'failed') }),
+        flowBox({ x: 430, y: 25, w: 118, h: 34, title: flowStateName(t, 'running'), sub: t('flowMarkReserved'), dashed: true }),
+        flowBox({ x: 430, y: 85, w: 118, h: 34, title: flowStateName(t, 'cancelled'), sub: t('flowMarkReserved'), dashed: true }),
+        flowEdge('M20 72 L60 72', marker),
+        flowEdge('M178 72 L240 42', marker),
+        flowEdge('M178 72 L240 102', marker),
+        flowNumber(40, 54, 1), flowNumber(209, 48, 2), flowNumber(209, 98, 3)))
+    }
+    /** Producers on the left, the write path and bus in the middle, consumers right. */
+    function EventPipelineDiagram({ t, data }) {
+      const marker = 'wb-flow-arrow-event'
+      const triggers = data.triggers
+      const consumers = data.consumers.filter(item => item.id !== 'state')
+      return h('div', { className: 'wb-flow-diagram' },
+        h('svg', {
+          className: 'wb-flow-svg',
+          viewBox: '0 0 900 320',
+          role: 'img',
+          'aria-label': t('flowEventDiagram'),
+        },
+        flowDefs(marker),
+        triggers.map((item, index) => flowBox({
+          key: item.id, x: 20,
+          y: 30 + index * 50,
+          w: 150,
+          h: 34,
+          title: flowTriggerName(t, item.id),
+        })),
+        flowBox({ x: 215, y: 115, w: 190, h: 80, title: t('flowWriteTitle'), sub: t('flowWriteHint') }),
+        flowBox({ x: 445, y: 115, w: 150, h: 80, title: t('flowBusTitle'), sub: t('flowBusHint') }),
+        consumers.map((item, index) => flowBox({
+          key: item.id, x: 640,
+          y: 30 + index * 70,
+          w: 240,
+          h: 36,
+          title: flowConsumerName(t, item.id),
+          sub: flowConsumerScope(t, item.id),
+        })),
+        flowBox({ x: 445, y: 245, w: 150, h: 40, title: t('flowDeadTitle'), sub: t('flowDeadHint'), dashed: true }),
+        triggers.map((item, index) => flowLine(`M170 ${47 + index * 50} L195 ${47 + index * 50}`, item.id)),
+        flowLine('M195 47 L195 247'),
+        flowEdge('M195 155 L215 155', marker),
+        flowEdge('M405 155 L445 155', marker),
+        flowLine('M595 155 L610 155'),
+        flowLine('M610 48 L610 258'),
+        consumers.map((item, index) => flowEdge(`M610 ${48 + index * 70} L640 ${48 + index * 70}`, marker, false, item.id)),
+        flowEdge('M520 195 L520 245', marker)))
+    }
+    function stateMarks(t, state) {
+      const marks = []
+      if (state.initial === true) marks.push(h('span', { key: 'initial', className: 'wb-pill', 'data-tone': 'info' }, t('flowMarkInitial')))
+      if (state.terminal === true) marks.push(h('span', { key: 'terminal', className: 'wb-pill', 'data-tone': 'muted' }, t('flowMarkTerminal')))
+      if (state.reserved === true) marks.push(h('span', { key: 'reserved', className: 'wb-pill', 'data-tone': 'warn' }, t('flowMarkReserved')))
+      if (state.reopenable === true) marks.push(h('span', { key: 'reopen', className: 'wb-pill', 'data-tone': 'review' }, t('flowMarkReopenable')))
+      for (const alias of state.aliases ?? []) {
+        marks.push(h('span', { key: `alias-${alias}`, className: 'wb-pill', 'data-tone': 'muted' }, `${t('flowMarkAlias')} ${alias}`))
+      }
+      return marks
+    }
+    function StateDefinitionTable({ t, states }) {
+      return h('div', { className: 'wb-flow-table wb-flow-state-table' },
+        h('div', { className: 'wb-flow-row wb-flow-mhead' },
+          h('span', null, t('flowState')),
+          h('span', null, t('flowMeaning')),
+          h('span', null, t('flowMarks'))),
+        states.map(state => h('div', { key: state.id, className: 'wb-flow-row' },
+          h('span', null, h('span', { className: 'wb-pill', 'data-tone': stateTone(state.id) }, flowStateName(t, state.id))),
+          h('span', null, flowStateMeaning(t, state.id)),
+          h('span', { className: 'wb-flow-states-inline' }, stateMarks(t, state)))))
+    }
+    function FlowTransitions({ t, edges, table }) {
+      return h('div', { className: 'wb-flow-table wb-flow-moves' },
+        h('div', { className: 'wb-flow-row wb-flow-mhead' },
+          h('span', null, t('flowEdgeNo')),
+          h('span', null, t('flowEvent')),
+          h('span', null, t('flowFrom')),
+          h('span', null, t('flowTo')),
+          h('span', null, t('flowCondition'))),
+        edges.map(edge => h('div', { key: `${table}-${edge.id}-${edge.condition}`, className: 'wb-flow-row' },
+          h('span', { className: 'wb-flow-num' }, `#${edge.id}`),
+          h('span', { className: 'wb-flow-event' }, eventLabel(t, edge.event)),
+          h('span', { className: 'wb-flow-states-inline' },
+            edge.from.length === 0
+              ? t('flowCreated')
+              : edge.from.map(id => h('span', { key: id, className: 'wb-pill', 'data-tone': stateTone(id) }, flowStateName(t, id)))),
+          h('span', { className: 'wb-flow-states-inline' },
+            h('span', { className: 'wb-pill', 'data-tone': stateTone(edge.to) }, flowStateName(t, edge.to))),
+          h('span', { className: 'wb-flow-muted' }, flowCond(t, edge.condition)))))
+    }
+    function flowEffectText(t, effect) {
+      const from = effect.from.length === 0 ? t('flowCreated') : effect.from.map(id => flowStateName(t, id)).join(' / ')
+      const aggregate = effect.aggregate === 'issue' ? t('flowAggIssue') : t('flowAggTask')
+      return `${aggregate}：${from} → ${flowStateName(t, effect.to)}`
+    }
+    function EventDefinitionTable({ t, events }) {
+      return h('div', { className: 'wb-flow-table wb-flow-event-table' },
+        h('div', { className: 'wb-flow-row wb-flow-mhead' },
+          h('span', null, t('flowEvent')),
+          h('span', null, t('flowMeaning')),
+          h('span', null, t('flowStateEffect')),
+          h('span', null, t('flowWake'))),
+        events.map(item => {
+          const note = flowOptional(t, 'flowWakeNote_', item.wakeNote)
+          return h('div', { key: item.type, className: 'wb-flow-row' },
+            h('span', { className: 'wb-flow-event' }, eventLabel(t, item.type)),
+            h('span', null, flowEventMeaning(t, item.type)),
+            h('span', { className: 'wb-flow-muted' },
+              item.effects.length === 0
+                ? t('flowNoStateChange')
+                : item.effects.map(effect => flowEffectText(t, effect)).join('；')),
+            h('span', { className: 'wb-flow-wake' },
+              flowWakeName(t, item.wake),
+              note === '' ? null : h('span', { className: 'wb-flow-muted' }, ` · ${note}`)))
+        }))
+    }
+    /** Events × (triggers + consumers): the whole relationship on one grid. */
+    function FlowMatrix({ t, data }) {
+      const columns = [
+        ...data.triggers.map(item => ({ id: item.id, group: 'trigger', name: flowShort(t, item.id), hint: flowTriggerHint(t, item.id) })),
+        ...data.consumers.map(item => ({ id: item.id, group: 'consumer', name: flowShort(t, item.id), hint: flowConsumerHint(t, item.id) })),
+      ]
+      return h('div', { className: 'wb-flow-matrix' },
+        h('div', { className: 'wb-flow-mrow wb-flow-mhead' },
+          h('span', { className: 'wb-flow-mevent' }, t('flowEvent')),
+          columns.map(column => h('span', {
+            key: column.id,
+            className: 'wb-flow-mcell',
+            title: column.hint,
+            'data-group': column.group,
+          }, column.name))),
+        data.events.map(item => h('div', { key: item.type, className: 'wb-flow-mrow' },
+          h('span', { className: 'wb-flow-mevent' }, eventLabel(t, item.type)),
+          columns.map(column => {
+            const on = column.group === 'trigger' ? item.producers.includes(column.id) : item.consumers.includes(column.id)
+            return h('span', {
+              key: column.id,
+              className: 'wb-flow-mcell',
+              title: column.hint,
+              'data-group': column.group,
+              'data-on': on ? 'true' : undefined,
+            }, on ? '●' : '·')
+          }))))
+    }
+    function FlowDefinitions({ t, title, items, nameOf, hintOf }) {
+      return h('div', { className: 'wb-flow-defs' },
+        h('h3', { className: 'wb-subhead' }, title),
+        items.map(item => h('div', { key: item.id, className: 'wb-flow-def' },
+          h('b', null, nameOf(t, item.id)),
+          h('span', { className: 'wb-flow-muted' }, hintOf(t, item.id)))))
+    }
+    function StateFlowBody({ t, data }) {
+      return h('div', { className: 'wb-flow-view' },
+        h('p', { className: 'wb-flow-counts' }, t('flowStateCounts')
+          .replace('{issue}', String(data.counts.issueStates))
+          .replace('{task}', String(data.counts.taskStates))
+          .replace('{moves}', String(data.transitions.issue.length + data.transitions.task.length))),
+        h('h3', { className: 'wb-subhead' }, t('flowIssueDiagram')),
+        IssueStateDiagram({ t, data }),
+        h('p', { className: 'wb-hint' }, t('flowStateDiagramHint')),
+        StateDefinitionTable({ t, states: data.states.issue }),
+        h('h3', { className: 'wb-subhead' }, t('flowIssueTransitions')),
+        FlowTransitions({ t, edges: data.transitions.issue, table: 'issue' }),
+        h('h3', { className: 'wb-subhead' }, t('flowTaskDiagram')),
+        TaskStateDiagram({ t, data }),
+        StateDefinitionTable({ t, states: data.states.task }),
+        FlowTransitions({ t, edges: data.transitions.task, table: 'task' }),
+        h('p', { className: 'wb-hint' }, t('flowTaskReserved')),
+        h('p', { className: 'wb-hint' }, t('flowPhaseHint')),
+        h('p', { className: 'wb-hint' }, t('flowAliasHint')),
+        h('p', { className: 'wb-hint' }, t('flowLegalHint')))
+    }
+    function EventFlowBody({ t, data }) {
+      return h('div', { className: 'wb-flow-view' },
+        h('p', { className: 'wb-flow-counts' }, t('flowEventCounts')
+          .replace('{events}', String(data.counts.events))
+          .replace('{triggers}', String(data.counts.triggers))
+          .replace('{consumers}', String(data.counts.consumers))),
+        h('h3', { className: 'wb-subhead' }, t('flowPipeline')),
+        EventPipelineDiagram({ t, data }),
+        h('p', { className: 'wb-hint' }, t('flowPipelineHint')),
+        h('h3', { className: 'wb-subhead' }, t('flowMatrix')),
+        FlowMatrix({ t, data }),
+        h('p', { className: 'wb-hint' }, t('flowMatrixHint')),
+        h('h3', { className: 'wb-subhead' }, t('flowEventDefinitions')),
+        EventDefinitionTable({ t, events: data.events }),
+        FlowDefinitions({ t, title: t('flowTriggers'), items: data.triggers, nameOf: flowTriggerName, hintOf: flowTriggerHint }),
+        FlowDefinitions({ t, title: t('flowConsumers'), items: data.consumers, nameOf: flowConsumerName, hintOf: flowConsumerHint }),
+        h('p', { className: 'wb-hint' }, t('flowInjectionHint')),
+        h('p', { className: 'wb-hint' }, t('flowProtocolHint')),
+        h('p', { className: 'wb-hint' }, t('flowReservedEventsHint')))
+    }
+    /**
+     * The relations tab: the state model and the event model, both read-only and
+     * both derived from the host's definitions rather than from the event log.
+     */
+    function FlowsBody({ t, state, onView }) {
+      const view = state.flowsView === 'event' ? 'event' : 'state'
+      const data = state.flows
+      return h('div', { className: 'wb-flows' },
+        h('div', { className: 'wb-events-bar' },
+          h('div', { className: 'wb-seg', role: 'group', 'aria-label': t('flowsTitle') },
+            [['state', t('flowViewState')], ['event', t('flowViewEvent')]].map(([key, label]) => h('button', {
+              key,
+              type: 'button',
+              className: 'wb-seg-item',
+              'data-on': view === key,
+              'aria-pressed': view === key,
+              onClick: () => onView(key),
+            }, label))),
+          h('span', { className: 'wb-evtotal' }, data === undefined || data.source !== 'project' ? t('flowSourceBuiltin') : t('flowSourceProject'))),
+        state.flowsError === undefined
+          ? null
+          : h('div', { className: 'wb-callout', 'data-tone': 'warn' }, h(Glyph, { name: 'alert', size: 14 }), h('span', null, state.flowsError)),
+        data === undefined
+          ? h('div', { className: 'wb-evempty' }, state.flowsBusy === true ? t('flowsLoading') : t('flowsEmpty'))
+          : view === 'event'
+            ? EventFlowBody({ t, data })
+            : StateFlowBody({ t, data }))
+    }
     /**
      * One text space for review notes and comments.
      *
@@ -3432,6 +3806,16 @@ window.__ModuleLoader__.load({
         if (state.eventsLoaded === true || state.eventsBusy === true) return
         void loadEvents(remote, t, { reset: true })
       }, [state.tab, state.eventsLoaded, state.eventsBusy, remote, t])
+
+      // The relations tab holds one derived snapshot per project; load it when
+      // the tab (or the project under it) changes, not on every render.
+      React.useEffect(() => {
+        if ((state.tab ?? 'req') !== 'flows') return
+        if (state.flowsBusy === true) return
+        const scope = state.project ?? ''
+        if (state.flowsProject === scope && (state.flows !== undefined || state.flowsError !== undefined)) return
+        void loadFlows(remote, t)
+      }, [state.tab, state.project, state.flows, state.flowsProject, state.flowsBusy, state.flowsError, remote, t])
 
       const openEvents = (options = {}) => {
         panel.set({ eventsLoaded: false })
@@ -3966,6 +4350,8 @@ window.__ModuleLoader__.load({
             })
             : (state.tab ?? 'req') === 'settings'
             ? h(SettingsBody, { t, state, remote })
+            : (state.tab ?? 'req') === 'flows'
+            ? h(FlowsBody, { t, state, onView: view => panel.set({ flowsView: view }) })
             : (state.tab ?? 'req') === 'roles'
             ? h('div', { className: 'wb-body' },
               h('div', { className: 'wb-list', style: listWidthStyle(state) },
@@ -4052,8 +4438,8 @@ window.__ModuleLoader__.load({
                             h('span', null, '·')),
                         h('span', null, relTime(issue.createdAt))),
                       h('div', { className: 'wb-title-row' },
-                        h('div', { className: 'wb-title' }, issue.title),
-                        h(IssueIdChip, { t, id: issue.id })),
+                        h(IssueIdChip, { t, id: issue.id }),
+                        h('div', { className: 'wb-title' }, issue.title)),
                       h('div', { className: 'wb-detail-meta' },
                         h('span', { className: 'wb-pill', 'data-tone': stateTone(issue.state), 'data-dot': true },
                           stateLabel(t, issue.state)),
@@ -4805,6 +5191,21 @@ window.__ModuleLoader__.load({
       EventRow,
       EventsBody,
       loadEvents,
+      /** Relations tab: the state/event model views, their diagrams and wording. */
+      FlowsBody,
+      StateFlowBody,
+      EventFlowBody,
+      FlowMatrix,
+      IssueStateDiagram,
+      EventPipelineDiagram,
+      loadFlows,
+      flowStateName,
+      flowStateMeaning,
+      flowEventMeaning,
+      flowTriggerName,
+      flowConsumerName,
+      flowCond,
+      flowWakeName,
       /** Why a requirement needs a human, or null (drives the "Needs me" chip). */
       needsMeReason,
       /** The shell's live pending interactions, joined to a requirement's session. */
