@@ -58,7 +58,7 @@
 ## 面板硬点（原 AGENTS.md，2026-11-27 移入）
 
 
-**改 `client.js` 的 UI 之前必读 [`docs/PANEL-CLIENT.md`](docs/PANEL-CLIENT.md)**：组件布局、CSS 类名、字号 token、持久化键、Markdown 渲染器、项目切换菜单、搜索与快捷键等完整约定都在那里（2026-11-21 从本文件移出，因为 AGENTS.md 超过宿主 65536 字节注入预算会被截断）。这里只留最容易踩死的硬点：
+**改 `client.js` 的 UI 之前必读 [`docs/PANEL-CLIENT.md`](PANEL-CLIENT.md)**：组件布局、CSS 类名、字号 token、持久化键、Markdown 渲染器、项目切换菜单、搜索与快捷键等完整约定都在那里（2026-11-21 从本文件移出，因为 AGENTS.md 超过宿主 65536 字节注入预算会被截断）。这里只留最容易踩死的硬点：
 
 - **整页走 `main` 槽**：`slots.register({ name: 'main', key: PANEL_ID })` + `sidebar.panellist` 同一 id；**不要注册 `sidebar` 本座**（会替换整个导航列），也不要拿 `shell.overlay` 装整页（用户明确否掉）。
 - **`layout` 是可选服务**：用 `scope.inject(['layout'], …)`，不进硬 `inject`；`remote.workbench` 只能在 `ctx.inject(['remote.workbench'], …)` 里读，且 `inject` 列表必须含 `remote`。
@@ -71,9 +71,9 @@
 - **`projectKey()` 顺序必须是 `workspaceId → workspacePath → id → path`**：先取 `path` 会让所有项目 chip 点不出内容。
 - **草稿清除必须显式**：空表单只跳过写入，绝不 `removeItem`（硬约束 19）。
 - **正文阅读态不要边框**：用户要求「像文档、不像输入框」；点开才切 `textarea`，`⌘/Ctrl+Enter` 保存。
-- **「事件」tab 列出总线历史，右上角的数字只是摘要**：`remote.listEvents(limit, workspace, before)`（`queries.js` 的 `listEvents`）按 seq 降序、`before` 游标分页，每行带 `by`/`byRole`/`project`/`decision`，面板按表格渲染（表头 + 每行 `<details>`，共用同一条 grid 模板，窄屏横向滚动）；项目归属只读发射时写的 `eventProject:<id>` meta，没记录就归 `(none)`。不要用 `busTail`（固定最近 200 条）替代，也不要按 partition 猜项目。细节见 [`docs/PANEL-CLIENT.md`](docs/PANEL-CLIENT.md)「事件 tab」。
+- **「事件」tab 列出总线历史，右上角的数字只是摘要**：`remote.listEvents(limit, workspace, before)`（`queries.js` 的 `listEvents`）按 seq 降序、`before` 游标分页，每行带 `by`/`byRole`/`project`/`decision`，面板按表格渲染（表头 + 每行 `<details>`，共用同一条 grid 模板，窄屏横向滚动）；项目归属只读发射时写的 `eventProject:<id>` meta，没记录就归 `(none)`。不要用 `busTail`（固定最近 200 条）替代，也不要按 partition 猜项目。细节见 [`docs/PANEL-CLIENT.md`](PANEL-CLIENT.md)「事件 tab」。
 - **文案走 `DICTS` en/zh 两套**，标签用 `tokenLabel(t, prefix, value)` 拼键，不要手写 `${prefix}${value}`（`L-target` 会错拼成 `levelL-target`）。
-- **「关系」tab 不能自己写死一套策略或状态机，也不能拿事件日志做统计**：视图数据全部来自宿主 `flows` RPC（`queries.flows` 只调用 `buildFlows`，不读 store）。状态含义、事件、触发器、消费方、设计迁移都定义在 `flows.js`；`flows.test.js` 逐条验证设计迁移合法且能被 `foldIssue`/`foldTask` 复现。两个前端视图（状态模型 / 事件模型）用固定 viewBox 的 SVG 画生命周期与事件全景，矩阵按「事件 × 触发器/消费方」渲染；窄屏横向滚动。旧宿主没有 `flows` 方法时显示「重启 DSH」，不要展示空态。详见 [`docs/FLOWS.md`](docs/FLOWS.md) 与 [`docs/PANEL-CLIENT.md`](docs/PANEL-CLIENT.md)「关系 tab」。
+- **「关系」tab 不能自己写死一套策略或状态机，也不能拿事件日志做统计**：视图数据全部来自宿主 `flows` RPC（`queries.flows` 只调用 `buildFlows`，不读 store）。状态含义、事件、触发器、消费方、设计迁移都定义在 `flows.js`；`flows.test.js` 逐条验证设计迁移合法且能被 `foldIssue`/`foldTask` 复现。两个前端视图（状态模型 / 事件模型）用固定 viewBox 的 SVG 画生命周期与事件全景，矩阵按「事件 × 触发器/消费方」渲染；窄屏横向滚动。旧宿主没有 `flows` 方法时显示「重启 DSH」，不要展示空态。详见 [`docs/FLOWS.md`](FLOWS.md) 与 [`docs/PANEL-CLIENT.md`](PANEL-CLIENT.md)「关系 tab」。
 - **待开始的 callout 先看 `issue.start`**：`listIssues()` 每行带 `start`（`queue.js` 的 `startStatus`，没有失败为 `null`），非空时用 `core.startRetryText(start, t)` 显示「上次启动失败（第 N 次）：错误 + 下次重试倒计时」，否则才回落到 `queueWaiting` / `queueHint`；只写「等待槽位」会让写错的预设看起来像正常排队。
 
 ## 面板入口与诊断（原 AGENTS.md，2026-11-27 移入）
