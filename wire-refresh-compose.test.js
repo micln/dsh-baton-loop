@@ -143,12 +143,12 @@ test('the compose picker maps its three choices onto assignee plus autoAssign', 
   const t = value => value
   client.core.panel.set({ project: '', issueId: null })
   await client.core.submitCompose(remote, t, { newTitle: 'parked', newBody: 'b', newWorkspace: '', newAssignee: NO_ASSIGNEE, roles: [] }, false)
-  assert.deepEqual(calls[0], ['parked', 'b', '', '', false])
+  assert.deepEqual(calls[0], ['parked', 'b', '', '', false, ''])
   assert.equal(client.core.panel.get().notice, 'createdHeld')
 
   // A named role still travels as the assignee and never turns auto-assignment off.
   await client.core.submitCompose(remote, t, { newTitle: 'named', newBody: '', newWorkspace: '', newAssignee: 'steward', roles: [{ id: 'steward', name: 'Steward' }] }, false)
-  assert.deepEqual(calls[1], ['named', '', '', 'steward', true])
+  assert.deepEqual(calls[1], ['named', '', '', 'steward', true, ''])
   assert.equal(client.core.panel.get().notice.replace('{role}', 'Steward'), 'createdAssigned')
 })
 
@@ -182,7 +182,7 @@ test('a client newer than the host still creates requirements', async () => {
   // Automatic assignment means the same thing on both builds, so the refused call
   // is repeated with the four-argument signature the old host declares.
   await client.core.submitCompose(old, t, { newTitle: 'automatic', newBody: '', newWorkspace: '', newAssignee: '', roles: [] }, false)
-  assert.deepEqual(calls[0], ['automatic', '', '', '', true])
+  assert.deepEqual(calls[0], ['automatic', '', '', '', true, ''])
   assert.deepEqual(calls[1], ['automatic', '', '', ''])
   assert.equal(panel.get().notice, 'createdNotice')
   assert.equal(panel.get().error, undefined)
@@ -199,7 +199,7 @@ test('a client newer than the host still creates requirements', async () => {
   const before = calls.length
   await client.core.submitCompose(old, t, { newTitle: 'parked', newBody: '', newWorkspace: '', newAssignee: NO_ASSIGNEE, roles: [] }, false)
   assert.equal(calls.length, before + 1, 'only the refused five-argument call ran')
-  assert.deepEqual(calls[before], ['parked', '', '', '', false])
+  assert.deepEqual(calls[before], ['parked', '', '', '', false, ''])
   assert.equal(panel.get().error, 'composeHeldNeedsRestart')
   assert.equal(panel.get().busy, false)
 })

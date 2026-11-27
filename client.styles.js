@@ -170,6 +170,25 @@ window.__ModuleLoader__.load({
 .wb-issue-edit-foot{display:flex;align-items:center;gap:8px;margin:0 0 14px}
 .wb-issue-edit-hint{margin-left:auto;color:${MUTED};font-size:var(--wb-meta);line-height:var(--wb-meta-lh)}
 .wb-issue-edit-error{margin:0 0 10px;color:var(--dsw-alias-state-error-primary,#dc2626);font-size:var(--wb-meta);line-height:var(--wb-meta-lh)}
+.wb-criteria{margin:0 0 14px;max-width:820px}
+.wb-criteria-head{display:flex;align-items:center;gap:8px;justify-content:space-between;min-width:0}
+.wb-criteria-head .wb-section-title{margin:0 0 6px}
+.wb-criteria-list{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-direction:column;gap:4px}
+.wb-criteria-row{display:flex;align-items:flex-start;gap:8px;padding:6px 9px;border:1px solid ${BORDER};border-radius:8px;background:${SURFACE};font-size:var(--wb-ui);line-height:var(--wb-ui-lh);color:${TEXT};min-width:0}
+.wb-criteria-row[data-status=fail]{border-color:rgba(229,83,75,.35)}
+.wb-criteria-row[data-status=missing]{border-color:rgba(210,153,34,.35)}
+.wb-criteria-text{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
+.wb-criteria-cmd{display:block;margin-top:2px;color:${MUTED};font-family:var(--ds-font-family-code,ui-monospace,SFMono-Regular,Menlo,monospace);font-size:var(--wb-meta);line-height:var(--wb-meta-lh);overflow-wrap:anywhere}
+.wb-criteria-kind{flex:none;color:${MUTED};font-size:var(--wb-meta);line-height:var(--wb-meta-lh);white-space:nowrap}
+.wb-criteria-status{flex:none;font-size:var(--wb-meta);line-height:var(--wb-meta-lh);font-weight:600;white-space:nowrap}
+.wb-criteria-status[data-status=pass]{color:var(--dsw-alias-state-success-primary,#16a34a)}
+.wb-criteria-status[data-status=fail]{color:var(--dsw-alias-state-error-primary,#dc2626)}
+.wb-criteria-status[data-status=missing]{color:var(--dsw-alias-state-warn-primary,#b45309)}
+.wb-criteria-status[data-status=manual]{color:${MUTED}}
+.wb-criteria-list[data-dense=true]{gap:3px}
+.wb-criteria-list[data-dense=true] .wb-criteria-row{padding:4px 7px}
+.wb-review-criteria{margin:0 0 1px}
+.wb-review-criteria .wb-criteria-list{margin-top:0}
 .wb-md{font-size:var(--dsh-content-font-size,14px);line-height:calc(24px + var(--dsh-content-font-delta,0px));overflow-wrap:anywhere;color:${TEXT}}
 .wb-md>:first-child{margin-top:0}
 .wb-md>:last-child{margin-bottom:0}

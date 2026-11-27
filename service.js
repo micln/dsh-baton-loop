@@ -222,16 +222,22 @@ export async function loadWorkbenchService(api) {
       return api.addComment({ issueId, body: body.trim(), actor: api.humanActor })
     }
 
-    /** Human edit of a requirement's own text and criteria; an empty title keeps the current one. */
-    async updateIssue(issueId, title, body, criteria) {
+    /** Human edit of a requirement's own text; an empty title keeps the current one. */
+    async updateIssue(issueId, title, body) {
       if (typeof body !== 'string') throw new Error('issue body is required')
+      return api.updateIssue({ issueId, title: typeof title === 'string' ? title : '', body })
+    }
+
+    /**
+     * Replace acceptance criteria from the panel.
+     *
+     * Separate from `updateIssue` on purpose: the board read truncates the body,
+     * so a criteria edit that resent it would shorten a long requirement.
+     */
+    async setCriteria(issueId, criteria) {
       const parsed = parseCriteriaJson(criteria)
-      return api.updateIssue({
-        issueId,
-        title: typeof title === 'string' ? title : '',
-        body,
-        ...(parsed === undefined ? {} : { criteria: parsed }),
-      })
+      if (parsed === undefined) throw new Error('criteria are required')
+      return api.updateIssue({ issueId, title: '', criteria: parsed })
     }
 
     /** Dispatch a task from the panel. */

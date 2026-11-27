@@ -11,6 +11,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 
 | 文件 | 内容 |
 |---|---|
+| [`docs/HANDOFF-2026-11-27-p0.md`](docs/HANDOFF-2026-11-27-p0.md) | P0 落地：验收标准/证据、独立验收、任务预算；合并注意、未做项与维护提示 |
 | [`docs/HANDOFF-2026-11-21-file-size-split.md`](docs/HANDOFF-2026-11-21-file-size-split.md) | 最新：单文件行数限制、测试文件与 `index.js` 拆分结果；**跟进记录**（2026-11-22）：chunk 热更新实测结论（逻辑块不拆）、纯数据块拆到 `client.dicts.js`/`client.styles.js`（4792 行）、`AGENTS.md` 瘦身、git 基线、`dispatch`/`pump` 不抽的理由 |
 | [`docs/HANDOFF-2026-11-21-project-storage.md`](docs/HANDOFF-2026-11-21-project-storage.md) | 项目存储交接（§3–§5 的“尚未迁移/不可默认启动”已过时：见上文「存储位置与改名」的 2026-11-21 迁移与默认启动说明）：项目级存储需求、方案、未完成代码、迁移阻点及验证状态 |
 | [`docs/HANDOFF-2026-11-21.md`](docs/HANDOFF-2026-11-21.md) | 较早的插件开发和历史验证记录；与最新交接冲突时以后者为准 |
@@ -21,6 +22,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 |---|---|
 | [`docs/PANEL-CLIENT.md`](docs/PANEL-CLIENT.md) | 面板（`client.js`）的结构与 UI 约定：布局、CSS 类、字号 token、持久化键、Markdown 渲染器、项目切换、搜索与快捷键。改 UI 前必读 |
 | [`docs/VALIDATION.md`](docs/VALIDATION.md) | 验证状态与证据（真实宿主冒烟、真实模型端到端、三态建需求、重启按钮）；结论按日期看，未验证项在文末 |
+| [`docs/P0-SPEC.md`](docs/P0-SPEC.md) | P0 冻结契约：验收标准/证据/独立验收/任务预算的数据形状与门禁规则（2026-11-27） |
 
 规则：交接文档一律放本目录 `docs/`，命名 `HANDOFF-<YYYY-MM-DD>.md`，并在上表加一行索引；**不要写进 `/tmp`**（下次找不到）。进度类和一次性结论写这里，稳定约定写下面的「硬约束」与「需求旅程」。**本文件必须留在 65536 字节以内**：它是每次会话的注入预算，超了尾部会被静默截断（2026-11-21 实测 68345 字节被截到 65135，`命令` 之后的章节全丢）。体积大的专题拆到 `docs/` 并在上面两张表建索引。
 
@@ -104,6 +106,15 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 
 25. **Remote 方法返回的对象里不许有未 await 的 Promise**（网关只解顶层，其余序列化成 `{}`）：`closeIssue` 曾因此让「结束需求」后列表行不消失（面板在 `.baton/issues/<id>.json` 落盘前重扫）；照 `unblockIssue` 写，`service.test.js` 钉死。
 26. **启动失败不能每轮重建会话。** `pumpQueues()` 曾无条件 `await startIssue()`：一次 pump 的多个 pass（`PUMP_PASSES`）加每 30s 心跳都重试，预设写错时每一轮都「建会话→挂预设失败→回滚 dispose」，工作区与日志被刷满，而用户只看到一行全局错误（2026-11-22 issue-9c19bd3c 记录）。规则：失败写 `meta/start:<id>`（attempts/nextStartAt），重试有指数退避，预算用尽自动 blocked 并写明原因；`attempted` 集合必须在 `pump()` 里创建并传给每个 pass，别用默认参数（每个调用点会各拿一个空 Set）。`plugin-start-retry.test.js` 钉死。
+## 验收证据与独立验收（2026-11-27）
+
+- `issue.criteria` = `[{id,text,command?}]`，`issue.evidence` = 提交时的证据；解析与门禁在 `issue.js` 的 `parseCriteria` / `parseEvidence` / `acceptanceGaps`。
+- `wb_issue_submit` 在 emit **之前**校验：带 command 的断言必须有 `exitCode === 0` 的证据，人工断言必须有 `verdict`；不通过就抛错、不写事件。`reviewIssue(accept)` 用同一份 `acceptanceGaps` 复核；`override` 只走面板 RPC，**不要**给 agent 工具加。
+- 自验收拦截在 `commands-api.reviewIssue`：`bySessionId` 等于 `issue.leadSessionId` 或 `issue.submittedBy` 时拒绝 accept。`acceptedIndependently` / `acceptanceOverride` 由 `issue.reviewed` 折叠。
+- `issue.updated` 带 `criteria` 会清空 `evidence`；`awaiting_acceptance` 阶段禁止改断言。
+- 断言编辑走独立 RPC `setCriteria`，**不要**复用 `updateIssue`：`issueView` 把 body 截到 2000 字符，复用会把长正文写短。
+- 任务侧预算：`config.maxTaskAttempts`（默认 3，1–20，**只在 profile**，不进设置页），达上限发 `task.failed` + 所属需求 `issue.blocked`；静默时段不消耗次数（`liveness.js` 的 `stopTask`）。
+
 ## 会话结束后的存活检测（liveness）
 
 - `in_progress` 只是工作流状态（占一个并发槽），**不代表会话还活着**。会话跑完/崩掉后必须有人检查，否则需求永远「进行中」且槽位永不释放（用户 2026-11-21 报的「假进行中」）。

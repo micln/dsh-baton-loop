@@ -350,10 +350,18 @@ window.__ModuleLoader__.load({
         arg('issueId', STRING, 'Issue id.'),
         arg('title', STRING, 'New title, or an empty string to keep it.'),
         arg('body', STRING, 'New body text.'),
-        arg('criteria', STRING, '验收标准 JSON 数组；空串表示不变。'),
       ],
       result: RECORD,
     },
+      {
+        method: 'setCriteria',
+        description: 'Replace a requirement\'s acceptance criteria; separate from the body so an edit cannot truncate it.',
+        params: [
+          arg('issueId', STRING, 'Issue id.'),
+          arg('criteria', STRING, 'Acceptance criteria as a JSON array ([{text, command?}]); an empty array clears them.'),
+        ],
+        result: RECORD,
+      },
       {
         method: 'dispatchTask',
         description: 'Dispatch a task; an empty issueId dispatches outside any issue.',
@@ -829,7 +837,16 @@ window.__ModuleLoader__.load({
      * before writing anything, so a three-argument retry is safe. */
     function staleCriteriaSignature(error) {
       const text = messageOf(error)
-      return text.includes('arguments-invalid') && text.includes('criteria')
+      if (!text.includes('criteria') && !text.includes('setCriteria')) return false
+      // A host from before `setCriteria` has no such method at all; one from the
+      // first draft has it with a different arity. Both mean "restart the host".
+      return /(arguments-invalid|invocation-unavailable|unknown|not found|not a function|unrecognized|descriptor)/i.test(text)
+    }
+
+    /** Same check for `reviewIssue`'s new `override` argument. */
+    function staleOverrideSignature(error) {
+      const text = messageOf(error)
+      return text.includes('arguments-invalid') && text.includes('override')
     }
 
     /** Limits shared by the panel's criteria text and the host's parser. */
@@ -912,19 +929,22 @@ window.__ModuleLoader__.load({
     }
 
     function readCompose(storage) {
+      const empty = { composing: false, title: '', body: '', workspace: '', assignee: '', criteria: '' }
       try {
-        if (storage === undefined || storage === null) return { composing: false, title: '', body: '', workspace: '', assignee: '' }
+        if (storage === undefined || storage === null) return empty
         const parsed = JSON.parse(storage.getItem(COMPOSE_KEY) ?? '{}')
-        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return { composing: false, title: '', body: '', workspace: '', assignee: '' }
+        if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return empty
         return {
           composing: parsed.composing === true,
           title: textOf(parsed.title),
           body: textOf(parsed.body),
           workspace: textOf(parsed.workspace),
           assignee: textOf(parsed.assignee),
+          // A draft stored before criteria existed simply has none.
+          criteria: textOf(parsed.criteria),
         }
       } catch {
-        return { composing: false, title: '', body: '', workspace: '', assignee: '' }
+        return empty
       }
     }
 
@@ -943,9 +963,10 @@ window.__ModuleLoader__.load({
         const body = textOf(state?.newBody)
         const workspace = textOf(state?.newWorkspace)
         const assignee = textOf(state?.newAssignee)
+        const criteria = textOf(state?.newCriteria)
         const composing = state?.composing === true
-        if (!composing && title === '' && body === '') return
-        storage.setItem(COMPOSE_KEY, JSON.stringify({ composing, title, body, workspace, assignee }))
+        if (!composing && title === '' && body === '' && criteria === '') return
+        storage.setItem(COMPOSE_KEY, JSON.stringify({ composing, title, body, workspace, assignee, criteria }))
       } catch {}
     }
 
@@ -1357,13 +1378,14 @@ window.__ModuleLoader__.load({
         textOf(next?.newBody),
         textOf(next?.newWorkspace),
         textOf(next?.newAssignee),
+        textOf(next?.newCriteria),
         typeof next?.issueId === 'string' && next.issueId !== '' ? next.issueId : null,
         tabOf(next?.tab),
         next?.roleDraft ?? null,
       ])
     }
     function persistDraftState(next, storage = panelStorage(), previous = {}) {
-      const compose = value => JSON.stringify([value?.composing, value?.newTitle, value?.newBody, value?.newWorkspace, value?.newAssignee])
+      const compose = value => JSON.stringify([value?.composing, value?.newTitle, value?.newBody, value?.newWorkspace, value?.newAssignee, value?.newCriteria])
       const selection = value => JSON.stringify([value?.issueId, value?.tab])
       if (compose(next) !== compose(previous)) persistCompose(storage, next)
       if (selection(next) !== selection(previous)) persistSelection(storage, next)
@@ -1434,6 +1456,7 @@ window.__ModuleLoader__.load({
       newBody: restoreCompose.body,
       newWorkspace: restoreCompose.workspace,
       newAssignee: restoreCompose.assignee,
+      newCriteria: restoreCompose.criteria,
       listWidth: readListWidth(),
       recentProjects: readRecentProjects(panelStorage()),
       project: readProject(panelStorage()),
@@ -2513,6 +2536,10 @@ window.__ModuleLoader__.load({
       // into "who follows up" and "may automatic assignment claim it".
       const { assignee, autoAssign } = composeAssignment(state.newAssignee)
       const picked = assignee === '' ? undefined : (state.roles ?? []).find(item => item.id === assignee)
+      // Empty text means "no criteria": the host treats an empty string as absent,
+      // so a five-argument host can still be retried without losing anything.
+      const criteria = parseCriteriaText(state.newCriteria)
+      const criteriaJson = criteria.length === 0 ? '' : JSON.stringify(criteria)
       if (title === '' || (needsWorkspace && state.newWorkspace === '')) return
       const selection = panel.get().issueId
       const project = panel.get().project
@@ -2522,19 +2549,27 @@ window.__ModuleLoader__.load({
       try {
         let created
         try {
-          created = await callRpc(remote.createIssue(title, state.newBody, state.newWorkspace ?? '', assignee, autoAssign))
+          created = await callRpc(remote.createIssue(title, state.newBody, state.newWorkspace ?? '', assignee, autoAssign, criteriaJson))
         } catch (error) {
-          // A host that has not reloaded `wire.js` yet takes four arguments.
+          // A host that has not reloaded `wire.js` yet declares fewer arguments.
           // "Automatic assignment" and a named role mean exactly the same thing
           // there, so they degrade; "no agent" has no four-argument spelling, and
           // quietly turning it into automatic assignment would ignore what the
-          // human picked.
-          if (!staleCreateSignature(error)) throw error
-          if (!autoAssign) {
+          // human picked. Criteria have no old spelling at all: dropping them
+          // would file a requirement nobody can verify, so hold instead.
+          const stale = staleCreateSignature(error) || staleCriteriaSignature(error)
+          if (!stale) throw error
+          // A host that started before `autoAssign` also cannot express "no bot";
+          // one from before `criteria` still can, so only the former holds.
+          const lacksAutoAssign = messageOf(error).includes('autoAssign')
+          if (criteriaJson !== '' || (lacksAutoAssign && !autoAssign)) {
             panel.set({ busy: false, error: t('composeHeldNeedsRestart') })
             return
           }
-          created = await callRpc(remote.createIssue(title, state.newBody, state.newWorkspace ?? '', assignee))
+          // Retry with the signature this host actually has: four arguments
+          // without `autoAssign`, five with it.
+          const legacy = lacksAutoAssign ? [assignee] : [assignee, autoAssign]
+          created = await callRpc(remote.createIssue(title, state.newBody, state.newWorkspace ?? '', ...legacy))
         }
         persistCompose(panelStorage(), undefined, true)
         panel.set({
@@ -2542,6 +2577,7 @@ window.__ModuleLoader__.load({
           newTitle: '',
           newBody: '',
           newAssignee: '',
+          newCriteria: '',
           busy: false,
           notice: assignee === ''
             ? (autoAssign ? t('createdNotice') : t('createdHeld'))
@@ -2567,7 +2603,7 @@ window.__ModuleLoader__.load({
       const needsWorkspace = options.length > 0
       const close = () => {
         persistCompose(panelStorage(), panel.get(), true)
-        panel.set({ composing: false, newTitle: '', newBody: '', newAssignee: '' })
+        panel.set({ composing: false, newTitle: '', newBody: '', newAssignee: '', newCriteria: '' })
       }
       // The drawer is dismissed like every other overlay in the shell: Escape or
       // a click on the backdrop. It never pushes the two columns around.
@@ -2621,6 +2657,14 @@ window.__ModuleLoader__.load({
             value: state.newBody,
             placeholder: t('composeBodyPlaceholder'),
             onChange: event => panel.set({ newBody: event.target.value }),
+          })),
+        h('label', { className: 'wb-field' },
+          h('span', null, t('composeFieldCriteria')),
+          h('textarea', {
+            rows: 3,
+            value: state.newCriteria ?? '',
+            placeholder: t('composeCriteriaPlaceholder'),
+            onChange: event => panel.set({ newCriteria: event.target.value }),
           })),
         h('label', { className: 'wb-field' },
           h('span', null, t(needsWorkspace ? 'composeFieldWorkspace' : 'composeFieldWorkspaceOptional')),
@@ -3436,6 +3480,92 @@ window.__ModuleLoader__.load({
           : null)
     }
 
+    /** Human-readable conclusion for one `criteriaState` row. */
+    function criteriaStatusText(t, status) {
+      if (status === 'pass') return t('criteriaPassed')
+      if (status === 'fail') return t('criteriaFailed')
+      if (status === 'missing') return t('criteriaMissing')
+      return t('criteriaWaiting')
+    }
+
+    /** Acceptance criteria rows, shared by the detail pane and the review card. */
+    function CriteriaRows({ t, rows, dense }) {
+      if (!Array.isArray(rows) || rows.length === 0) return null
+      return h('ul', { className: 'wb-criteria-list', 'data-dense': dense === true ? 'true' : undefined },
+        rows.map(row => h('li', { key: row.id, className: 'wb-criteria-row', 'data-status': row.status },
+          h('span', { className: 'wb-criteria-text' },
+            row.text,
+            row.command === '' ? null : h('code', { className: 'wb-criteria-cmd' }, row.command)),
+          h('span', { className: 'wb-criteria-kind' }, row.command === '' ? t('criteriaManual') : t('criteriaAuto')),
+          h('span', { className: 'wb-criteria-status', 'data-status': row.status }, criteriaStatusText(t, row.status)))))
+    }
+
+    /**
+     * The issue's acceptance criteria: read as a checklist, edit as the same
+     * `text :: command` lines the compose drawer uses. Frozen while the host
+     * waits for a verdict; a stale host keeps the draft instead of losing it.
+     */
+    function CriteriaSection({ t, issue, canEdit, frozen, onSave }) {
+      const rows = criteriaState(issue)
+      const [draft, setDraft] = React.useState(null)
+      const [error, setError] = React.useState(null)
+      const [saving, setSaving] = React.useState(false)
+      const save = async () => {
+        if (draft === null || saving) return
+        setSaving(true)
+        setError(null)
+        try {
+          await onSave(draft)
+          setDraft(null)
+        } catch (failure) {
+          setError(staleCriteriaSignature(failure) ? t('criteriaRestart') : `${t('failed')}: ${messageOf(failure)}`)
+        } finally {
+          setSaving(false)
+        }
+      }
+      const head = h('div', { className: 'wb-criteria-head' },
+        h('h3', { className: 'wb-section-title' },
+          h(Glyph, { name: 'check', size: 12 }),
+          t('criteria'),
+          h('span', { className: 'wb-devtag' }, String(rows.length))),
+        canEdit
+          ? h('button', {
+            type: 'button',
+            className: 'wb-btn',
+            'data-tone': 'muted',
+            disabled: saving,
+            onClick: () => { setError(null); setDraft(criteriaText(issue.criteria)) },
+          }, t('criteriaEdit'))
+          : null)
+      if (draft === null) {
+        return h('section', { className: 'wb-criteria' },
+          head,
+          frozen ? h('p', { className: 'wb-hint' }, t('criteriaFrozen')) : null,
+          rows.length === 0 ? h('p', { className: 'wb-hint' }, t('criteriaEmpty')) : h(CriteriaRows, { t, rows }))
+      }
+      return h('section', { className: 'wb-criteria' },
+        head,
+        h('textarea', {
+          className: 'wb-issue-edit',
+          rows: 3,
+          autoFocus: true,
+          spellCheck: false,
+          value: draft,
+          placeholder: t('composeCriteriaPlaceholder'),
+          onChange: event => setDraft(event.target.value),
+          onKeyDown: event => {
+            if (event.nativeEvent?.isComposing === true) return
+            if (event.key === 'Escape') { setDraft(null); setError(null) }
+            else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) { event.preventDefault(); void save() }
+          },
+        }),
+        error === null ? null : h('p', { className: 'wb-issue-edit-error' }, error),
+        h('div', { className: 'wb-issue-edit-foot' },
+          h('button', { type: 'button', className: 'wb-btn', 'data-primary': true, disabled: saving, onClick: () => { void save() } }, t('criteriaSave')),
+          h('button', { type: 'button', className: 'wb-btn', 'data-tone': 'muted', disabled: saving, onClick: () => { setDraft(null); setError(null) } }, t('criteriaCancel')),
+          h('span', { className: 'wb-issue-edit-hint' }, t('bodyEditKeys'))))
+    }
+
     /**
      * The requirement's text: a document to read, a textarea to edit.
      * A click on the prose starts the edit; a click on a link still follows it.
@@ -3559,6 +3689,19 @@ window.__ModuleLoader__.load({
         await refreshSelectedIssue(remote, t, state.issueId)
       }
 
+      /**
+       * Save the detail pane's acceptance criteria; empty text clears them.
+       *
+       * A dedicated RPC instead of `updateIssue`: the board read truncates the
+       * body, so resending it from here would silently shorten long requirements.
+       */
+      const saveCriteria = async text => {
+        const current = panel.get()
+        if (current.issueId === null) return
+        await callRpc(remote.setCriteria(current.issueId, JSON.stringify(parseCriteriaText(text))))
+        await refreshSelectedIssue(remote, t, current.issueId)
+      }
+
       const copyPrompt = async () => {
         const ok = await copyText(t('emptyPrompt'))
         panel.set({ copied: ok })
@@ -3579,12 +3722,21 @@ window.__ModuleLoader__.load({
         }
       }
 
-      /** Human verdict: accept finishes it, reject reopens the work with the note. */
-      const review = async verdict => {
+      /** Human verdict: accept finishes it, reject reopens the work with the note.
+       * `override` skips the host's evidence gate (the panel's "accept anyway"). */
+      const review = async (verdict, override) => {
         if (state.issueId === null) return
+        const note = draftEntry(state.issueId).r.trim()
         panel.set({ busy: true, error: undefined })
         try {
-          await callRpc(remote.reviewIssue(state.issueId, verdict, draftEntry(state.issueId).r.trim()))
+          try {
+            await callRpc(remote.reviewIssue(state.issueId, verdict, note, override === true))
+          } catch (error) {
+            // A host that predates the override argument still takes three.
+            if (!staleOverrideSignature(error)) throw error
+            await callRpc(remote.reviewIssue(state.issueId, verdict, note))
+            panel.set({ notice: t('overrideNeedsRestart') })
+          }
           panel.set({ busy: false })
           clearDraft(state.issueId, 'r')
           await refreshSelectedIssue(remote, t, state.issueId)
@@ -3688,10 +3840,17 @@ window.__ModuleLoader__.load({
       /** Inbox shortcut: accept without a note; a rejection still needs words. */
       async function acceptFromRow(issueId) {
         panel.set({ busy: true, error: undefined, notice: undefined })
+        let legacy = false
         try {
-          await callRpc(remote.reviewIssue(issueId, 'accept', ''))
+          try {
+            await callRpc(remote.reviewIssue(issueId, 'accept', '', false))
+          } catch (error) {
+            if (!staleOverrideSignature(error)) throw error
+            await callRpc(remote.reviewIssue(issueId, 'accept', ''))
+            legacy = true
+          }
           await refresh(remote, t)
-          panel.set({ busy: false, notice: t('acceptNotice') })
+          panel.set({ busy: false, notice: legacy ? t('overrideNeedsRestart') : t('acceptNotice') })
         } catch (error) {
           panel.set({ busy: false, error: `${t('failed')}: ${messageOf(error)}` })
         }
@@ -3861,6 +4020,31 @@ window.__ModuleLoader__.load({
             .concat(state.roles.map(role => h('option', { key: role.id, value: role.id }, roleOptionLabel(role))))))
         : null
 
+      // The review card shows the same checklist the detail pane does; a single
+      // non-passing row disables plain acceptance, and "accept anyway" records
+      // the human override on the host.
+      const reviewRows = issue === undefined ? [] : criteriaState(issue)
+      const reviewBlocked = reviewRows.some(row => row.status !== 'pass')
+      const reviewActions = issue === undefined ? [] : reviewButtons(draftEntry(issue.id).r).map(key => h('button', {
+        key,
+        type: 'button',
+        className: 'wb-btn',
+        'data-primary': key === 'accept' ? true : undefined,
+        disabled: state.busy || (key === 'accept' && reviewBlocked),
+        title: key === 'accept' && reviewBlocked ? t('criteriaAcceptBlocked') : undefined,
+        onClick: () => { void review(key) },
+      }, t(key === 'accept' ? 'accept' : 'reject')))
+      if (reviewBlocked) {
+        reviewActions.push(h('button', {
+          key: 'accept-anyway',
+          type: 'button',
+          className: 'wb-btn',
+          'data-tone': 'muted',
+          disabled: state.busy,
+          onClick: () => { void review('accept', true) },
+        }, t('acceptAnyway')))
+      }
+
       // Verification is the one action that has to be impossible to miss, and it
       // belongs next to the reply box: accept or send back, with the note.
       const reviewCard = issue !== undefined && issue.state === 'awaiting_acceptance'
@@ -3869,6 +4053,9 @@ window.__ModuleLoader__.load({
             h(Glyph, { name: 'alert', size: 13 }),
             h('span', null, t('review')),
             h('span', { className: 'wb-review-need' }, t('reviewNeedsYou'))),
+          reviewRows.length === 0
+            ? null
+            : h('div', { className: 'wb-review-criteria' }, h(CriteriaRows, { t, rows: reviewRows, dense: true })),
           h(Composer, {
             value: draftEntry(issue.id).r,
             tone: 'review',
@@ -3888,14 +4075,7 @@ window.__ModuleLoader__.load({
             // Rejection always carries a note, so its button appears with the
             // first character typed (user request: one click to accept, one
             // click to send back once you have explained why).
-            actions: reviewButtons(draftEntry(issue.id).r).map(key => h('button', {
-              key,
-              type: 'button',
-              className: 'wb-btn',
-              'data-primary': key === 'accept' ? true : undefined,
-              disabled: state.busy,
-              onClick: () => { void review(key) },
-            }, t(key === 'accept' ? 'accept' : 'reject'))),
+            actions: reviewActions,
           }))
         : null
 
@@ -3941,6 +4121,7 @@ window.__ModuleLoader__.load({
               // Every compose starts from "no explicit agent" so a previous pick
               // cannot silently apply to the next requirement.
               newAssignee: '',
+              newCriteria: '',
               // Start from the project the board is filtered to, otherwise the
               // first registered workspace, so the usual case needs no extra click.
               newWorkspace: (state.project ?? '') !== ''
@@ -4200,6 +4381,17 @@ window.__ModuleLoader__.load({
                         canEdit: issue.state !== 'closed' && !state.busy,
                         onSave: text => saveBody(text),
                       }),
+                      (Array.isArray(issue.criteria) && issue.criteria.length > 0)
+                        || issue.state === 'in_progress' || issue.state === 'pool' || issue.state === 'ready'
+                        ? h(CriteriaSection, {
+                          key: issue.id,
+                          t,
+                          issue,
+                          canEdit: issue.state !== 'awaiting_acceptance' && issue.state !== 'closed' && !state.busy,
+                          frozen: issue.state === 'awaiting_acceptance',
+                          onSave: text => saveCriteria(text),
+                        })
+                        : null,
                       blockedCallout,
                       decisionCallout,
                       heldCallout,
@@ -4822,6 +5014,7 @@ window.__ModuleLoader__.load({
       staleCreateSignature,
       staleUpdateSignature,
       staleCriteriaSignature,
+      staleOverrideSignature,
       /** Acceptance criteria: panel text both ways plus per-criterion state. */
       criteriaText,
       parseCriteriaText,

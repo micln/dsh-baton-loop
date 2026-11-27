@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { WORKBENCH_INVOCATIONS, WORKBENCH_SPEC } from './wire.js'
-import { client } from './wire-fixture.js'
+import { client, memoryStorage } from './wire-fixture.js'
 
 const core = client.core
 
@@ -18,16 +18,17 @@ test('the criteria contract mirror still matches the host spec', () => {
 
 test('the criteria parameters are declared last, in wire order', () => {
   assert.deepEqual(paramsOf('createIssue').map(item => item.name), ['title', 'body', 'workspace', 'assignee', 'autoAssign', 'criteria'])
-  assert.deepEqual(paramsOf('updateIssue').map(item => item.name), ['issueId', 'title', 'body', 'criteria'])
+  assert.deepEqual(paramsOf('updateIssue').map(item => item.name), ['issueId', 'title', 'body'])
+  assert.deepEqual(paramsOf('setCriteria').map(item => item.name), ['issueId', 'criteria'])
   assert.deepEqual(paramsOf('reviewIssue').map(item => item.name), ['issueId', 'verdict', 'body', 'override'])
   const create = paramsOf('createIssue').at(-1)
-  const update = paramsOf('updateIssue').at(-1)
+  const criteria = paramsOf('setCriteria').at(-1)
   const review = paramsOf('reviewIssue').at(-1)
   assert.deepEqual(create.schema, { type: 'string' })
-  assert.deepEqual(update.schema, { type: 'string' })
+  assert.deepEqual(criteria.schema, { type: 'string' })
   assert.deepEqual(review.schema, { type: 'boolean' })
   assert.match(create.description, /criteria|验收标准/)
-  assert.match(update.description, /criteria|验收标准/)
+  assert.match(criteria.description, /criteria|验收标准/)
   assert.match(review.description, /override|跳过/)
 })
 
@@ -112,4 +113,65 @@ test('staleCriteriaSignature only treats an arguments-invalid criteria rejection
   assert.equal(core.staleCriteriaSignature(new Error('gateway/arguments-invalid: unexpected "autoAssign"')), false)
   assert.equal(core.staleCriteriaSignature(new Error('cannot submit: criteria needs evidence')), false)
   assert.equal(core.staleCriteriaSignature(undefined), false)
+})
+
+test('the compose draft keeps criteria across a reload and tolerates old drafts', () => {
+  const storage = memoryStorage()
+  core.persistCompose(storage, {
+    composing: true, newTitle: 't', newBody: 'b', newWorkspace: '', newAssignee: '', newCriteria: '构建 :: npm test',
+  })
+  assert.equal(core.readCompose(storage).criteria, '构建 :: npm test')
+  core.persistCompose(storage, { composing: false, newTitle: '', newBody: '' })
+  assert.equal(core.readCompose(storage).criteria, '构建 :: npm test', 'a stale empty form never erases the criteria draft')
+  storage.setItem(core.COMPOSE_KEY, JSON.stringify({ composing: true, title: 'old', body: '' }))
+  assert.equal(core.readCompose(storage).criteria, '', 'a draft written before criteria existed has none')
+})
+
+test('compose sends criteria JSON and degrades safely on a five-argument host', async () => {
+  const calls = []
+  const t = value => value
+  const remote = (failOnCriteria) => ({
+    createIssue: async (...args) => {
+      calls.push(args)
+      if (failOnCriteria && args.length > 5) throw new Error('gateway/arguments-invalid: args fields do not match the descriptor: unexpected "criteria"')
+      return { ok: true, value: { issue: { id: 'created' } } }
+    },
+    listIssues: async () => ({ items: [] }), workspaces: async () => ({ items: [] }),
+    workspaceOptions: async () => ({ items: [] }), agents: async () => ({ items: [] }),
+    status: async () => ({}), roles: async () => ({ items: [] }), roleSave: async () => ({}),
+    tools: async () => ({ items: [] }), models: async () => ({ items: [] }),
+    getIssue: async id => ({ issue: { id }, comments: [], decisions: [] }),
+  })
+  const form = criteria => ({ newTitle: 'new', newBody: '', newWorkspace: '', newAssignee: '', roles: [], newCriteria: criteria })
+
+  core.panel.set({ project: '', issueId: null, error: undefined })
+  await core.submitCompose(remote(false), t, form('构建 :: npm test\n人工确认'), false)
+  assert.deepEqual(calls[0], ['new', '', '', '', true, JSON.stringify([
+    { text: '构建', command: 'npm test' },
+    { text: '人工确认' },
+  ])])
+
+  calls.length = 0
+  await core.submitCompose(remote(true), t, form('人工确认'), false)
+  assert.equal(calls.length, 1, 'criteria are never silently dropped')
+  assert.equal(core.panel.get().error, 'composeHeldNeedsRestart')
+  assert.equal(core.panel.get().busy, false)
+
+  calls.length = 0
+  core.panel.set({ error: undefined })
+  await core.submitCompose(remote(true), t, form(''), false)
+  assert.deepEqual(calls[0].length, 6)
+  assert.deepEqual(calls[1], ['new', '', '', '', true], 'only the empty-criteria call retries with five arguments')
+  assert.equal(core.panel.get().error, undefined)
+
+  calls.length = 0
+  await core.submitCompose(remote(true), t, { ...form(''), newAssignee: core.NO_ASSIGNEE }, false)
+  assert.deepEqual(calls[1], ['new', '', '', '', false], 'a five-argument host still understands "no bot"')
+})
+
+test('staleOverrideSignature recognizes only the new review argument rejection', () => {
+  assert.equal(core.staleOverrideSignature(new Error('gateway/arguments-invalid: args fields do not match the descriptor: unexpected "override"')), true)
+  assert.equal(core.staleOverrideSignature('gateway/arguments-invalid: criteria'), false)
+  assert.equal(core.staleOverrideSignature(new Error('gateway/arguments-invalid: unexpected "criteria"')), false)
+  assert.equal(core.staleOverrideSignature(undefined), false)
 })

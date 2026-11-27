@@ -344,7 +344,15 @@ export const WORKBENCH_SPEC = Object.freeze([
       arg('issueId', STRING, 'Issue id.'),
       arg('title', STRING, 'New title, or an empty string to keep it.'),
       arg('body', STRING, 'New body text.'),
-      arg('criteria', STRING, '验收标准 JSON 数组；空串表示不变。'),
+    ],
+    result: RECORD,
+  },
+  {
+    method: 'setCriteria',
+    description: 'Replace a requirement\'s acceptance criteria; separate from the body so an edit cannot truncate it.',
+    params: [
+      arg('issueId', STRING, 'Issue id.'),
+      arg('criteria', STRING, 'Acceptance criteria as a JSON array ([{text, command?}]); an empty array clears them.'),
     ],
     result: RECORD,
   },
