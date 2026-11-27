@@ -216,6 +216,7 @@ window.__ModuleLoader__.load({
           arg('workspace', STRING, 'Project workspace id; empty for the configured working directory.'),
           arg('assignee', STRING, 'Bot to start on immediately; empty leaves the choice to automatic assignment.'),
           arg('autoAssign', BOOLEAN, 'Only when no bot is chosen: true lets automatic assignment claim it, false keeps it in the pool.'),
+          arg('criteria', STRING, '验收标准 JSON 数组（[{text, command?}]）；空串表示没有。'),
         ],
         result: {
           type: 'object',
@@ -268,6 +269,7 @@ window.__ModuleLoader__.load({
           arg('issueId', STRING, 'Requirement id.'),
           arg('verdict', STRING, 'accept or reject.'),
           arg('body', STRING, 'Review note; empty string for none.'),
+          arg('override', BOOLEAN, 'true 时跳过证据校验（仅面板人工覆盖）。'),
         ],
         result: RECORD,
       },
@@ -348,6 +350,7 @@ window.__ModuleLoader__.load({
         arg('issueId', STRING, 'Issue id.'),
         arg('title', STRING, 'New title, or an empty string to keep it.'),
         arg('body', STRING, 'New body text.'),
+        arg('criteria', STRING, '验收标准 JSON 数组；空串表示不变。'),
       ],
       result: RECORD,
     },
@@ -820,6 +823,92 @@ window.__ModuleLoader__.load({
     function staleUpdateSignature(error) {
       const text = messageOf(error)
       return text.includes('updateIssue') && /(unknown|not found|not a function|no such|unrecognized|descriptor)/i.test(text)
+    }
+
+    /** A host that has not reloaded `wire.js` rejects the new criteria argument
+     * before writing anything, so a three-argument retry is safe. */
+    function staleCriteriaSignature(error) {
+      const text = messageOf(error)
+      return text.includes('arguments-invalid') && text.includes('criteria')
+    }
+
+    /** Limits shared by the panel's criteria text and the host's parser. */
+    const CRITERIA_LIMIT = 20
+    const CRITERION_LIMIT = 2000
+
+    /**
+     * Serialize acceptance criteria into the panel's one-line-per-row text:
+     * `text` alone for a manual criterion, `text :: command` for an automatic
+     * one. Empty rows are dropped rather than rendered as blank lines.
+     */
+    function criteriaText(criteria) {
+      if (!Array.isArray(criteria)) return ''
+      const lines = []
+      for (const item of criteria) {
+        if (lines.length >= CRITERIA_LIMIT) break
+        if (item === null || typeof item !== 'object' || Array.isArray(item)) continue
+        const text = typeof item.text === 'string' ? item.text.trim() : ''
+        if (text === '') continue
+        const command = typeof item.command === 'string' ? item.command.trim() : ''
+        lines.push(command === ''
+          ? text.slice(0, CRITERION_LIMIT)
+          : `${text.slice(0, CRITERION_LIMIT)} :: ${command.slice(0, CRITERION_LIMIT)}`)
+      }
+      return lines.join('\n')
+    }
+
+    /**
+     * The inverse of `criteriaText`: split on the first `::` so a command may
+     * itself contain `::`, drop empty rows, and cap the list and each field the
+     * same way the host does.
+     */
+    function parseCriteriaText(text) {
+      if (typeof text !== 'string' || text === '') return []
+      const parsed = []
+      for (const raw of text.split(/\r?\n/)) {
+        if (parsed.length >= CRITERIA_LIMIT) break
+        const line = raw.trim()
+        if (line === '') continue
+        const split = line.indexOf('::')
+        const label = (split === -1 ? line : line.slice(0, split)).trim()
+        if (label === '') continue
+        const command = split === -1 ? '' : line.slice(split + 2).trim()
+        const entry = { text: label.slice(0, CRITERION_LIMIT) }
+        if (command !== '') entry.command = command.slice(0, CRITERION_LIMIT)
+        parsed.push(entry)
+      }
+      return parsed
+    }
+
+    /**
+     * Per-criterion verdict for the detail panel and the review card:
+     * `pass` / `fail` / `missing` for automatic criteria, `pass` / `fail` /
+     * `manual` for ones that need a human verdict.
+     */
+    function criteriaState(issue) {
+      const source = issue !== null && typeof issue === 'object' ? issue : {}
+      const criteria = Array.isArray(source.criteria) ? source.criteria : []
+      const rows = (Array.isArray(source.evidence) ? source.evidence : [])
+        .filter(row => row !== null && typeof row === 'object' && !Array.isArray(row))
+      const states = []
+      for (let index = 0; index < criteria.length; index += 1) {
+        const criterion = criteria[index]
+        if (criterion === null || typeof criterion !== 'object' || Array.isArray(criterion)) continue
+        const text = typeof criterion.text === 'string' ? criterion.text.trim() : ''
+        if (text === '') continue
+        const id = typeof criterion.id === 'string' && criterion.id !== '' ? criterion.id : `crit-${index + 1}`
+        const command = typeof criterion.command === 'string' ? criterion.command.trim() : ''
+        const mine = rows.filter(row => row.criterionId === id)
+        let status
+        if (command !== '') {
+          const runs = mine.filter(row => typeof row.command === 'string' && row.command !== '')
+          status = runs.some(row => row.exitCode === 0) ? 'pass' : (mine.length > 0 ? 'fail' : 'missing')
+        } else {
+          status = mine.some(row => row.verdict === 'pass') ? 'pass' : (mine.some(row => row.verdict === 'fail') ? 'fail' : 'manual')
+        }
+        states.push({ id, text: text.slice(0, CRITERION_LIMIT), command: command.slice(0, CRITERION_LIMIT), status })
+      }
+      return states
     }
 
     function readCompose(storage) {
@@ -4732,6 +4821,11 @@ window.__ModuleLoader__.load({
       composeAssignment,
       staleCreateSignature,
       staleUpdateSignature,
+      staleCriteriaSignature,
+      /** Acceptance criteria: panel text both ways plus per-criterion state. */
+      criteriaText,
+      parseCriteriaText,
+      criteriaState,
       readCompose,
       persistCompose,
       readSelection,

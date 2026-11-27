@@ -207,6 +207,7 @@ export const WORKBENCH_SPEC = Object.freeze([
       arg('workspace', STRING, 'Project workspace id; empty for the configured working directory.'),
       arg('assignee', STRING, 'Bot to start on immediately; empty leaves the choice to automatic assignment.'),
       arg('autoAssign', BOOLEAN, 'Only when no bot is chosen: true lets automatic assignment claim it, false keeps it in the pool.'),
+      arg('criteria', STRING, '验收标准 JSON 数组（[{text, command?}]）；空串表示没有。'),
     ],
     result: {
       type: 'object',
@@ -259,6 +260,7 @@ export const WORKBENCH_SPEC = Object.freeze([
       arg('issueId', STRING, 'Requirement id.'),
       arg('verdict', STRING, 'accept or reject.'),
       arg('body', STRING, 'Review note; empty string for none.'),
+      arg('override', BOOLEAN, 'true 时跳过证据校验（仅面板人工覆盖）。'),
     ],
     result: RECORD,
   },
@@ -342,6 +344,7 @@ export const WORKBENCH_SPEC = Object.freeze([
       arg('issueId', STRING, 'Issue id.'),
       arg('title', STRING, 'New title, or an empty string to keep it.'),
       arg('body', STRING, 'New body text.'),
+      arg('criteria', STRING, '验收标准 JSON 数组；空串表示不变。'),
     ],
     result: RECORD,
   },
