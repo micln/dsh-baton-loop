@@ -7,6 +7,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { commentEvent, completionEvent, dispatchEvent } from './commands.js'
+import { acceptanceGaps, parseCriteria } from './issue.js'
 
 /**
  * @param {object} deps
@@ -53,12 +54,13 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
       return runtime.store.get('issues', issueId)?.issue
     },
     /** Create a requirement from the panel (a human, not an agent, is the author). */
-    async createIssue({ title, body, labels, workspace, assignee, autoAssign }) {
+    async createIssue({ title, body, labels, workspace, assignee, autoAssign, criteria }) {
       if (typeof title !== 'string' || title.trim() === '') throw new Error('title is required')
       // An explicitly chosen agent skips the auto-assignment pass: validate it
       // before anything is written so a typo cannot leave a half-created issue.
       const wanted = typeof assignee === 'string' ? assignee.trim() : ''
       if (wanted !== '' && getRole(wanted) === undefined) throw new Error(`no such agent role: ${wanted}`)
+      const parsedCriteria = parseCriteria(criteria)
       const issueId = `issue-${randomUUID()}`
       // The panel sends a workspace id (or, for a legacy bucket, its path). The
       // chosen workspace also becomes the requirement's cwd, so the session it
@@ -80,6 +82,9 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
           // `false` parks the requirement in the pool: only an explicit
           // assignment moves it, which is what "no agent" in the panel means.
           autoAssign: autoAssign !== false,
+          // An empty list is not written: old readers and old snapshots then
+          // behave exactly as before (no criteria, no acceptance gate).
+          ...(parsedCriteria.length > 0 ? { criteria: parsedCriteria } : {}),
           cwd,
           ...(selected === undefined
             ? describeWorkspace(cwd)
@@ -149,10 +154,23 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
      * session reviewing its own requirement and wakes that caller for its own
      * write. Panel reviews pass no session and keep waking the lead.
      */
-    async reviewIssue({ issueId, verdict, by, bySessionId }) {
+    async reviewIssue({ issueId, verdict, by, bySessionId, override }) {
       const issue = runtime.store.get('issues', issueId)?.issue
       if (issue === undefined) throw new Error(`no such requirement: ${issueId}`)
       if (verdict !== 'accept' && verdict !== 'reject') throw new Error('verdict must be accept or reject')
+      // A session cannot sign off its own work. Both identities matter: the
+      // session the requirement ran in, and the session that submitted it (a
+      // follower may submit from another session). Both checks run before the
+      // emit so a refused verdict leaves no event and no state change behind.
+      const selfReview = typeof bySessionId === 'string' && bySessionId !== ''
+        && (bySessionId === issue.leadSessionId || bySessionId === issue.submittedBy)
+      if (verdict === 'accept' && selfReview) {
+        throw new Error('owning session cannot accept its own requirement; ask another agent or accept it from the panel')
+      }
+      if (verdict === 'accept') {
+        const gaps = acceptanceGaps(issue.criteria ?? [], issue.evidence ?? [])
+        if (gaps.length > 0 && override !== true) throw new Error(`cannot accept: ${gaps.join('; ')}`)
+      }
       await emit({
         source: 'workbench',
         type: 'issue.reviewed',
@@ -166,6 +184,11 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
           verdict,
           by,
           bySessionId,
+          reviewerSessionId: bySessionId ?? null,
+          // Recorded so the fold can tell an independent verdict from the
+          // owner accepting itself, and a human override from a clean accept.
+          independent: !selfReview,
+          override: override === true,
           summary: verdict === 'accept' ? '需求已验收' : '需求被打回',
           ...(verdict === 'reject' ? { wake: { mode: 'reuse', sessionId: issue.leadSessionId ?? undefined } } : {}),
         },
@@ -178,19 +201,31 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
      * It emits a metadata event, so the state machine, the wake policy and the
      * activity stream all see the edit exactly like any other write.
      */
-    async updateIssue({ issueId, title, body }) {
+    async updateIssue({ issueId, title, body, criteria }) {
       const issue = internal().getIssue(issueId)
       if (issue === undefined) throw new Error(`no such issue: ${issueId}`)
       if (issue.state === 'closed') throw new Error('cannot edit a closed requirement')
       const nextTitle = typeof title === 'string' ? title.trim() : ''
       const nextBody = typeof body === 'string' ? body : undefined
-      if (nextTitle === '' && nextBody === undefined) throw new Error('nothing to update')
+      const nextCriteria = criteria === undefined ? undefined : parseCriteria(criteria, issue.criteria)
+      if (nextTitle === '' && nextBody === undefined && nextCriteria === undefined) throw new Error('nothing to update')
+      // Rewording the criteria while a reviewer is looking at the submitted
+      // evidence would silently invalidate what they are judging. Reject first.
+      if (nextCriteria !== undefined && issue.state === 'awaiting_acceptance') {
+        throw new Error('criteria are frozen while the requirement waits for acceptance; reject it first')
+      }
       await emit({
         source: 'comment',
         type: 'issue.updated',
         partition: `issue:${issueId}`,
         subject: { kind: 'issue', id: issueId },
-        payload: { issueId, title: nextTitle, body: nextBody, bySessionId: internal().humanActor },
+        payload: {
+          issueId,
+          title: nextTitle,
+          body: nextBody,
+          ...(nextCriteria === undefined ? {} : { criteria: nextCriteria }),
+          bySessionId: internal().humanActor,
+        },
       })
       await internal().pumpNow({ promote: false })
       return internal().getIssue(issueId)

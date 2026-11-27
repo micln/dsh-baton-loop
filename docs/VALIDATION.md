@@ -4,11 +4,22 @@
 结论的时效性以小节标题里的日期为准，最新一条在最上面。**未验证项不要当成已完成。**
 
 
-**最新一条（优先看）：关系模型视图的真实宿主冒烟（2026-11-25，隔离 `DSH_HOME` + 临时 web profile，未碰用户的 `web`/`desktop`）**
+**最新一条（优先看）：P0 验收证据与任务预算（2026-11-27）**
+
+| 项目 | 结果 |
+|---|---|
+| 单测 | `npm test` 473 个测试 / 469 pass / 4 skip / 0 fail |
+| 真实宿主冒烟 | `node scripts/host-smoke.mjs` **PASS 20/20**（装配、client 行、cwd-only ingress、项目落盘、热重载、禁用/恢复） |
+| 新增覆盖 | 断言解析/折叠、提交门禁（缺证据、exitCode≠0）、自验收拦截、独立验收标记、面板 override、任务续跑预算（达限 `task.failed` + `issue.blocked`、静默不计数、停意重发） |
+| **未验证** | 面板新建抽屉/详情验收标准区块/验收卡的真实浏览器渲染与 CSS；老宿主对 `criteria` 第 6 参、`setCriteria`、`override` 的降级只用 stub 模拟；证据是自我报告，无法证明命令真的执行；`desktop` profile 未跑 |
+
+*以下是先前记录，按日期看。*
+
+**关系模型视图的真实宿主冒烟（2026-11-25，隔离 `DSH_HOME` + 临时 web profile，未碰用户的 `web`/`desktop`）**
 
 `node scripts/host-smoke.mjs` **PASS 21/21**（新增 `relation views`）：`workbench/flows` 返回 **12 个状态（需求 7 + 子任务 5）、19 种事件、5 类触发器、5 类消费方、16 条设计迁移（需求 13 + 子任务 3）**。视图不再读事件日志或项目状态（`queries-flows.test.js` 用一个「一读就抛错」的 store 钉死）。设计迁移逐条由 `flows.test.js` 验证：合法（`ISSUE_TRANSITIONS` / `TASK_TRANSITIONS`）且用 `foldIssue` / `foldTask` 能复现目标状态。面板端两个视图、SVG 图、矩阵、旧宿主降级与过期响应由 `flows-tab.test.js` 覆盖；**没有**在真实浏览器里截图核对排版与窄屏横向滚动，这一项仍未验证。设计原文见 [`FLOWS.md`](FLOWS.md)。
 
-**前一条：真实宿主冒烟（2026-11-22，隔离 `DSH_HOME` + 临时 web profile，未碰用户的 `web`/`desktop`）**
+**真实宿主冒烟（2026-11-22，隔离 `DSH_HOME` + 临时 web profile，未碰用户的 `web`/`desktop`）**
 
 `node scripts/host-smoke.mjs`（20 项检查，零依赖）**PASS 20/20**，另做了一次手工冒烟；`dsh` 0.2.2-rc.5。
 

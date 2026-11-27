@@ -18,9 +18,10 @@ DSH already knows how to run an agent in a session. It does not know *what* shou
 
 | Surface | What it does |
 |---|---|
-| `wb_issue_create` | Open an issue: title, body, labels, optional primary session, optional project. |
+| `wb_issue_create` | Open an issue: title, body, labels, **acceptance criteria**, optional primary session, optional project. |
 | `wb_issue_comment` | Comment on an issue, optionally changing state, labels, or assignee. |
 | `wb_issue_get` / `wb_issue_list` | Read one issue with its comment tail, or list issues by project, state or label. |
+| `wb_issue_submit` / `wb_issue_review` / `wb_issue_block` | Submit for acceptance with evidence, accept or reject, report a block. |
 | `wb_task_dispatch` | Dispatch a task to a reused session, or open a fresh one on an agent preset or as a bot (a bot id keeps the default preset and applies the bot's prompt and tool policy). |
 | `wb_task_complete` | Close a task; completion returns to the session that dispatched it. |
 | `wb_bus_emit` / `wb_bus_tail` | Emit an arbitrary event onto the bus / read the newest events. |
@@ -103,6 +104,28 @@ Two things that are not obvious from the layout:
 - **The requirement text is editable in place.** Click the body to rewrite it; `⌘/Ctrl+Enter` saves, `Esc` cancels, and links inside the text still open instead of starting an edit. The save is an `issue.updated` event: it shows up in the activity timeline, changes no workflow state, and wakes nobody. An empty body is a valid edit; the title is never touched from here.
 - **Issues are opened two ways: a human uses "＋ 新建需求" in the top bar, an agent calls `wb_issue_create`.** The panel opens a right-side drawer that asks for a title, a body and a **workspace** (required), plus an "agent to follow up" picker: the default *automatic assignment* hands the issue to an available agent, *no agent* leaves it in the pool until you assign it, and naming a bot queues it for work when capacity is available. On an empty panel the card explains the three steps and copies a ready-to-paste prompt, so a fresh install has an obvious next move.
 
+### Acceptance criteria and evidence
+
+A requirement can carry **acceptance criteria** — what has to be true and how to judge it. Each one is a line of text plus an optional command:
+
+- a criterion **with a command** is judged by that command's exit code (0 = pass);
+- one **without a command** is self-reported by the submitter and confirmed by the reviewer.
+
+`wb_issue_create({ criteria: [{ text, command }] })` sets them; the panel's new-issue drawer takes one per line as `text :: command`, and the detail pane edits the same list. Adding, renaming or removing criteria clears the previous evidence: proof for the old wording cannot support the new one. Criteria are frozen while the requirement waits for a verdict — reject first if they were wrong.
+
+`wb_issue_submit` must carry one evidence row per criterion:
+
+```json
+[{ "criterionId": "crit-1", "command": "npm test", "exitCode": 0, "digest": "sha256:…" },
+ { "criterionId": "crit-2", "verdict": "pass", "note": "README section added" }]
+```
+
+A submission is refused, naming the missing or failing criteria, when a command criterion has no zero exit code or a manual one has no verdict; acceptance is refused for the same gaps. A requirement with no criteria keeps the old evidence-free path, so existing data and workflows are unaffected.
+
+**Acceptance is independent.** The session that did the work (or submitted it) cannot accept its own requirement; another agent, or a human from the panel, has to. A human who has read the gap can still accept anyway from the panel: that records `acceptanceOverride` on the requirement instead of pretending the evidence was complete.
+
+Evidence is a **structured self-report**: the workbench records which command supposedly ran and with what exit code, but it cannot prove the command really ran. Treat it as a reviewer's checklist, not a trusted execution trace; the recorded command is what makes a re-run possible.
+
 ## Bots
 
 A bot is a globally shared named definition, not a DSH session: it has a prompt, concurrency capacity, optional model and tool policy. The panel's **Bots** tab edits these properties. Project-level bots are not supported in this integration; they may be considered in the future. Project settings can select a global bot. Historical internal fields and storage keys may still say `role`; they are not a separate bot namespace.
@@ -110,6 +133,8 @@ A bot is a globally shared named definition, not a DSH session: it has a prompt,
 A bot can have an avatar (one emoji or character); otherwise its name's first character is used. The editor offers a palette, and the avatar's hover/focus card shows the bot's details. Tool restrictions can only remove available tools; MCP and skills are not separated by bot. If restriction fails, Baton does not wake the session, but a failed host creation hook does not prove that independent external calls to that session are blocked.
 
 The bot tools are `wb_bot_list`, `wb_bot_save`, and `wb_bot_bind`; binding takes `sessionId` and optional `botId`.
+
+A fresh install seeds two bots: `steward` (the dispatcher; automatic assignment takes the first bot) and `verifier` (the independent reviewer that re-checks acceptance criteria and re-runs commands when needed).
 
 A delivered decision reads `#seq event type · level → target`: the level is a phrase ("producer named the session", "task completion", "requirement session", "rule", "unrouted"), the event type says which step it was (requirement created, assigned, started, submitted…), and the target is the session title — or "unknown session" when the decision carries no session id, never an empty shell. A suppressed one shows `#seq event type` and a "blocked: gate" pill naming the gate that stopped it (cascade depth, quiet hours, budget, concurrent wakes, the session waking itself, or nothing matched), plus a plain-words outcome where one exists, e.g. "→ nothing could be woken: no follower session or matching rule yet". These sequence numbers are local; wake counts and their display need verification after the storage integration.
 
@@ -172,6 +197,7 @@ workbench:
   workspaceSyncBatch: 40   # attachments per sweep
   perIssueWakeBudget: 20   # wakes per issue before the gate closes
   startRetryLimit: 3       # failed session starts before the requirement is blocked
+  maxTaskAttempts: 3       # automatic task recoveries before the task fails and its issue is blocked
   startCooldownMs: 30000   # wait after the first failed start; doubles per attempt
   startCooldownMaxMs: 300000 # ceiling for that backoff
   quietHours: '23:00-08:00'
@@ -185,7 +211,7 @@ workbench:
   rules: []                # seeded subscriptions, see below
 ```
 
-Everything except `quietHours`, `ingress`, `notify`, `rules`, the model defaults and the three `startRetry*` knobs can also be edited in the panel's Settings tab; stored values win over the profile. The retry knobs describe how this host handles a failed start, not a per-requirement preference, so they live in the profile config only. The project layer in `<workspace>/.baton/settings.json` overrides per-project knobs for that workspace only.
+Everything except `quietHours`, `ingress`, `notify`, `rules`, the model defaults, the three `startRetry*` knobs and `maxTaskAttempts` can also be edited in the panel's Settings tab; stored values win over the profile. The retry knobs describe how this host handles a failed start, not a per-requirement preference, so they live in the profile config only. The project layer in `<workspace>/.baton/settings.json` overrides per-project knobs for that workspace only.
 
 A rule is data, not code:
 

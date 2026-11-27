@@ -152,9 +152,9 @@ test('typing survives the bundle being replaced under the user', () => {
   // this plugin) touches it. Anything half-typed must come back.
   const storage = memoryStorage()
 
-  assert.deepEqual(client.core.readCompose(storage), { composing: false, title: '', body: '', workspace: '', assignee: '' })
+  assert.deepEqual(client.core.readCompose(storage), { composing: false, title: '', body: '', workspace: '', assignee: '', criteria: '' })
   client.core.persistCompose(storage, { composing: true, newTitle: '标题', newBody: '正文', newWorkspace: 'ws-1', newAssignee: 'dev' })
-  assert.deepEqual(client.core.readCompose(storage), { composing: true, title: '标题', body: '正文', workspace: 'ws-1', assignee: 'dev' })
+  assert.deepEqual(client.core.readCompose(storage), { composing: true, title: '标题', body: '正文', workspace: 'ws-1', assignee: 'dev', criteria: '' })
   client.core.persistCompose(storage, { composing: false, newTitle: '', newBody: '' })
   assert.notEqual(storage.getItem(client.core.COMPOSE_KEY), null, 'a stale empty form never erases what the user typed')
   client.core.persistCompose(storage, undefined, true)

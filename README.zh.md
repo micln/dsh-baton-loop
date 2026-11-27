@@ -18,9 +18,10 @@ DSH 已经知道怎么在会话里跑一个 agent，但不知道**什么事件�
 
 | 面 | 作用 |
 |---|---|
-| `wb_issue_create` | 建 issue：标题、正文、标签、可选主会话、可选所属项目。 |
+| `wb_issue_create` | 建 issue：标题、正文、标签、**验收标准**、可选主会话、可选所属项目。 |
 | `wb_issue_comment` | 在 issue 下评论，可顺带改状态、标签、负责人。 |
 | `wb_issue_get` / `wb_issue_list` | 读单个 issue 及其评论尾部，或按项目、状态、标签列 issue。 |
+| `wb_issue_submit` / `wb_issue_review` / `wb_issue_block` | 提交验收（带证据）、通过或打回、报告阻塞。 |
 | `wb_task_dispatch` | 派任务：复用某个会话，或按宿主预设 / 机器人 id 开新会话（机器人 id 用默认预设，并套用它的提示词与工具策略）。 |
 | `wb_task_complete` | 结束任务；完成结果回到派发它的会话。 |
 | `wb_bus_emit` / `wb_bus_tail` | 往总线发任意事件 / 读最新事件。 |
@@ -103,6 +104,28 @@ node migrate-lean.mjs --project <项目绝对路径> --source <域目录> [--sou
 
 细节与工具清单见 [docs/workbench-user-journey.md](../docs/workbench-user-journey.md)。
 
+### 验收标准与证据
+
+需求可以带**验收标准**——要满足什么、怎么判定。每条是一行说明加一个可选命令：
+
+- **带命令**的断言由命令的退出码判定（0 = 通过）；
+- **不带命令**的断言由提交者自述、由验收人确认。
+
+`wb_issue_create({ criteria: [{ text, command }] })` 建标准；面板新建抽屉里一行一条，写成 `说明 :: 命令`；详情页可以就地编辑同一份清单。改断言会清空旧证据：旧措辞的证据不能拿来支持新断言。等待验收期间断言冻结，写错了先打回。
+
+`wb_issue_submit` 必须为每条断言给一条证据：
+
+```json
+[{ "criterionId": "crit-1", "command": "npm test", "exitCode": 0, "digest": "sha256:…" },
+ { "criterionId": "crit-2", "verdict": "pass", "note": "README 补了一节" }]
+```
+
+有命令的断言没有 exitCode 0、或人工断言没有 verdict 时，提交会被拒绝并点名是哪条；验收同理。没有验收标准的需求保持旧的免证据路径，既有数据和工作流不受影响。
+
+**验收必须独立。** 干活的会话（或提交它的会话）不能给自己的需求验收，需要另一个 agent 或面板上的人来点。人如果看过缺口仍要放行，面板上有「仍要通过（跳过校验）」，会在需求上记 `acceptanceOverride`，而不是假装证据齐全。
+
+证据是**结构化的自述**：工作台记下「声称跑了哪条命令、退出码是多少」，但无法证明命令真的跑过。把它当验收清单看，不要当可信执行记录；命令被记下来，才能复核时重跑。
+
 ## 机器人
 
 机器人（bot）是全局共享的具名定义，不是 DSH 会话：它包含提示词、并发容量、可选模型和工具策略，可在面板「机器人」页编辑。本次集成暂不支持项目级机器人，未来可能考虑支持；项目设置可以选择全局机器人。历史内部字段和存储键可能仍叫 `role`，它们不是另一套机器人命名空间。
@@ -110,6 +133,8 @@ node migrate-lean.mjs --project <项目绝对路径> --source <域目录> [--sou
 机器人可设头像（一个 emoji 或一个字），留空时使用名字首字；编辑器提供头像面板，悬停或聚焦头像可查看详细信息。工具限制只能减少已有工具，MCP 与技能不按机器人区分。限制失败时 Baton 不会唤醒该会话，但宿主创建 hook 失败不能证明外部独立调用该会话也被阻止。
 
 机器人工具为 `wb_bot_list`、`wb_bot_save` 和 `wb_bot_bind`；绑定时传 `sessionId` 和可选的 `botId`。
+
+新装会种下两个机器人：`steward`（大总管，负责接单与派活，自动认领取第一个机器人）和 `verifier`（审查员，独立核对验收标准，必要时重跑命令）。
 
 ## 设置
 
@@ -165,6 +190,7 @@ workbench:
   workspaceSyncBatch: 40   # 每轮补挂条数
   perIssueWakeBudget: 20   # 单个 issue 的唤醒预算，用完即拦
   startRetryLimit: 3       # 启动会话连续失败几次后把需求标为受阻
+  maxTaskAttempts: 3       # 子任务自动续跑上限；达上限后任务失败并阻塞所属需求
   startCooldownMs: 30000   # 首次失败后的等待；每次失败翻倍
   startCooldownMaxMs: 300000 # 退避的上限
   quietHours: '23:00-08:00'
@@ -178,7 +204,7 @@ workbench:
   rules: []                # 播种订阅规则，见下
 ```
 
-除 `quietHours`、`ingress`、`notify`、`rules`、模型默认值和三个 `startRetry*` 旋钮外，其余都能在面板「设置」页改；存储里的值优先于 profile。工作区里的项目层 `<workspace>/.baton/settings.json` 只覆盖那个项目的按项目旋钮。`startRetry*` 描述的是本机怎么处理一次失败的启动，不是单条需求的偏好，所以只认 profile 配置。
+除 `quietHours`、`ingress`、`notify`、`rules`、模型默认值、三个 `startRetry*` 与 `maxTaskAttempts` 外，其余都能在面板「设置」页改；存储里的值优先于 profile。工作区里的项目层 `<workspace>/.baton/settings.json` 只覆盖那个项目的按项目旋钮。`startRetry*` 描述的是本机怎么处理一次失败的启动，不是单条需求的偏好，所以只认 profile 配置。
 
 规则是数据，不是代码：
 

@@ -87,6 +87,57 @@ async function stopIssue(issue, stored, reason) {
   })
 }
 
+/**
+ * Send the automated stop for a task that spent its recovery budget.
+ *
+ * `task.failed` is the report: it folds the task to `failed` and the policy chain
+ * returns it to the dispatcher (L0), which is exactly the hand-off a human needs
+ * — nothing is suppressed here on purpose. When the task belongs to a
+ * requirement that is still in progress, the requirement is blocked in the same
+ * breath, or the panel would keep showing work that nobody is doing.
+ *
+ * Both dedupe keys come from the budget epoch (`stored.at`) instead of a fresh
+ * uuid, so re-sending the same stop after a partial failure is recognised as the
+ * same intent and swallowed by the bus instead of appending a second report.
+ */
+async function stopTask(task, stored, reason) {
+  const at = stored?.at ?? 0
+  const limit = config.maxTaskAttempts
+  await emit({
+    source: 'workbench',
+    type: 'task.failed',
+    partition: `task:${task.id}`,
+    dedupeKey: `task-gaveup:${task.id}:${at}`,
+    subject: { kind: 'task', id: task.id },
+    payload: {
+      taskId: task.id,
+      issueId: task.issueId,
+      summary: reason,
+      automated: true,
+      by: 'workbench',
+      bySessionId: 'workbench',
+    },
+  })
+  const issue = typeof task.issueId === 'string' && task.issueId !== ''
+    ? runtime.store.get('issues', task.issueId)?.issue
+    : undefined
+  if (issue?.state !== 'in_progress') return
+  await emit({
+    source: 'workbench',
+    type: 'issue.blocked',
+    partition: `issue:${issue.id}`,
+    dedupeKey: `task-gaveup-issue:${task.id}:${at}`,
+    subject: { kind: 'issue', id: issue.id },
+    payload: {
+      issueId: issue.id,
+      reason: `子任务 ${task.id} 自动续跑已达 ${limit} 次，需人工处理`,
+      automated: true,
+      by: 'workbench',
+      bySessionId: 'workbench',
+    },
+  })
+}
+
 async function reconcileStalledIssues() {
   if (runtime.reliving === true || runtime.store === undefined) return
   // Quiet hours suspend the sweep as a whole. Letting the dispatch gate drop the
@@ -241,6 +292,12 @@ async function reconcileStalledTasks() {
   runtime.relivingTasks = true
   try {
     const live = liveSessionIds()
+    const limit = config.maxTaskAttempts
+    // Quiet hours do not spend a task's recovery budget: the dispatch gate would
+    // drop the wake anyway, and counting it would eventually fail a task that was
+    // never actually retried. The event is still emitted so the suppressed
+    // decision stays visible in the panel's history.
+    const quiet = inQuietHours(Date.now(), quietRanges)
     for (const [, row] of runtime.store.entries('tasks')) {
       const task = row.task
       if (task?.state !== 'queued' || typeof task.sessionId !== 'string' || task.sessionId === '') continue
@@ -251,10 +308,31 @@ async function reconcileStalledTasks() {
       const cooldown = config.reliveCooldownMs
       const key = `relive-task:${task.id}`
       const mark = runtime.store.get('meta', key)?.value ?? { attempts: 0, at: 0 }
+      const reason = `自动续跑已达 ${limit} 次，需人工处理`
+      // The budget ran out and the stop was recorded: stay stopped. The task is
+      // still `queued` only when the stop never reached the bus (the emit threw,
+      // or the process died right after the write), because `task.failed` folds
+      // the task to `failed` in the same breath. Both stop events carry stable
+      // dedupe keys, so re-sending is free when they did land and required when
+      // they did not — otherwise the task would sit queued with nobody on it.
+      if (mark?.gaveUp === true) {
+        runtime.status.lastTaskRecovery = { taskId: task.id, action: 'stopped', error: reason }
+        trace(`relive-task:exhausted retry ${task.id} attempts=${mark.attempts ?? 0}`)
+        await stopTask(task, mark, reason)
+        continue
+      }
       if (Date.now() - (task.updatedAt ?? 0) < Math.max(cooldown, 60000)) continue
       if (Date.now() - mark.at < Math.max(cooldown, 60000)) continue
-      if (mark.attempts >= config.reliveLimit) {
-        runtime.status.lastTaskRecovery = { taskId: task.id, action: 'stopped', error: `自动续跑已达 ${config.reliveLimit} 次，请人工处理` }
+      if (mark.attempts >= limit) {
+        const at = Date.now()
+        // Record the intent first, then send it: a crash between the two leaves
+        // a `gaveUp` marker the next sweep re-sends, while the opposite order
+        // would rely on reading the event back to know the budget was spent.
+        runtime.store.put('meta', key, { value: { ...mark, gaveUp: true, at } })
+        if (!await runtime.store.flush()) throw new Error('cannot persist task recovery exhaustion')
+        runtime.status.lastTaskRecovery = { taskId: task.id, action: 'stopped', error: reason }
+        trace(`relive-task:exhausted ${task.id} attempts=${mark.attempts}`)
+        await stopTask(task, { ...mark, gaveUp: true, at }, reason)
         continue
       }
       try {
@@ -273,9 +351,13 @@ async function reconcileStalledTasks() {
         runtime.status.lastTaskRecovery = { taskId: task.id, action: 'failed', error: error?.message ?? String(error) }
         continue
       }
-      runtime.store.put('meta', key, { value: { ...mark, at: Date.now() } })
-      if (!await runtime.store.flush()) throw new Error('cannot persist recovery scheduling')
-      await emit({
+      // The sweep owns this count, not the dispatcher: only this side knows a
+      // wake was actually requested, and a `task.recovery` dropped by a gate
+      // (quiet hours, budget, concurrency) never reached the dispatcher's bump —
+      // counting it there left the task rewaking for ever. Stamping the event id
+      // makes the dispatcher's idempotent bump a no-op for this event instead of
+      // a second attempt.
+      const result = await emit({
         source: 'workbench',
         type: 'task.recovery',
         partition: `task:${task.id}`,
@@ -289,7 +371,10 @@ async function reconcileStalledTasks() {
           summary: '在原会话继续这个任务',
         },
       })
-      runtime.status.lastTaskRecovery = { taskId: task.id, action: 'rewake', attempt: mark.attempts + 1 }
+      const counted = quiet ? mark.attempts : mark.attempts + 1
+      runtime.store.put('meta', key, { value: { ...mark, attempts: counted, at: Date.now(), eventId: result?.event?.id ?? null } })
+      if (!await runtime.store.flush()) throw new Error('cannot persist recovery attempt')
+      runtime.status.lastTaskRecovery = { taskId: task.id, action: 'rewake', attempt: counted }
     }
     await runtime.store.flush()
   } catch (error) {

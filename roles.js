@@ -100,6 +100,15 @@ function seedRoles() {
       // second requirement in Ready with no explanation.
       load: 3,
     },
+    {
+      id: 'verifier',
+      name: '审查员',
+      avatar: '🔍',
+      // Its job is the independent check: re-run the command criteria instead of
+      // trusting the submitted excerpt, and refuse evidence-free submissions.
+      prompt: '你是审查员：独立核对需求与验收标准。先读需求与证据，逐条核对；有 command 的断言要自己重跑一遍，结果不符就打回并写明哪条不符。不要替提交者改代码，也不要接受没有证据的提交。',
+      load: 2,
+    },
   ]
   const existing = new Map(listRoles().map(role => [role.id, role]))
   for (const seed of seeds) {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { issueView, loadWorkbenchService, wakeCounts } from './service.js'
+import { issueView, loadWorkbenchService, parseCriteriaJson, wakeCounts } from './service.js'
 import { normalizeSettings, projectFields, SETTINGS_KEYS } from './settings.js'
 import { registerTools } from './tools.js'
 
@@ -155,4 +155,28 @@ test('the events RPC forwards the page size, the project and the cursor', async 
     { limit: 0, workspace: undefined, before: 0 },
     { limit: undefined, workspace: undefined, before: 0 },
   ])
+})
+
+test('the board row carries criteria but not evidence, the detail row carries both', () => {
+  const issue = {
+    id: 'i', labels: [], comments: [], tasks: [],
+    criteria: [{ id: 'crit-1', text: 'suite passes', command: 'npm test' }],
+    evidence: [{ criterionId: 'crit-1', command: 'npm test', exitCode: 0 }],
+  }
+  const row = issueView(issue)
+  assert.equal(row.criteria.length, 1)
+  assert.equal(row.evidence, undefined, 'a long evidence list must not bloat every board refresh')
+  const detail = issueView(issue, undefined, true)
+  assert.equal(detail.evidence.length, 1)
+  assert.equal(detail.evidence[0].exitCode, 0)
+  assert.equal(issueView(issue).submittedBy, null)
+})
+
+test('the criteria argument decodes a JSON array and refuses anything else', () => {
+  assert.equal(parseCriteriaJson(''), undefined)
+  assert.equal(parseCriteriaJson(undefined), undefined)
+  assert.deepEqual(parseCriteriaJson([{ text: 'x' }]), [{ text: 'x' }])
+  assert.deepEqual(parseCriteriaJson('[{"text":"x"}]'), [{ text: 'x' }])
+  assert.throws(() => parseCriteriaJson('{'), /criteria must be a JSON array/)
+  assert.throws(() => parseCriteriaJson('{"text":"x"}'), /criteria must be a JSON array/)
 })
