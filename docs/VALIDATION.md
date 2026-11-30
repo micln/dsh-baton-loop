@@ -4,7 +4,16 @@
 结论的时效性以小节标题里的日期为准，最新一条在最上面。**未验证项不要当成已完成。**
 
 
-**最新一条（优先看）：P0 验收证据与任务预算（2026-11-27）**
+**最新一条（优先看）：CI/PR 关联 + CI 门禁（2026-11-30，分支 `feat/ci-link`）**
+
+| 项目 | 结果 |
+|---|---|
+| 单测 | `npm test` 577 pass / 0 fail（新增 `ci-link.test.js`、`plugin-ci-link.test.js` 等 26 个） |
+| 真实宿主冒烟 | `node scripts/host-smoke.mjs` **PASS 21/21**；`relation views` 返回 events=25 / triggers=7。冒烟本身不发 CI / PR 载荷 |
+| 新增覆盖 | 五种 GitHub 事件映射、generic 载荷、四条关联规则与歧义/不匹配、按 sha 汇总、CI 失败只唤醒一次而成功不唤醒、门禁开/关/项目层/override、通知订阅、`wb_issue_link`、真实 HMAC 签名经插件路由 handler 的端到端（401/202/重投去重） |
+| **未验证** | 真实 GitHub webhook 投递（样本按 GitHub 文档手写）；Codeup / 云效 / Jenkins 真实回调；真实 LLM 收到 CI 失败唤醒后的行为；面板展示 `links` / `ci` |
+
+**P0 验收证据与任务预算（2026-11-27）**
 
 | 项目 | 结果 |
 |---|---|

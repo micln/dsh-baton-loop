@@ -270,3 +270,14 @@ test('worktreeMode is a per-project enum that defaults to off', async () => {
   assert.deepEqual(normalizeSettings({ worktreeMode: ' per-issue ' }), { worktreeMode: 'per-issue' })
   assert.deepEqual(normalizeSettings({ worktreeMode: 'always' }), {})
 })
+
+test('requireCiPass is a per-project bool, off by default, hidden from the panel', async () => {
+  const { normalizeSettings, projectFields, panelFields } = await import('./settings.js')
+  const { normalizeConfig } = await import('./plugin-config.js')
+  assert.equal(normalizeConfig({}).requireCiPass, false)
+  assert.equal(normalizeConfig({ requireCiPass: 'yes' }).requireCiPass, false, 'only an explicit true turns the gate on')
+  assert.equal(normalizeConfig({ requireCiPass: true }).requireCiPass, true)
+  assert.ok(projectFields().includes('requireCiPass'))
+  assert.equal(panelFields().some(field => field.key === 'requireCiPass'), false)
+  assert.deepEqual(normalizeSettings({ requireCiPass: 'true' }), { requireCiPass: true })
+})

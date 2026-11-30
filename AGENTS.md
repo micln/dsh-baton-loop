@@ -36,6 +36,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 | [`docs/RELEASE.md`](docs/RELEASE.md) | 与设计文档的差异、发布前检查项 |
 | [`docs/WORKTREE.md`](docs/WORKTREE.md) | 可选的每需求 git worktree（`worktreeMode`，默认关）：开工建、失败语义、会话 cwd 取舍、验收/结束后清理 |
 | [`docs/STAGES.md`](docs/STAGES.md) | 按项目的多阶段流程（`.baton/stages.json`）：存储取舍、阶段折叠、`wb_stage_advance` 与三种 gate、换机器人开会话、轮次/超时升级、与 `phase` 和需求级门禁的关系 |
+| [`docs/CI-LINK.md`](docs/CI-LINK.md) | CI / PR 关联（GitHub webhook 勾选项、generic 载荷、关联规则、按提交汇总）、CI 失败只唤醒一次、`requireCiPass` 验收门禁（默认关）、`wb_issue_link` |
 
 **本文件与各专题都要留在 65536 字节以内**：这是每次会话的注入预算，超了尾部会被静默截断（2026-11-21 实测 68345 字节被截到 65135）。体积大的内容拆到 `docs/`，本文件只留索引与速查。
 
@@ -67,13 +68,14 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 | `queries.js` / `commands-api.js` / `ingress-http.js` | 面板只读查询；写命令（指派/建单/评论…）；HTTP 入口 | 同上 |
 | `auto-review.js` / `notify.js` | 提交后自动派审（dispatch 侧生产者）；出站通知（dispatch 消费方，通用 JSON / 钉钉） | 是（`plugin-auto-review.test.js`、`notify.test.js`） |
 | `workspace-sync.js` / `session-retire.js` | 会话挂入工作区；需求收尾后退役会话 | 有专属测试 |
+| `ci-link.js` / `tools-ci.js` | CI/PR 关联：入口瘦身 GitHub 载荷，dispatch 侧把 `external.received` 转成 `issue.linked` / `issue.ci`（折叠、汇总、`alert`、`ciGaps` 门禁）；`wb_issue_link` 在后者 | 是（`ci-link.test.js`、`plugin-ci-link.test.js`） |
 | `worktree.js` | 可选的每需求 git worktree（默认关）：开工建、验收/结束后干净才删；git 经注入的 `exec` | 是（`worktree.test.js` 假 exec；`plugin-worktree.test.js` 真 git） |
 | `bus.js` | 信封归一化、去重、seq、claim/lease、游标、死信、级联深度 | 是（`bus.test.js`） |
 | `policy.js` | 决策链 L-target/L0/L1/L2/L3/L4 + 闸门顺序 | 是（`policy.test.js`） |
 | `issue.js` | issue/task 状态机与事件处理辅助函数；共享历史不得回放覆盖状态文件 | 是（`issue.test.js`） |
-| `flows.js` | 面板「关系」tab 的状态/事件模型定义：状态含义、13+3 条设计迁移、26 种事件、6 类触发器、5 类消费方。**不读事件日志、不统计历史**；迁移由 `flows.test.js` 逐条对 `foldIssue`/`foldTask` 验证。按项目自定义的接缝在 `buildFlows()`：项目有 `.baton/stages.json` 时带上 `stages`/`stageFlow` 并返回 `source: 'project'`。设计原文 [`docs/FLOWS.md`](docs/FLOWS.md) | 是（`flows.test.js`） |
+| `flows.js` | 面板「关系」tab 的状态/事件模型定义：状态含义、13+3 条设计迁移、28 种事件、7 类触发器、5 类消费方。**不读事件日志、不统计历史**；迁移由 `flows.test.js` 逐条对 `foldIssue`/`foldTask` 验证。按项目自定义的接缝在 `buildFlows()`：项目有 `.baton/stages.json` 时带上 `stages`/`stageFlow` 并返回 `source: 'project'`。设计原文 [`docs/FLOWS.md`](docs/FLOWS.md) | 是（`flows.test.js`） |
 | `store.js` | storage-domain 表封装 + 同步影子（未落盘的写立刻可读） | 是（plugin-*.test 用内存 stub） |
-| `tools.js` / `tools-progress.js` | 18 个 agent 工具（含 `tools-stages.js` 的 `wb_stage_advance`）（手写 ToolDefinition，不 import 宿主）；`wb_progress_update` 在后者 | 是 |
+| `tools.js` / `tools-progress.js` / `tools-ci.js` / `tools-stages.js` | 19 个 agent 工具（手写 ToolDefinition，不 import 宿主）；`wb_progress_update`、`wb_issue_link`、`wb_stage_advance` 在后三者 | 是 |
 | `stage-model.js` / `stages.js` / `tools-stages.js` | 多阶段：定义校验与 `foldStage`（`foldIssue` 末尾调用，无阶段时原样返回）、阶段文案；运行时推进/gate/轮次与超时升级（挂在心跳 sweep 与 `beforeRecovery`）；`wb_stage_advance` 与最后阶段提交校验（见 [`docs/STAGES.md`](docs/STAGES.md)） | 是（`stage-model.test.js`、`plugin-stages.test.js`） |
 | `progress.js` | 需求进度记录：截断、patch 校验、折叠、打回批注、唤醒节（见 [`docs/PROGRESS.md`](docs/PROGRESS.md)） | 是（`progress.test.js`） |
 | `ingress.js` | 入口签名规则（GitHub/通用 header、HMAC 常量时间比较），不碰总线 | 是（`ingress.test.js`） |
@@ -101,7 +103,8 @@ WB_DEBUG=1 dsh --profile <p> ...  # 启动轨迹写 /tmp/wb-workbench-debug.log
 
 完整记录（最新一条在最上面，含真实宿主冒烟、真实模型端到端、三态建需求、重启按钮）见 [`docs/VALIDATION.md`](docs/VALIDATION.md)。
 
-- **最新：2026-11-30 自动派审 + 主动通知（分支 `feat/verify-notify`，已合并 master 的 worktree 与 progress）**：合并后 `npm test` 551 通过；`node scripts/host-smoke.mjs` PASS 21/21（关系视图 23 事件 / 6 触发器）。真实钉钉 webhook、真实 LLM 审查闭环、真实宿主上的模型取值路径未验证，见 [`docs/REVIEW-NOTIFY.md`](docs/REVIEW-NOTIFY.md) §5。
+- **最新：2026-11-30 CI/PR 关联 + CI 门禁（分支 `feat/ci-link`，基于 `feat/verify-notify` 合并后的提交）**：`npm test` 577 通过；本 worktree `node scripts/host-smoke.mjs` PASS 21/21（关系视图 25 事件 / 7 触发器）。真实 GitHub webhook 投递、Codeup/云效/Jenkins 回调、真实 LLM 对 CI 失败唤醒的反应、面板展示 `links`/`ci` 均未验证（冒烟不发 CI 载荷），见 [`docs/CI-LINK.md`](docs/CI-LINK.md) §11。`npm pack --dry-run`（临时 cache）51 个文件，含 `ci-link.js`、`tools-ci.js`。
+- **2026-11-30 自动派审 + 主动通知（分支 `feat/verify-notify`，已合并 master 的 worktree 与 progress）**：合并后 `npm test` 551 通过；`node scripts/host-smoke.mjs` PASS 21/21（关系视图 23 事件 / 6 触发器）。真实钉钉 webhook、真实 LLM 审查闭环、真实宿主上的模型取值路径未验证，见 [`docs/REVIEW-NOTIFY.md`](docs/REVIEW-NOTIFY.md) §5。
 - **2026-11-27 P0 + 关系模型**（隔离 `DSH_HOME` + 临时 web profile）`node scripts/host-smoke.mjs` PASS 20/20；`npm test` 488 通过。面板的验收标准区块、验收卡与关系视图只有单测，真实浏览器渲染未核对。
 - **2026-11-25 关系视图**冒烟 PASS 21/21（`workbench/flows` 返回 12 状态 / 19 事件 / 16 条设计迁移）。
 - **2026-11-22 真实宿主冒烟** PASS 20/20；当场修掉「空 `workspaceRegistry.list()` 不回退」与「descriptor 漂移误报」（硬约束 22）。

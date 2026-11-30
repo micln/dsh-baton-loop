@@ -6,7 +6,7 @@
 - 事件、触发器、消费方、设计迁移：`flows.js`（`EVENT_DEFINITIONS` / `TRIGGERS` / `CONSUMERS` / `ISSUE_FLOW` / `TASK_FLOW`）
 - 唤醒分支：`policy.js` 的 `SUBSCRIPTION_CHAIN` / `NO_WAKE_CASES` / `decide`
 
-规模：**状态 12（需求 7 + 子任务 5）· 事件 26 · 触发器 6 · 消费方 5（另有死信兜底）· 设计迁移 16（需求 13 + 子任务 3）**。自动派审与通知的细节见 [`REVIEW-NOTIFY.md`](REVIEW-NOTIFY.md)。
+规模：**状态 12（需求 7 + 子任务 5）· 事件 28 · 触发器 7 · 消费方 5（另有死信兜底）· 设计迁移 16（需求 13 + 子任务 3）**。自动派审与通知的细节见 [`REVIEW-NOTIFY.md`](REVIEW-NOTIFY.md)；CI / PR 关联见 [`CI-LINK.md`](CI-LINK.md)。
 
 > 状态文件为容错还接受更多合法迁移（例如 `issue.started` 从 `accepted` 也能落到 `in_progress`），那是重放容错，不是设计流程；本文件与面板只列设计流程。完整合法表见 `ISSUE_TRANSITIONS`。
 
@@ -87,7 +87,7 @@ stateDiagram-v2
 | 2 | `task.completed` | `queued` | `done` | 完成回执 |
 | 3 | `task.failed` | `queued` | `failed` | 失败回执 |
 
-## 4. 触发器（6）
+## 4. 触发器（7）
 
 | id | 名称 | 说明 |
 |---|---|---|
@@ -97,6 +97,7 @@ stateDiagram-v2
 | `sweep` | 存活巡检 | 心跳巡检：停滞需求 / 子任务在原会话续跑，达上限自动停止 |
 | `ingress` | HTTP 入口 | 带签名的 webhook 或脚本；默认类型 `external.received` |
 | `review` | 自动派审 | `issue.submitted` 落地后，按 `autoReviewer` 为审查机器人新开会话（`issue.review_requested`）或记录没派出的原因（`issue.review_skipped`） |
+| `ci` | CI 关联 | `external.received` 落地后，按 `baton/<id>` 分支、已关联 PR、文中需求 id 找到需求，写 `issue.linked` / `issue.ci`；对不上只记诊断（`ci-link.js`） |
 
 ## 5. 消费方（5 + 死信）
 
@@ -117,6 +118,7 @@ flowchart LR
   S[存活巡检] --> W
   I[HTTP 入口] --> W
   RV[自动派审] --> W
+  CI[CI 关联] --> W
   W --> B[本地总线<br/>去重 · 排序 · 游标]
   B --> K[唤醒路由]
   B --> R[会话退役]
@@ -125,7 +127,7 @@ flowchart LR
   B -. 3 次失败 .-> D[死信]
 ```
 
-## 6. 事件（26）
+## 6. 事件（28）
 
 「直发」列只列会**主动**产生该类型的触发点；任何类型都可以由通用入口（`wb_bus_emit` / HTTP ingress）注入。
 
@@ -156,12 +158,14 @@ flowchart LR
 | `issue.stage_gate` | 阶段做完，等审查员或人放行（见 [`STAGES.md`](STAGES.md)） | 工具 | 状态 / 唤醒 | 不唤醒 | `in_progress` → `awaiting_acceptance`（记 `stageGate`） |
 | `issue.stage_advanced` | 进入下一阶段，带上游产出；换机器人时交给队列 | 工具 / 面板 | 状态 / 唤醒 / 退役 | 放行时唤醒原会话；换机器人不唤醒 | 下一阶段；换机器人 → `ready` |
 | `issue.stage_rejected` | 阶段 gate 打回，本阶段计一轮 | 工具 / 面板 | 状态 / 唤醒 / 退役 | 原会话；超过轮次上限不唤醒 | `awaiting_acceptance` → `in_progress` |
-| `external.received` | 任意外部事件进入总线（默认类型） | 入口 | 唤醒 | 命中规则的会话（否则不唤醒） | 不改状态 |
+| `issue.linked` | 关联 PR（webhook 或 `wb_issue_link`），记 `links.prs` | CI 关联 / 工具 | 状态 / 唤醒 / 通知（`merged` 时发 `issue.pr_merged`） | 不唤醒 | 不改状态（也不改 `updatedAt`） |
+| `issue.ci` | 一条 CI 结果，按提交汇总进 `ci` | CI 关联 | 状态 / 唤醒 / 通知（仅 `alert`） | 需求跟进会话，**仅 `alert: true`**（进行中/待验收时某提交第一次失败）；其余不唤醒 | 不改状态（也不改 `updatedAt`） |
+| `external.received` | 任意外部事件进入总线（默认类型）；CI / PR 载荷再由 CI 关联转成上面两种 | 入口 | 唤醒 | 命中规则的会话（否则不唤醒） | 不改状态 |
 
 说明：
 
 - **协议事件**：`issue.relocated` / `issue.phase` / `issue.state_changed` 当前没有主动生产者，只由通用入口注入。阶段切换实际由 `issue.commented` 的 `phase` 字段完成。
-- **总线保留类型**：`agent.idle` / `wake.decided` / `wake.suppressed` 登记在 `bus.js`，当前没有生产者或消费者，不计入 26。
+- **总线保留类型**：`agent.idle` / `wake.decided` / `wake.suppressed` 登记在 `bus.js`，当前没有生产者或消费者，不计入 28。
 - **状态投影不是总线订阅**：`index.js` 的 `projection` 订阅是兼容占位；真正的投影在 `emit-event.js` 写入项目文件时同步完成。
 
 ## 7. 按项目自定义：阶段（2026-11-30）

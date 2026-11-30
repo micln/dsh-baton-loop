@@ -46,6 +46,11 @@ export const NO_WAKE_CASES = Object.freeze([
   Object.freeze({ id: 'stage_gate', type: 'issue.stage_gate', level: 'L2', when: Object.freeze({}), reason: 'stage waits for its gate' }),
   Object.freeze({ id: 'stage_handoff', type: 'issue.stage_advanced', level: 'L2', when: Object.freeze({ handoff: true }), reason: 'the queue opens the next stage session' }),
   Object.freeze({ id: 'stage_exhausted', type: 'issue.stage_rejected', level: 'L2', when: Object.freeze({ exhausted: true }), reason: 'stage rounds exhausted; a human decides' }),
+  // CI linking (ci-link.js): a linked PR is bookkeeping, and a CI result wakes
+  // the follower only when it is the first failure of a commit (`alert: true`,
+  // computed by the producer); success, pending and repeats stay silent.
+  Object.freeze({ id: 'linked', type: 'issue.linked', level: 'L2', when: Object.freeze({}), reason: 'link recorded' }),
+  Object.freeze({ id: 'ci_quiet', type: 'issue.ci', level: 'L2', when: Object.freeze({}), unless: Object.freeze({ alert: true }), reason: 'CI passed, pending, or already reported' }),
 ])
 
 /** The no-wake case one event matches, if any. */
@@ -53,6 +58,7 @@ export function noWakeCase(event) {
   for (const entry of NO_WAKE_CASES) {
     if (entry.type !== event.type) continue
     const payload = event.payload ?? {}
+    if (entry.unless !== undefined && Object.entries(entry.unless).every(([key, value]) => payload[key] === value)) continue
     if (Object.entries(entry.when).every(([key, value]) => payload[key] === value)) return entry
   }
   return undefined

@@ -24,6 +24,7 @@
 | `autoReviewer` | 全局 + 项目（**面板不显示**） | 文本；`''` / `none` = 关（默认），机器人 id = 提交后自动派审，见 [`REVIEW-NOTIFY.md`](REVIEW-NOTIFY.md) |
 | `humanFinalAcceptance` | 全局 + 项目（面板不显示） | 布尔，默认 `true`：审查员通过只记机器初审，人终审 |
 | `reviewerDifferentModel` | 全局 + 项目（面板不显示） | 布尔，默认 `false`：审查员与跟进会话模型相同或取不到时不派审 |
+| `requireCiPass` | 全局 + 项目（面板不显示） | 布尔，默认 `false`：`true` 时提交与验收要求最新 CI 结论为成功（未收到结果也拦），面板人工跳过校验仍可放行，见 [`CI-LINK.md`](CI-LINK.md) |
 | `maxDepth` | 仅全局 | 1–32 |
 | `maxConcurrentWakes` | 仅全局 | 1–64 |
 | `reliveSweepMs` | 仅全局 | 0–86400000，0 = 关心跳 |
@@ -31,7 +32,7 @@
 
 消费点统一走 `knob(issue, key)`（项目层优先、否则 `config`）：`dispatch()` 的 `maxDepth`/`perIssueWakeBudget`、`pumpQueues()` 的 `agentLoadDefault`、`createAgent()` 的 `wakePreset`、`reconcileStalled*()` 的 `reliveCooldownMs`/`reliveLimit`、`pumpAssignments()` 的 `autoAssignTarget(issue)`。**加新的按项目旋钮时把读取点改成 `knob()`，不要直接读 `config`。**
 
-**面板不显示的字段**（`SETTINGS_FIELDS` 里 `panel: false`）：`settings()` RPC 的 `fields` 用 `panelFields()` 过滤掉它们，因为 `client.js` 还没有对应的标签、说明与控件（否则布尔会套上「显示重启按钮」的勾选文案）。面板保存一层时 `keepUnlistedSettings()` 保留该层已存的这些值；请求里显式带空串仍表示清除。面板接入时去掉 `panel: false`，同时补 `SETTINGS_FORM_KEYS` / `SETTINGS_LABELS` / `SETTINGS_HELP`。
+**面板不显示的字段**（`SETTINGS_FIELDS` 里 `panel: false`：三个自动派审开关与 `requireCiPass`）：`settings()` RPC 的 `fields` 用 `panelFields()` 过滤掉它们，因为 `client.js` 还没有对应的标签、说明与控件（否则布尔会套上「显示重启按钮」的勾选文案）。面板保存一层时 `keepUnlistedSettings()` 保留该层已存的这些值；请求里显式带空串仍表示清除。面板接入时去掉 `panel: false`，同时补 `SETTINGS_FORM_KEYS` / `SETTINGS_LABELS` / `SETTINGS_HELP`。
 
 **阶段定义不是设置字段**：按项目的多阶段流程放在 `<workspace>/.baton/stages.json`，不进 `SETTINGS_FIELDS`、没有全局层、面板不编辑；文件非法只让该项目回退到无阶段，不影响 `settings.json`。理由与格式见 [`STAGES.md`](STAGES.md)。`gate: reviewer` 未写 `reviewer` 时读本表的 `autoReviewer`（`knob()`）。
 

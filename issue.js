@@ -9,6 +9,7 @@
  */
 import { foldProgress, rejectionProgress } from './progress.js'
 import { foldStage } from './stage-model.js'
+import { foldCiLink } from './ci-link.js'
 
 /**
  * Requirement lifecycle.
@@ -532,6 +533,7 @@ function foldIssueBase(issue, event) {
     if (!canTransition(ISSUE_TRANSITIONS, issue.state, payload.state)) return issue
     return { ...issue, state: payload.state, updatedAt: ts }
   }
+  if (type === 'issue.linked' || type === 'issue.ci') return foldCiLink(issue, event) // bookkeeping: ci-link.js
   if (type === 'task.dispatched') {
     // A dispatch may name the issue state it implies: handing work out after
     // acceptance reopens the requirement. The caller supplies that state because

@@ -139,7 +139,7 @@ node migrate-lean.mjs --project <项目绝对路径> --source <域目录> [--sou
 
 ### 主动通知与阻塞分级
 
-`notify.outbound` 每项是 `{ url, secret?, events?, format? }`。不写 `events` 只发 `task.completed`（与以前一致）；可订阅 `issue.blocked`、`issue.submitted`、`issue.machine_reviewed`（审查员结论）、`issue.review_skipped`（审查员未派出）、`task.failed`、`task.completed`。`format: dingtalk` 按钉钉自定义机器人发 markdown（需求标题、状态、原因、项目），配了 `secret` 按钉钉加签（`timestamp` + `sign`）；`secret` 支持 `env:变量名`。发送失败只记诊断，不重试、不阻塞。
+`notify.outbound` 每项是 `{ url, secret?, events?, format? }`。不写 `events` 只发 `task.completed`（与以前一致）；可订阅 `issue.blocked`、`issue.submitted`、`issue.machine_reviewed`（审查员结论）、`issue.review_skipped`（审查员未派出）、`issue.ci`（某提交第一次 CI 失败）、`issue.pr_merged`、`task.failed`、`task.completed`。`format: dingtalk` 按钉钉自定义机器人发 markdown（需求标题、状态、原因、项目），配了 `secret` 按钉钉加签（`timestamp` + `sign`）；`secret` 支持 `env:变量名`。发送失败只记诊断，不重试、不阻塞。
 
 `wb_issue_block` 可带 `needs: 'agent'`，表示 agent 自己能解决的阻塞（例如在等子任务），不发通知；默认 `human` 会通知。自动停止（续跑或预算耗尽、启动失败、子任务失败）一律按 `human`。细节见 [docs/REVIEW-NOTIFY.md](docs/REVIEW-NOTIFY.md)。
 
@@ -156,6 +156,10 @@ node migrate-lean.mjs --project <项目绝对路径> --source <域目录> [--sou
 ```
 
 需求开工即进入第一个阶段（此后 dev/test 的 `phase` 不再使用）。agent 用 `wb_stage_advance({ issueId, output, evidence? })` 结束一个阶段：此时校验本阶段的验收标准，产出交给之后所有阶段。gate `none` 直接进入下一阶段；`reviewer` 复用自动派审为审查机器人新开会话，通过进入下一阶段、打回留在本阶段并计一轮；`human` 停在待验收，等人在面板通过或打回。下一阶段指定了别的 `bot` 时需求回到队列，由队列为该机器人开新会话，唤醒文案带阶段名、本阶段标准和上游产出，原会话退役。最后一个阶段用 `wb_issue_submit` 收尾（需求级标准 + 最后阶段标准），之后走原有验收。超过 `maxRounds`（gate 打回、自动续跑都计轮）或停留超过 `timeoutMs` 时自动阻塞交给人（照常通知；静默时段不计数、不升级）。文件非法会报告原因，该项目按无阶段运行。细节见 [`docs/STAGES.md`](docs/STAGES.md)。
+
+## CI / PR 关联与 CI 门禁（门禁可选）
+
+HTTP 入口收到的 GitHub 事件（`pull_request`、`check_suite`、`check_run`、`workflow_run`、`status`）和 generic CI 载荷（`{ "kind": "ci", "conclusion": "failure", "branch": "…", "sha": "…", "url": "…", "name": "…" }` 或 `{ "kind": "pr", "url": "…", "state": "merged" }`）会按顺序关联到需求：显式 `issueId` → 分支名 `baton/<issueId>` → 已关联到某条需求的分支 / 提交 / PR → PR 标题、正文或分支名里写的需求 id；都对不上只记一条诊断。需求上记录 `links.prs` 和按提交汇总的 `ci`（任一失败即失败、全部成功才成功），状态不变。需求进行中或待验收时，某个提交第一次失败会唤醒跟进会话一次，文案带失败的 check 名和链接；成功不唤醒。agent 开完 PR 可用 `wb_issue_link` 登记。设置 `requireCiPass: true`（项目或全局，默认关，面板暂不显示）后，提交和验收都要求最新 CI 为成功，面板人工跳过校验仍可放行。`issue.ci`（失败）与 `issue.pr_merged` 可订阅通知。webhook 要勾哪些事件、载荷形状与门禁文案见 [`docs/CI-LINK.md`](docs/CI-LINK.md)。
 
 ## 每条需求独立 worktree（可选）
 
@@ -246,7 +250,7 @@ workbench:
   rules: []                # 播种订阅规则，见下
 ```
 
-除 `quietHours`、`ingress`、`notify`、`rules`、模型默认值、三个 `startRetry*`、`maxTaskAttempts` 以及自动派审的三个开关（可写在项目 `.baton/settings.json`）外，其余都能在面板「设置」页改；存储里的值优先于 profile。工作区里的项目层 `<workspace>/.baton/settings.json` 只覆盖那个项目的按项目旋钮。`startRetry*` 描述的是本机怎么处理一次失败的启动，不是单条需求的偏好，所以只认 profile 配置。
+除 `quietHours`、`ingress`、`notify`、`rules`、模型默认值、三个 `startRetry*`、`maxTaskAttempts` 以及自动派审的三个开关与 `requireCiPass`（可写在项目 `.baton/settings.json`）外，其余都能在面板「设置」页改；存储里的值优先于 profile。工作区里的项目层 `<workspace>/.baton/settings.json` 只覆盖那个项目的按项目旋钮。`startRetry*` 描述的是本机怎么处理一次失败的启动，不是单条需求的偏好，所以只认 profile 配置。
 
 规则是数据，不是代码：
 
@@ -264,7 +268,7 @@ npm test          # node --test，离线、无需安装
 npm pack --dry-run
 ```
 
-结构：`index.js`（宿主插件：装配、总线推进、dispatch、boot/dispose），其组成部分拆在 `emit-event.js`（单事件写入路径）、`projects.js`（`.baton/` 快照）、`settings-api.js`、`roles.js`、`queue.js`、`liveness.js`、`agent-sessions.js`、`wake.js` / `wake-message.js`、`queries.js`、`commands-api.js`、`ingress-http.js`、`plugin-config.js`、`restart.js`；`workspace-sync.js`（把会话挂回 cwd 所属工作区）、`bus.js`（信封、claim/lease、游标、死信）、`policy.js`（决策链与闸门）、`issue.js`（issue/task 状态机辅助函数）、`flows.js`（状态与事件模型定义：状态、事件、触发器、消费方、设计迁移）、`store.js`（storage-domain 表 + 同步影子）、`tools.js` + `tools-progress.js`（十七个工具）、`progress.js`（需求进度记录）、`commands.js`（工具与面板共用的载荷构造）、`service.js` + `wire.js` + `typert.js`（Remote 面）、`client.js`（浏览器 bundle）。
+结构：`index.js`（宿主插件：装配、总线推进、dispatch、boot/dispose），其组成部分拆在 `emit-event.js`（单事件写入路径）、`projects.js`（`.baton/` 快照）、`settings-api.js`、`roles.js`、`queue.js`、`liveness.js`、`agent-sessions.js`、`wake.js` / `wake-message.js`、`queries.js`、`commands-api.js`、`ingress-http.js`、`plugin-config.js`、`restart.js`；`workspace-sync.js`（把会话挂回 cwd 所属工作区）、`bus.js`（信封、claim/lease、游标、死信）、`policy.js`（决策链与闸门）、`issue.js`（issue/task 状态机辅助函数）、`flows.js`（状态与事件模型定义：状态、事件、触发器、消费方、设计迁移）、`store.js`（storage-domain 表 + 同步影子）、`tools.js` + `tools-progress.js` + `tools-ci.js`（十八个工具）、`ci-link.js`（CI / PR 关联与 CI 门禁）、`progress.js`（需求进度记录）、`commands.js`（工具与面板共用的载荷构造）、`service.js` + `wire.js` + `typert.js`（Remote 面）、`client.js`（浏览器 bundle）。
 
 `WB_DEBUG=1` 会把启动轨迹写到 `/tmp/wb-workbench-debug.log`。
 
