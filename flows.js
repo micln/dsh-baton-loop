@@ -120,6 +120,7 @@ export const EVENT_DEFINITIONS = Object.freeze([
   Object.freeze({ type: 'issue.unblocked', subject: 'issue', producers: Object.freeze(['panel', 'agent']), consumers: Object.freeze(['state', 'wake']), wake: 'issue' }),
   Object.freeze({ type: 'issue.recovery', subject: 'issue', producers: Object.freeze(['sweep']), consumers: Object.freeze(['wake', 'recovery']), wake: 'producer' }),
   Object.freeze({ type: 'issue.updated', subject: 'issue', producers: Object.freeze(['panel']), consumers: Object.freeze(['state', 'wake']), wake: 'none' }),
+  Object.freeze({ type: 'issue.progress', subject: 'issue', producers: Object.freeze(['agent']), consumers: Object.freeze(['state', 'wake']), wake: 'none' }),
   Object.freeze({ type: 'issue.relocated', subject: 'issue', producers: Object.freeze([]), consumers: Object.freeze(['state', 'wake']), wake: 'none' }),
   Object.freeze({ type: 'issue.phase', subject: 'issue', producers: Object.freeze([]), consumers: Object.freeze(['state', 'wake']), wake: 'issue' }),
   Object.freeze({ type: 'issue.state_changed', subject: 'issue', producers: Object.freeze([]), consumers: Object.freeze(['state', 'wake']), wake: 'issue' }),

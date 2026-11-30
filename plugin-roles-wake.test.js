@@ -57,14 +57,14 @@ test('a wake never waits for the turn it started, so a tool inside that turn can
 })
 
 
-test('the plugin boots, opens its domain, and registers sixteen tools', async () => {
+test('the plugin boots, opens its domain, and registers seventeen tools', async () => {
   const { tools } = await boot()
   assert.deepEqual([...tools.keys()].sort(), [
     'wb_bot_bind', 'wb_bot_list', 'wb_bot_save',
     'wb_bus_emit', 'wb_bus_tail',
     'wb_issue_assign', 'wb_issue_block', 'wb_issue_comment', 'wb_issue_create',
     'wb_issue_get', 'wb_issue_list', 'wb_issue_review', 'wb_issue_submit',
-    'wb_issue_unblock',
+    'wb_issue_unblock', 'wb_progress_update',
     'wb_task_complete', 'wb_task_dispatch',
   ])
 })

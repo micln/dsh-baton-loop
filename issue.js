@@ -7,6 +7,7 @@
  *
  * @module dsh-workbench/issue
  */
+import { foldProgress, rejectionProgress } from './progress.js'
 
 /**
  * Requirement lifecycle.
@@ -384,6 +385,8 @@ export function foldIssue(issue, event) {
       updatedAt: ts,
     }
   }
+  // Bookkeeping only: the progress record never moves state or `updatedAt`.
+  if (type === 'issue.progress') return foldProgress(issue, event)
   if (type === 'issue.relocated') {
     // A requirement's project is metadata, not a state step: relocating must not
     // change its state, and it must never wake anyone.
@@ -458,6 +461,8 @@ export function foldIssue(issue, event) {
       // clears the flag; `submittedBy` stays as history.
       acceptedIndependently: accept ? payload.independent === true : null,
       acceptanceOverride: accept ? payload.override === true : false,
+      // A rejection keeps its note on the progress record (latest one only).
+      ...(accept ? {} : { progress: rejectionProgress(issue, payload, ts) }),
       updatedAt: ts,
     }
   }

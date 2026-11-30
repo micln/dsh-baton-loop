@@ -22,6 +22,7 @@ DSH 已经知道怎么在会话里跑一个 agent，但不知道**什么事件�
 | `wb_issue_comment` | 在 issue 下评论，可顺带改状态、标签、负责人。 |
 | `wb_issue_get` / `wb_issue_list` | 读单个 issue 及其评论尾部，或按项目、状态、标签列 issue。 |
 | `wb_issue_submit` / `wb_issue_review` / `wb_issue_block` | 提交验收（带证据）、通过或打回、报告阻塞。 |
+| `wb_progress_update` | 记录需求进度：试过什么、卡在哪、下一步（可附备注）；不唤醒、不改状态，`wb_issue_get` 读回。 |
 | `wb_task_dispatch` | 派任务：复用某个会话，或按宿主预设 / 机器人 id 开新会话（机器人 id 用默认预设，并套用它的提示词与工具策略）。 |
 | `wb_task_complete` | 结束任务；完成结果回到派发它的会话。 |
 | `wb_bus_emit` / `wb_bus_tail` | 往总线发任意事件 / 读最新事件。 |
@@ -101,6 +102,8 @@ node migrate-lean.mjs --project <项目绝对路径> --source <域目录> [--sou
 提交验收（待人验收）→ 人通过或打回（打回回到进行中）→ 通过后还能继续推动合并 / 发版。提交时跟进会话就会结束；**通过验收只改状态，不唤醒任何人**，打回才把那个会话叫回来继续改。验收不是终点：在已验收的需求里评论、或再给它派任务，需求会回到进行中——看板不会在会话还在干活、或还在等你回答时继续显示「已验收」；agent 自己写的状态说明不会重开需求。
 
 **中断后续跑。** 工作台会定期检查停滞的进行中需求和已派发子任务，尝试在原会话恢复，而不是另开会话；已经排队的消息会先被唤醒。恢复需要原会话及其预设仍可用。旧数据若没有可靠的会话关联，或恢复反复失败，需要人工处理；达到续跑上限后需求会被标为受阻并写明原因「自动续跑已达 N 次，需人工处理」，不再占用并发槽；会话修好后解除受阻即可重新获得续跑预算。静默时段内这套续跑整体暂停：不请求唤醒、也不消耗次数，不会因为根本没发生的唤醒把需求标成受阻。会话消息与工作台记录不能原子提交，异常退出时无法保证恰好执行一次；请检查原会话记录后再处理。
+
+**进度记录。** 每条需求有一份进度记录（试过什么、卡在哪、下一步，外加可选备注），存在需求状态文件里。agent 在关键节点调用 `wb_progress_update` 写入，`wb_issue_get` 读回；写进度不唤醒任何会话，也不改变需求状态。续跑、打回、解除阻塞和子任务续跑唤醒时，如果有记录，唤醒消息会附上「上次进度」一节；打回时验收批注单独记为「最近一次打回批注」，只保留最新一条。各字段有长度上限，超出截断。细节见 [docs/PROGRESS.md](docs/PROGRESS.md)。
 
 细节与工具清单见 [docs/workbench-user-journey.md](../docs/workbench-user-journey.md)。
 
@@ -226,7 +229,7 @@ npm test          # node --test，离线、无需安装
 npm pack --dry-run
 ```
 
-结构：`index.js`（宿主插件：装配、总线推进、dispatch、boot/dispose），其组成部分拆在 `emit-event.js`（单事件写入路径）、`projects.js`（`.baton/` 快照）、`settings-api.js`、`roles.js`、`queue.js`、`liveness.js`、`agent-sessions.js`、`wake.js` / `wake-message.js`、`queries.js`、`commands-api.js`、`ingress-http.js`、`plugin-config.js`、`restart.js`；`workspace-sync.js`（把会话挂回 cwd 所属工作区）、`bus.js`（信封、claim/lease、游标、死信）、`policy.js`（决策链与闸门）、`issue.js`（issue/task 状态机辅助函数）、`flows.js`（状态与事件模型定义：状态、事件、触发器、消费方、设计迁移）、`store.js`（storage-domain 表 + 同步影子）、`tools.js`（十六个工具）、`commands.js`（工具与面板共用的载荷构造）、`service.js` + `wire.js` + `typert.js`（Remote 面）、`client.js`（浏览器 bundle）。
+结构：`index.js`（宿主插件：装配、总线推进、dispatch、boot/dispose），其组成部分拆在 `emit-event.js`（单事件写入路径）、`projects.js`（`.baton/` 快照）、`settings-api.js`、`roles.js`、`queue.js`、`liveness.js`、`agent-sessions.js`、`wake.js` / `wake-message.js`、`queries.js`、`commands-api.js`、`ingress-http.js`、`plugin-config.js`、`restart.js`；`workspace-sync.js`（把会话挂回 cwd 所属工作区）、`bus.js`（信封、claim/lease、游标、死信）、`policy.js`（决策链与闸门）、`issue.js`（issue/task 状态机辅助函数）、`flows.js`（状态与事件模型定义：状态、事件、触发器、消费方、设计迁移）、`store.js`（storage-domain 表 + 同步影子）、`tools.js` + `tools-progress.js`（十七个工具）、`progress.js`（需求进度记录）、`commands.js`（工具与面板共用的载荷构造）、`service.js` + `wire.js` + `typert.js`（Remote 面）、`client.js`（浏览器 bundle）。
 
 `WB_DEBUG=1` 会把启动轨迹写到 `/tmp/wb-workbench-debug.log`。
 

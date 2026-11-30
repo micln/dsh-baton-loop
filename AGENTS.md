@@ -30,6 +30,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 | [`docs/PANEL-CLIENT.md`](docs/PANEL-CLIENT.md) | 面板（`client.js`）的结构、UI 约定、字号 token、持久化键、面板硬点与入口诊断。改 UI 前必读 |
 | [`docs/FLOWS.md`](docs/FLOWS.md) | 状态与事件模型：状态含义、设计迁移、事件、触发器、消费方；面板「关系」tab 的权威定义 |
 | [`docs/VALIDATION.md`](docs/VALIDATION.md) | 验证状态与证据（真实宿主冒烟、真实模型端到端）；结论按日期看，未验证项在文末 |
+| [`docs/PROGRESS.md`](docs/PROGRESS.md) | 需求进度记录（试过/卡在/下一步）：存储决策、`issue.progress` 不唤醒不推进、打回批注、唤醒注入与冻结 |
 | [`docs/P0-SPEC.md`](docs/P0-SPEC.md) | P0 冻结契约：验收标准/证据/独立验收/任务预算的数据形状与门禁规则 |
 | [`docs/RELEASE.md`](docs/RELEASE.md) | 与设计文档的差异、发布前检查项 |
 | [`docs/WORKTREE.md`](docs/WORKTREE.md) | 可选的每需求 git worktree（`worktreeMode`，默认关）：开工建、失败语义、会话 cwd 取舍、验收/结束后清理 |
@@ -67,9 +68,10 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 | `bus.js` | 信封归一化、去重、seq、claim/lease、游标、死信、级联深度 | 是（`bus.test.js`） |
 | `policy.js` | 决策链 L-target/L0/L1/L2/L3/L4 + 闸门顺序 | 是（`policy.test.js`） |
 | `issue.js` | issue/task 状态机与事件处理辅助函数；共享历史不得回放覆盖状态文件 | 是（`issue.test.js`） |
-| `flows.js` | 面板「关系」tab 的状态/事件模型定义：状态含义、13+3 条设计迁移、19 种事件、5 类触发器、5 类消费方。**不读事件日志、不统计历史**；迁移由 `flows.test.js` 逐条对 `foldIssue`/`foldTask` 验证。**未来按项目自定义的接缝在 `buildFlows()`**（合并项目定义并把 `source` 改为 `'project'`）。设计原文 [`docs/FLOWS.md`](docs/FLOWS.md) | 是（`flows.test.js`） |
+| `flows.js` | 面板「关系」tab 的状态/事件模型定义：状态含义、13+3 条设计迁移、20 种事件、5 类触发器、5 类消费方。**不读事件日志、不统计历史**；迁移由 `flows.test.js` 逐条对 `foldIssue`/`foldTask` 验证。**未来按项目自定义的接缝在 `buildFlows()`**（合并项目定义并把 `source` 改为 `'project'`）。设计原文 [`docs/FLOWS.md`](docs/FLOWS.md) | 是（`flows.test.js`） |
 | `store.js` | storage-domain 表封装 + 同步影子（未落盘的写立刻可读） | 是（plugin-*.test 用内存 stub） |
-| `tools.js` | 16 个 agent 工具（手写 ToolDefinition，不 import 宿主） | 是 |
+| `tools.js` / `tools-progress.js` | 17 个 agent 工具（手写 ToolDefinition，不 import 宿主）；`wb_progress_update` 在后者 | 是 |
+| `progress.js` | 需求进度记录：截断、patch 校验、折叠、打回批注、唤醒节（见 [`docs/PROGRESS.md`](docs/PROGRESS.md)） | 是（`progress.test.js`） |
 | `ingress.js` | 入口签名规则（GitHub/通用 header、HMAC 常量时间比较），不碰总线 | 是（`ingress.test.js`） |
 | `commands.js` | comment/dispatch/completion 载荷构造，工具与面板共用 | 是 |
 | `settings.js` | 设置字段表 + 全局/项目两层归一化 + 项目配置文件读写 | 是（`settings.test.js`） |

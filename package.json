@@ -23,6 +23,8 @@
     "strict-storage.js",
     "strict-import.js",
     "tools.js",
+    "tools-progress.js",
+    "progress.js",
     "commands.js",
     "service.js",
     "wire.js",
