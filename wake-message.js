@@ -2,10 +2,25 @@
  * Text and envelope of the inbox message one wake delivers.
  * Extracted from index.js; behaviour is unchanged.
  */
+import { resolve } from 'node:path'
 import { deriveWakeMessageId } from './bus.js'
 
+/**
+ * Lines telling the agent where a per-requirement worktree is. Empty when the
+ * requirement has none, so messages without a worktree are unchanged.
+ */
+export function worktreeLines(worktree, workspacePath) {
+  if (worktree === null || typeof worktree !== 'object' || typeof worktree.path !== 'string' || typeof worktree.branch !== 'string') return []
+  const path = typeof workspacePath === 'string' && workspacePath !== '' ? resolve(workspacePath, worktree.path) : worktree.path
+  const base = typeof worktree.base === 'string' ? `，基于 ${worktree.base.slice(0, 12)}` : ''
+  return [
+    `本需求有独立的 git worktree：${path}（分支 ${worktree.branch}${base}）。所有改动都在这个目录里做（cd 进去或用 git -C），提交到分支 ${worktree.branch}；禁止直接修改主干/默认分支，也不要改会话启动目录里的文件。`,
+    `该目录不存在时（例如验收后已清理），先运行 git worktree add ${path} ${worktree.branch} 再继续。`,
+  ]
+}
+
 /** Payload text for the inbox message a wake delivers. */
-export function wakeMessageText(event, decision) {
+export function wakeMessageText(event, decision, context = {}) {
   const lines = [
     `[wb:${event.id}] ${event.type} · ${event.source} · ${event.partition}`,
     `唤醒原因：${decision.reason}（${decision.level}）`,
@@ -14,6 +29,7 @@ export function wakeMessageText(event, decision) {
   const payload = event.payload ?? {}
   if (typeof payload.summary === 'string' && payload.summary !== '') lines.push(payload.summary)
   else if (Object.keys(payload).length > 0) lines.push(JSON.stringify(payload).slice(0, 1_500))
+  lines.push(...worktreeLines(payload.worktree ?? context.worktree, context.workspacePath))
   // The closing line is the only place that tells a freshly woken agent what the
   // workbench expects of it. Without the submit instruction the requirement never
   // reaches "待人验收" — the journey dead-ends in "进行中".
@@ -39,11 +55,11 @@ export function wakeMessageText(event, decision) {
 }
 
 /** The inbox message one wake appends. Deterministic id ⇒ the inbox itself dedupes. */
-export function buildWakeMessage(event, decision, targetKey) {
+export function buildWakeMessage(event, decision, targetKey, context) {
   return {
     id: deriveWakeMessageId(event.seq, targetKey),
     role: 'user',
-    content: [{ type: 'text', text: wakeMessageText(event, decision) }],
+    content: [{ type: 'text', text: wakeMessageText(event, decision, context) }],
     source: { kind: 'user' },
   }
 }

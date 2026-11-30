@@ -21,8 +21,9 @@
  * @param {(sessionId: string, roleId: string) => unknown} deps.bindRole bind a session to a role.
  * @param {(sessionId: string) => string} deps.applyRolePolicy re-apply a bound role's tool policy.
  * @param {Function} deps.createAgent open a fresh wake session.
+ * @param {(issue: object) => Promise<object|undefined>} [deps.prepareWorktree] per-requirement worktree, see worktree.js.
  */
-export function createQueue({ runtime, config, trace, emit, commandKey, localSessionOrigin, refreshProjects, projectAvailable, knob, autoAssignTarget, getRole, bindRole, applyRolePolicy, createAgent }) {
+export function createQueue({ runtime, config, trace, emit, commandKey, localSessionOrigin, refreshProjects, projectAvailable, knob, autoAssignTarget, getRole, bindRole, applyRolePolicy, createAgent, prepareWorktree }) {
 /**
  * Start the requirements this agent may work on now: a requirement in `ready`
  * waits here until the agent has a free slot, which is what makes the queue
@@ -40,6 +41,9 @@ async function startIssue(issue) {
   // An assignee that names a role is not a preset: the session starts on the
   // default preset and the role supplies its prompt and tool policy instead.
   const roleAssignee = issue.assignee !== null && issue.assignee !== undefined && getRole(issue.assignee) !== undefined
+  // Optional per-requirement worktree (off by default); a git failure throws and
+  // takes the start-retry path below like any other failed start.
+  const worktree = prepareWorktree === undefined ? undefined : await prepareWorktree(current)
   const agent = await createAgent(roleAssignee ? undefined : issue.assignee ?? undefined, issue.id)
   // An assignee naming a role also binds that session to it, so the prompt and
   // tool policy follow the requirement instead of the preset alone.
@@ -63,6 +67,7 @@ async function startIssue(issue) {
       phase: 'dev',
       summary,
       wake: { mode: 'reuse', sessionId: agent.id },
+      ...(worktree === undefined ? {} : { worktree }),
     },
   }, current)
   trace(`start ${issue.id} -> ${agent.id}`)

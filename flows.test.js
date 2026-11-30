@@ -177,3 +177,19 @@ test('the model carries effects and reserved types for the panel', () => {
   assert.deepEqual(model.deadLetter, { id: 'dead', kind: 'fallback' })
   assert.deepEqual(model.phases, ['dev', 'test'])
 })
+
+test('optional payload fields are declared and fold into the requirement', () => {
+  const declared = EVENT_DEFINITIONS.filter(item => item.optionalPayload !== undefined)
+    .map(item => `${item.type}:${item.optionalPayload.join(',')}`)
+  assert.deepEqual(declared, ['issue.started:worktree'])
+  const worktree = { path: '.baton/worktrees/flow-issue', branch: 'baton/flow-issue', base: 'abc123' }
+  const edge = ISSUE_FLOW.find(item => item.event === 'issue.started')
+  const started = foldIssue(probeIssue('ready'), eventOf(edge, { ...ISSUE_CASES[3].payload, worktree }))
+  assert.deepEqual(started.worktree, worktree)
+  const plain = foldIssue(probeIssue('ready'), eventOf(edge, ISSUE_CASES[3].payload))
+  assert.equal(Object.hasOwn(plain, 'worktree'), false, 'without the field the record keeps its old keys')
+  // Removal rides the existing retire consumer of accept/close.
+  for (const type of ['issue.reviewed', 'issue.closed']) {
+    assert.ok(EVENT_DEFINITIONS.find(item => item.type === type).consumers.includes('retire'))
+  }
+})

@@ -72,7 +72,10 @@ async function wake(event, decision, issueId, issueLeadTarget = false) {
   const targetKey = decision.mode === 'fresh'
     ? `fresh:${decision.preset ?? 'default'}`
     : `reuse:${decision.sessionId}`
-  const message = buildWakeMessage(event, decision, targetKey)
+  // A per-requirement worktree (worktreeMode: per-issue) is named in every wake
+  // of that requirement; without one the message is unchanged.
+  const owner = issueId === undefined ? undefined : runtime.store.get('issues', issueId)?.issue
+  const message = buildWakeMessage(event, decision, targetKey, { worktree: owner?.worktree, workspacePath: owner?.workspacePath })
   const doneKey = `wake:${message.id}`
   if (!await runtime.store.flush()) throw new Error(`cannot verify durable wake state: ${runtime.store.lastWriteError}`)
   const prior = runtime.store.get('meta', doneKey)?.value
