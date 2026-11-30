@@ -95,7 +95,7 @@
 
 最后阶段做完调用 **`wb_issue_submit`**（不是 `wb_stage_advance`，它会报错指路）。提交校验 = 需求级 criteria **加上**最后阶段的 criteria（证据 id 用 `qa.1` 这种），任一缺证据都拒绝、不写事件。非最后阶段调用 `wb_issue_submit` 被拒绝。之后完全是原验收流程：`awaiting_acceptance`、自动派审（`autoReviewer`）、独立验收、`humanFinalAcceptance`；验收打回回到最后阶段并计一轮。
 
-需求级 criteria 只在最终提交与验收时校验；阶段 criteria 只在该阶段推进时校验（最后阶段的在提交时）。两套 id 不冲突（`crit-N` 与 `<stage>.N`）。
+CI 门禁（`requireCiPass`，见 [`CI-LINK.md`](CI-LINK.md)）同样只在最终提交与验收时生效；阶段 gate 的放行不看 CI。需求级 criteria 只在最终提交与验收时校验；阶段 criteria 只在该阶段推进时校验（最后阶段的在提交时）。两套 id 不冲突（`crit-N` 与 `<stage>.N`）。
 
 ## 6. 轮次上限与超时升级
 

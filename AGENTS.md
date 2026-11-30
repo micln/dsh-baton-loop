@@ -103,7 +103,8 @@ WB_DEBUG=1 dsh --profile <p> ...  # 启动轨迹写 /tmp/wb-workbench-debug.log
 
 完整记录（最新一条在最上面，含真实宿主冒烟、真实模型端到端、三态建需求、重启按钮）见 [`docs/VALIDATION.md`](docs/VALIDATION.md)。
 
-- **最新：2026-11-30 CI/PR 关联 + CI 门禁（分支 `feat/ci-link`，基于 `feat/verify-notify` 合并后的提交）**：`npm test` 577 通过；本 worktree `node scripts/host-smoke.mjs` PASS 21/21（关系视图 25 事件 / 7 触发器）。真实 GitHub webhook 投递、Codeup/云效/Jenkins 回调、真实 LLM 对 CI 失败唤醒的反应、面板展示 `links`/`ci` 均未验证（冒烟不发 CI 载荷），见 [`docs/CI-LINK.md`](docs/CI-LINK.md) §11。`npm pack --dry-run`（临时 cache）51 个文件，含 `ci-link.js`、`tools-ci.js`。
+- **最新：2026-11-30 按项目多阶段流程（分支 `feat/stages`，已合并 master 的 CI/PR 关联）**：合并后 `npm test` 597 通过；本 worktree `node scripts/host-smoke.mjs` 合并前后均 PASS 21/21（合并后关系视图 28 事件 / 7 触发器）；冒烟不覆盖阶段推进。真实宿主上的换机器人开会话、真实 LLM 多阶段闭环、面板展示阶段未验证，见 [`docs/STAGES.md`](docs/STAGES.md) §9。
+- **2026-11-30 CI/PR 关联 + CI 门禁（分支 `feat/ci-link`，基于 `feat/verify-notify` 合并后的提交）**：`npm test` 577 通过；本 worktree `node scripts/host-smoke.mjs` PASS 21/21（关系视图 25 事件 / 7 触发器）。真实 GitHub webhook 投递、Codeup/云效/Jenkins 回调、真实 LLM 对 CI 失败唤醒的反应、面板展示 `links`/`ci` 均未验证（冒烟不发 CI 载荷），见 [`docs/CI-LINK.md`](docs/CI-LINK.md) §11。`npm pack --dry-run`（临时 cache）51 个文件，含 `ci-link.js`、`tools-ci.js`。
 - **2026-11-30 自动派审 + 主动通知（分支 `feat/verify-notify`，已合并 master 的 worktree 与 progress）**：合并后 `npm test` 551 通过；`node scripts/host-smoke.mjs` PASS 21/21（关系视图 23 事件 / 6 触发器）。真实钉钉 webhook、真实 LLM 审查闭环、真实宿主上的模型取值路径未验证，见 [`docs/REVIEW-NOTIFY.md`](docs/REVIEW-NOTIFY.md) §5。
 - **2026-11-27 P0 + 关系模型**（隔离 `DSH_HOME` + 临时 web profile）`node scripts/host-smoke.mjs` PASS 20/20；`npm test` 488 通过。面板的验收标准区块、验收卡与关系视图只有单测，真实浏览器渲染未核对。
 - **2026-11-25 关系视图**冒烟 PASS 21/21（`workbench/flows` 返回 12 状态 / 19 事件 / 16 条设计迁移）。

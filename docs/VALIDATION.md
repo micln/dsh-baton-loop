@@ -4,7 +4,16 @@
 结论的时效性以小节标题里的日期为准，最新一条在最上面。**未验证项不要当成已完成。**
 
 
-**最新一条（优先看）：CI/PR 关联 + CI 门禁（2026-11-30，分支 `feat/ci-link`）**
+**最新一条（优先看）：按项目多阶段流程（2026-11-30，分支 `feat/stages`，已合并 master 的 CI/PR 关联）**
+
+| 项目 | 结果 |
+|---|---|
+| 单测 | 合并后 `npm test` 597 pass / 0 fail（新增 `stage-model.test.js` 7 个、`plugin-stages.test.js` 13 个；合并前分支单独 571） |
+| 真实宿主冒烟 | 合并前后各跑一次 `node scripts/host-smoke.mjs`，均 **PASS 21/21**；合并后 `relation views` 返回 events=28 / triggers=7。冒烟不写 `stages.json`、不跑阶段推进 |
+| 发布白名单 | `npm pack --dry-run`（临时 cache）54 个文件，含 `stage-model.js`、`stages.js`、`tools-stages.js` |
+| 未验证 | 真实宿主上的阶段推进、换机器人开会话与原会话退役、真实 LLM 多阶段闭环、面板展示阶段（`client.js` 未接入），见 [`STAGES.md`](STAGES.md) §9 |
+
+**上一条：CI/PR 关联 + CI 门禁（2026-11-30，分支 `feat/ci-link`）**
 
 | 项目 | 结果 |
 |---|---|
