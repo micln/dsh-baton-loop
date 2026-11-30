@@ -288,3 +288,18 @@ export function foldStage(prev, next, event) {
       return next
   }
 }
+
+/**
+ * Read-only stage fields for a view (`wb_issue_get`, panel `issueView`).
+ * Empty for a requirement without a stage, so unstaged views keep their keys.
+ */
+export function stageView(issue) {
+  if (typeof issue?.stage !== 'string') return {}
+  return {
+    stage: issue.stage,
+    stageRounds: { ...(issue.stageRounds ?? {}) },
+    stageStartedAt: issue.stageStartedAt ?? null,
+    stageOutputs: Object.fromEntries(Object.entries(issue.stageOutputs ?? {}).map(([id, value]) => [id, { ...value }])),
+    stageGate: issue.stageGate == null ? null : { ...issue.stageGate },
+  }
+}

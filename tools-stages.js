@@ -10,6 +10,8 @@
 import { acceptanceGaps, parseEvidence } from './issue.js'
 import { stageIndex, STAGE_OUTPUT_LIMIT } from './stage-model.js'
 
+export { stageView } from './stage-model.js'
+
 const ANY_OBJECT = Object.freeze({ type: 'object', additionalProperties: true })
 
 function render(_args, value) {

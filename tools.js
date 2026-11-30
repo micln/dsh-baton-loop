@@ -13,7 +13,7 @@ import { randomUUID } from 'node:crypto'
 import { acceptanceGaps, parseCriteria, parseEvidence } from './issue.js'
 import { readProgress } from './progress.js'
 import { progressTool } from './tools-progress.js'
-import { stageSubmitGaps, stageTool } from './tools-stages.js'
+import { stageSubmitGaps, stageTool, stageView } from './tools-stages.js'
 
 /** Permissive output schema: the tool runtime validates values as lossless JSON. */
 const ANY_OBJECT = Object.freeze({ type: 'object', additionalProperties: true })
@@ -403,6 +403,7 @@ export function registerTools(ctx, api) {
           evidence: issue.evidence ?? [],
           submittedBy: issue.submittedBy ?? null,
           progress: readProgress(issue),
+          ...stageView(issue),
           tasks: issue.tasks,
           createdAt: issue.createdAt,
           updatedAt: issue.updatedAt,
