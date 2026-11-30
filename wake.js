@@ -6,7 +6,7 @@
  * Extracted from index.js; behaviour is unchanged.
  */
 import { randomUUID } from 'node:crypto'
-import { buildWakeMessage } from './wake-message.js'
+import { buildWakeMessage, progressNoteFor, wakeMessageText } from './wake-message.js'
 
 /**
  * @param {object} deps
@@ -61,6 +61,13 @@ function freshPromptRole(sessionId) {
   return marker?.role === boundRole ? null : boundRole
 }
 
+/** The requirement whose progress a wake would carry (a task wake uses its issue). */
+function progressIssue(event) {
+  const task = event.payload?.taskId ? runtime.store.get('tasks', event.payload.taskId)?.task : undefined
+  const issueId = event.subject?.kind === 'issue' ? event.subject.id : event.payload?.issueId ?? task?.issueId
+  return issueId === undefined ? undefined : runtime.store.get('issues', issueId)?.issue
+}
+
 /** Deliver one wake into an existing or a fresh session. */
 async function wake(event, decision, issueId, issueLeadTarget = false) {
   // The session is decided before the message: a bot bound to a fresh session
@@ -95,6 +102,10 @@ async function wake(event, decision, issueId, issueLeadTarget = false) {
   } else {
     promptRole = freshPromptRole(plannedSessionId)
   }
+  // The progress section is frozen with the intent like the prompt decision:
+  // the record may change before a replay, and the queued text must not.
+  const progressNote = prior !== undefined ? (prior.progressNote ?? '') : progressNoteFor(event, progressIssue(event))
+  if (progressNote !== '') message.content[0].text = wakeMessageText(event, decision, progressNote)
   const prompt = promptRole === null ? '' : rolePromptText(promptRole)
   if (prompt !== '') message.content[0].text = `${prompt}\n\n${message.content[0].text}`
   const stillValid = () => {
@@ -139,7 +150,7 @@ async function wake(event, decision, issueId, issueLeadTarget = false) {
     if (!await runtime.store.flush()) throw new Error('cannot persist reconciled wake')
     return
   }
-  runtime.store.put('meta', doneKey, { value: { phase: 'intent', sessionId, eventId: event.id, rolePrompt: promptRole !== null, role: promptRole } })
+  runtime.store.put('meta', doneKey, { value: { phase: 'intent', sessionId, eventId: event.id, rolePrompt: promptRole !== null, role: promptRole, ...(progressNote === '' ? {} : { progressNote }) } })
   if (!await runtime.store.flush()) throw new Error('cannot persist wake intent; no session was started')
   if (!stillValid()) throw new Error(`project or recovery state unavailable before session access: ${event.id}`)
   agent = decision.mode === 'fresh'
@@ -164,7 +175,7 @@ async function wake(event, decision, issueId, issueLeadTarget = false) {
   await Promise.race([idle.catch(() => undefined), delay(config.wakeFlushTimeoutMs)])
   if (!await ctx.sessions.flush(agent.session)) throw new Error(`cannot persist session wake ${message.id}`)
   if (promptRole !== null) markPrompted(agent.id, promptRole)
-  runtime.store.put('meta', doneKey, { value: { at: Date.now(), sessionId: agent.id, eventId: event.id, delivered: true, rolePrompt: promptRole !== null } })
+  runtime.store.put('meta', doneKey, { value: { at: Date.now(), sessionId: agent.id, eventId: event.id, delivered: true, rolePrompt: promptRole !== null, ...(progressNote === '' ? {} : { progressNote }) } })
   if (!await runtime.store.flush()) throw new Error('cannot persist wake delivery')
   runtime.status.lastWake = { eventId: event.id, sessionId: agent.id, mode: decision.mode }
 }

@@ -108,7 +108,7 @@ test('the event view shows the pipeline, the matrix, and every definition', () =
   for (const heading of ['事件全景', '事件关系矩阵', '事件定义', '触发器', '消费方']) {
     assert.match(rendered.text, new RegExp(heading))
   }
-  assert.match(rendered.text, /事件类型 19/)
+  assert.match(rendered.text, /事件类型 20/)
   assert.match(rendered.text, /3 次失败/)
   assert.match(rendered.text, /需求创建/)
   assert.match(rendered.text, /建立需求卡/)
@@ -122,7 +122,7 @@ test('the matrix has one row per event and marks triggers and consumers apart', 
   const t = dict('zh')
   const rendered = core.FlowMatrix({ t, data: model() })
   const rows = rendered.props.children.flat()
-  assert.equal(rows.length, 20, 'header + 19 events')
+  assert.equal(rows.length, 21, 'header + 20 events')
   const body = rows[1]
   const cells = body.props.children.flat().slice(1)
   assert.equal(cells.length + 1, 11, 'event + 5 triggers + 5 consumers')
