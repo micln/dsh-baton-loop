@@ -5,7 +5,7 @@ import { mergeSettings, removeProjectSettings } from './settings.js'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { normalizeSettings, projectFields, readProjectSettings, writeProjectSettings } from './settings.js'
+import { SETTINGS_FIELDS, normalizeSettings, projectFields, readProjectSettings, writeProjectSettings } from './settings.js'
 
 test('project settings use .baton and do not read the legacy file', () => {
   const root = mkdtempSync(join(tmpdir(), 'baton-settings-'))
@@ -248,17 +248,20 @@ test('implicit and explicit revisions reject changes and unread baselines', () =
   assert.throws(() => writeProjectSettings(root, {}), /changed/)
 })
 
-test('review knobs are project-overridable, hidden from the panel, and survive a panel save', async () => {
+test('review knobs are project-overridable, shown in the panel, and survive a save that omits them', async () => {
   const { keepUnlistedSettings, panelFields } = await import('./settings.js')
   assert.deepEqual(normalizeSettings({ autoReviewer: ' verifier ', humanFinalAcceptance: 'false', reviewerDifferentModel: true }),
     { autoReviewer: 'verifier', humanFinalAcceptance: false, reviewerDifferentModel: true })
-  for (const key of ['autoReviewer', 'humanFinalAcceptance', 'reviewerDifferentModel']) {
+  for (const key of ['autoReviewer', 'humanFinalAcceptance', 'reviewerDifferentModel', 'requireCiPass', 'worktreeMode']) {
     assert.equal(projectFields().includes(key), true)
-    assert.equal(panelFields().some(field => field.key === key), false, 'no label/help/control in client.js yet')
+    assert.equal(panelFields().some(field => field.key === key), true, `${key} is rendered by the settings tab`)
   }
+  assert.equal(panelFields().length, SETTINGS_FIELDS.length, 'no field is file-only any more')
   const stored = { autoReviewer: 'verifier', reliveLimit: 5 }
+  // An older panel bundle that does not send a field yet must not wipe it.
   assert.deepEqual(keepUnlistedSettings({ reliveLimit: 7 }, { reliveLimit: '7' }, stored), { reliveLimit: 7, autoReviewer: 'verifier' })
-  assert.deepEqual(keepUnlistedSettings({}, { autoReviewer: '' }, stored), {}, 'an explicit clear still clears')
+  assert.deepEqual(keepUnlistedSettings({}, { autoReviewer: '', reliveLimit: '' }, stored), {}, 'an explicit clear still clears')
+  assert.deepEqual(keepUnlistedSettings({ autoReviewer: 'none' }, { autoReviewer: 'none' }, stored), { autoReviewer: 'none', reliveLimit: 5 }, '"none" is a written off, not a clear')
 })
 
 test('worktreeMode is a per-project enum that defaults to off', async () => {
@@ -271,13 +274,13 @@ test('worktreeMode is a per-project enum that defaults to off', async () => {
   assert.deepEqual(normalizeSettings({ worktreeMode: 'always' }), {})
 })
 
-test('requireCiPass is a per-project bool, off by default, hidden from the panel', async () => {
+test('requireCiPass is a per-project bool, off by default, shown in the panel', async () => {
   const { normalizeSettings, projectFields, panelFields } = await import('./settings.js')
   const { normalizeConfig } = await import('./plugin-config.js')
   assert.equal(normalizeConfig({}).requireCiPass, false)
   assert.equal(normalizeConfig({ requireCiPass: 'yes' }).requireCiPass, false, 'only an explicit true turns the gate on')
   assert.equal(normalizeConfig({ requireCiPass: true }).requireCiPass, true)
   assert.ok(projectFields().includes('requireCiPass'))
-  assert.equal(panelFields().some(field => field.key === 'requireCiPass'), false)
+  assert.equal(panelFields().find(field => field.key === 'requireCiPass').kind, 'bool')
   assert.deepEqual(normalizeSettings({ requireCiPass: 'true' }), { requireCiPass: true })
 })

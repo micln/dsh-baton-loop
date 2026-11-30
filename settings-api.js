@@ -148,7 +148,7 @@ async function presetOptions() {
         })),
         roles: listRoles().map(role => ({ id: role.id, name: role.name, avatar: role.avatar ?? '' })),
         presets: await presetOptions(),
-        fields: panelFields().map(field => ({ key: field.key, scope: field.scope, kind: field.kind, min: field.min ?? null, max: field.max ?? null })),
+        fields: panelFields().map(field => ({ key: field.key, scope: field.scope, kind: field.kind, min: field.min ?? null, max: field.max ?? null, options: field.options ? [...field.options] : null })),
       }
     },
     /**

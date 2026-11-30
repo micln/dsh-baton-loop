@@ -4,7 +4,16 @@
 结论的时效性以小节标题里的日期为准，最新一条在最上面。**未验证项不要当成已完成。**
 
 
-**最新一条（优先看）：按项目多阶段流程（2026-11-30，分支 `feat/stages`，已合并 master 的 CI/PR 关联）**
+**最新一条（优先看）：面板接入四批能力（2026-11-30，分支 `feat/panel-loop`）**
+
+| 项目 | 结果 |
+|---|---|
+| 单测 | `npm test` 605 pass / 0 fail（新增 `loop-panel.test.js` 7 个、`plugin-settings-restart.test.js` 1 个；改写 `settings.test.js` 两条「面板不显示」断言） |
+| 真实宿主冒烟 | `node scripts/host-smoke.mjs` **PASS 21/21**（冒烟不覆盖面板渲染） |
+| 真实浏览器 | 用冒烟 `--keep` 留下的隔离 `DSH_HOME` 起真实宿主，签名 ingress 注入阶段/进度/PR/CI/阻塞/机器初审事件，ego-browser 打开 `?wbdebug=1` 面板截图（`docs/screenshots/panel-*.png`）；设置页保存审查员 + CI 门禁后重新读取一致；human gate 点「阶段放行」后 design → dev。数据不是真实 agent / 真实 webhook 产生的 |
+| 未核对 | 暗色主题、窄屏断点、阶段打回按钮、关系页 `stages`/`stageFlow`、真实审查员会话写的 `machineReview` |
+
+**上一条：按项目多阶段流程（2026-11-30，分支 `feat/stages`，已合并 master 的 CI/PR 关联）**
 
 | 项目 | 结果 |
 |---|---|

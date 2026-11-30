@@ -21,8 +21,13 @@ const LEGACY = {
   // only one feature at a time landed; the 2026-11-27 merge of the relations tab
   // (5418 on master) and P0 acceptance UI (5304 on the branch) is a 3-way merge
   // of two independent additions, so the file is 5705 and the budget moves to
-  // exactly that: no headroom was bought, trim before adding to it.
-  'client.js': 5705,
+  // exactly that: no headroom was bought, trim before adding to it. 5878
+  // (2026-11-30, branch feat/panel-loop) bought the loop panel: settings
+  // controls for the review / CI / worktree knobs, the detail's stage pill and
+  // outputs fold, the read-only progress block, CI/PR links, machine-review and
+  // stage-gate wording on the review card, block needs. Its strings and CSS went
+  // to the chunks and the glyph path table moved to client.styles.js (-14).
+  'client.js': 5878,
 }
 
 const dir = new URL('.', import.meta.url)

@@ -73,7 +73,7 @@
 
 ## 7. 验收前 CI 门禁（`requireCiPass`）
 
-- 设置项 `requireCiPass`：布尔，**默认 `false`**，全局 + 项目两层（`.baton/settings.json` 或 profile `config`），`panel: false`（面板暂不显示，面板保存时 `keepUnlistedSettings` 保留它）。关闭时行为与以前完全一致。
+- 设置项 `requireCiPass`：布尔，**默认 `false`**，全局 + 项目两层（`.baton/settings.json` 或 profile `config`），设置页是勾选框（2026-11-30 起；保存请求没带它时 `keepUnlistedSettings` 保留已存值）。关闭时行为与以前完全一致。
 - 开启后 `ciGaps(issue, true)`（与 `acceptanceGaps` 并列）在两处生效：
   - `wb_issue_submit`：emit 之前校验，不通过就抛错、不写事件。
   - `reviewIssue(accept)`（工具与面板共用）：同样的缺口。
@@ -99,4 +99,4 @@
 ## 11. 已验证 / 未验证
 
 - 已验证（离线）：`npm test` 覆盖 §2 每种 GitHub 事件映射、§3 generic 载荷、§4 四条规则与歧义/不匹配、§5 汇总与旧 sha、§6 只唤醒一次与成功不唤醒、§7 门禁开/关/项目层/override、§8 工具、§9 订阅，以及一条用真实 HMAC-SHA256 签名、经插件真实路由 handler 的端到端入口测试（401 / 202 / 重投去重）。
-- **未验证**：真实 GitHub webhook 投递（正文字段以 GitHub 文档为准，按其 schema 手写的样本测试）、Codeup / 云效 / Jenkins 的真实回调（需用户在对方流水线里按 §3 拼载荷）、真实 LLM 会话收到 CI 失败唤醒后的行为、面板上 `links` / `ci` 的展示（面板尚未接入，只在 `wb_issue_get` / 状态文件里可见）。
+- **未验证**：真实 GitHub webhook 投递（正文字段以 GitHub 文档为准，按其 schema 手写的样本测试）、Codeup / 云效 / Jenkins 的真实回调（需用户在对方流水线里按 §3 拼载荷）、真实 LLM 会话收到 CI 失败唤醒后的行为。面板展示 `links` / `ci`（2026-11-30）已在隔离真实宿主 + 浏览器里用 ingress 注入的 `issue.linked` / `issue.ci` 核对过，见 [`PANEL-CLIENT.md`](PANEL-CLIENT.md)「循环信息」。

@@ -55,6 +55,24 @@
 - **不要把 `decision.reason` 直接渲染**：它是给日志看的英文句子，会重复且不可读（被拦截时宿主还会往里追加 `(suppressed: …)`）。
 - 变量走宿主主题 token（只有 `--dsw-alias-*` / `--dsw-specific-*` 存在，`--dsh-color-*` 是旧名，写了取不到值）并都带 fallback；样式表用引用计数（`liveInstalls`），最后一个实例卸载才移除。
 
+## 循环信息：阶段 / 进度 / CI·PR / 机器初审 / 阻塞分级 / worktree（2026-11-30）
+
+宿主侧四批能力（worktree、进度、自动派审 + 阻塞分级、CI/PR、多阶段）的面板接线。**只读数据全部复用已有 RPC，没加新 RPC，`wire.js` 与 client 镜像都没改**：
+
+- `listIssues` / `getIssue` 的 `issueView` 本轮补了 `worktree`（`{path,branch,base}` 或 null）、`links: { prs: [] }`、`ci`（含 `runs`，或 null）——行上要标红 CI 失败，所以列表行也带（体积小：PR ≤ 若干条、runs 有上限）。`progress` 仍只在详情（`withEvidence`）里。详情还带 `stageDefs`（`service.stageDefsView(workspacePath)`：`{id,label,gate,maxRounds,timeoutMs}`，读项目 `.baton/stages.json`，坏文件或没有就是 `[]`），只在需求有 `stage` 时出现。`blockedNeeds` / `reviewRequest` / `machineReview` / `stage*` 原本就在。
+- 唯一的写操作是阶段放行 / 打回，它走已有的 `remote.reviewIssue`（宿主 `commands-api.reviewIssue` 先问 `stages.gated(issue)`），所以没有新 RPC，也就没有老宿主降级问题；老宿主的 `issueView` 不带新字段时，各区块的读函数返回 null，区块不渲染。
+- **纯读函数挂在 `core` 上**（`loop-panel.test.js` 钉死）：`blockNeeds(issue)`（`'agent'` 仅当宿主明说，否则 `'human'`）、`stageGated(issue)`（`awaiting_acceptance` + `stageGate.stage === stage`）、`stageInfo(issue, now)`（名称、第几/共几、轮次/上限、停留毫秒、gate 种类、上游产出；停 gate 时连同本阶段待放行产出）、`durationText(ms)`、`ciView(issue)`（无 run 时 status=`none`，链接过 `safeHref`）、`progressView(progress)`、`machineReviewView(issue)`（passed / rejected / requested / skipped）。组件 `LoopPills` / `StageSection` / `ProgressSection` / `LinksSection` 也导出。
+- **「需要我」**：`needsMeReason` 对 `blocked` 只在 `blockNeeds(issue) === 'human'` 时返回 `'blocked'`；`needs: 'agent'` 的阻塞不进筛选、不进计数（会话卡在提问上的 `decision` 原因照旧优先）。受阻 callout 末尾用 pill 写明「需要你处理」或「agent 自己能解决」。
+- **头部 pill**（`LoopPills`，放在标签前）：阶段 pill 用新 tone `data-tone=stage`（`SELECTED` 底 + `ACCENT` 字，**不要用 `info`**：浅色主题下 `info` 在阶段 pill 上几乎看不见，浏览器核对时发现）；worktree 是 `button.wb-pill.wb-pill-btn`（分支名，点击 `copyText(path)` + notice，按要求**不做打开目录**）；CI pill 用 `CI_TONES`（success/danger/warn/neutral），有链接时是 `a.wb-pill`。列表行 CI 失败时多一个 danger pill。
+- **正文下方顺序**：阶段（轨道 pill + 产出 `<details class="wb-fold">`，默认折叠）→ 进度（`details.wb-loop.wb-fold`，默认展开，打回批注用 warn callout）→ CI 与 PR（CI 用 `.wb-callout`，失败 `data-tone=danger`；多个 check 时逐个 pill；PR 列表 `.wb-pr-list`）→ 受阻 / 决策 callout → 验收标准。
+- **进度只读**：理由见 [`PROGRESS.md`](PROGRESS.md)——写入路径是 `issue.progress` 事件落项目状态文件，本地存储域不在这条路径上；人要补充就写评论。
+- **验收卡**：`stageGated` 时标题「阶段放行：<阶段>」、pill「阶段放行，不是需求验收」、一行说明（reviewer gate 再补「已派审查员」），按钮文案 `stageRelease` / `stageReject`，批注占位 `stageGatePlaceholder`；**不显示需求级标准，也没有「仍要通过」**（gate 放行不跑需求级门禁）。「需要我」行内快捷动作对 gate 是 `release`（同一 `reviewIssue(accept)`，notice 换成 `stageReleasedNotice`）。非 gate 时 `machineReviewView` 有值就在卡片里加一行 `.wb-review-hint[data-kind]`，passed 时 pill 换成「机器初审已通过，待你终审」。
+- **设置页**：见 [`SETTINGS.md`](SETTINGS.md)「面板字段」。本轮顺带修掉一个既有样式 bug：`.wb-field input{width:100%}` 让设置页勾选框被拉宽、勾选文案被挤成省略号（devMode 一直如此，浏览器核对时发现），加了 `.wb-field .wb-check` 规则。
+- **token 与字号**：新增样式全部在 `client.styles.js`，只用既有 `BORDER/SURFACE/HOVER/SELECTED/MUTED/TEXT/ACCENT`、`--wb-ui/--wb-meta/--wb-tag` 和宿主 `--dsw-alias-state-*`（带 fallback），没有新字号字面量；danger/warn callout 沿用 pill 同色系 rgba。
+- **chunk 搬家**：`GLYPH_PATHS`（图标路径纯数据）从 `client.js` 移到 `client.styles.js` 的 `GLYPHS` 导出，`loadChunks` 载入后赋值（chunk 失败时图标为空，不抛）。改 chunk 后照旧要 `touch client.js` 才热更新。
+- **行数额度**：`client.js` 5705 → 5878（+173），`size-limit.test.js` 的 `LEGACY` 按最终行数一次上调到 5878，注释写明本轮买到什么。文案（en/zh 各 ~45 键）进 `client.dicts.js`（655 → 679 行）、CSS 进 `client.styles.js`（416 → 465 行），设置三张表合并成一张 `SETTINGS_TEXT`，图标表搬出，抵掉约 30 行。
+- **真实浏览器核对（2026-11-30）**：隔离 `DSH_HOME`（`host-smoke.mjs --keep` 留下的临时 profile）+ `?wbdebug=1` 起真实宿主，用签名 ingress 注入 `issue.created/started(stage, worktree)/stage_advanced/progress/linked/ci/stage_gate/blocked(needs)/submitted/review_requested/machine_reviewed`，在 ego-browser 里打开面板截图：[`screenshots/`](screenshots/)（`panel-settings.png`、`panel-stage-detail.png`、`panel-progress-ci.png`、`panel-machine-review.png`、`panel-block-agent.png`、`panel-needs-me.png`、`panel-stage-released.png`）。实际点过：设置页选审查员 + 勾 CI 门禁后保存、重新读取值仍在；human gate 点「阶段放行」后需求进入下一阶段（design → dev）、验收卡消失。**没核对**：暗色主题、窄屏 container 断点、阶段打回按钮、真实 agent / 真实 webhook 产生的数据、关系页的 `stages`/`stageFlow`（仍未渲染）。
+
 ## 面板硬点（原 AGENTS.md，2026-11-27 移入）
 
 

@@ -313,6 +313,32 @@ window.__ModuleLoader__.load({
 .wb-callout{display:flex;gap:8px;align-items:flex-start;padding:8px 10px;border:1px solid ${BORDER};border-radius:8px;background:${RAISED};font-size:var(--wb-ui);color:${MUTED};margin:0 0 12px;line-height:var(--wb-ui-lh)}
 .wb-callout b{color:${TEXT};font-weight:600}
 .wb-callout[data-tone=warn]{border-color:rgba(210,153,34,.38);background:rgba(210,153,34,.08)}
+/* Loop facts (stages, progress, CI/PR): same tokens as the criteria block; a red
+   CI reuses the danger pill colours so a failure reads at a glance. */
+.wb-callout[data-tone=danger]{border-color:rgba(229,83,75,.4);background:rgba(229,83,75,.08)}
+.wb-callout[data-tone=danger] b{color:var(--dsw-alias-state-error-primary,#dc2626)}
+.wb-callout a,.wb-pr-list a,a.wb-pill{color:${ACCENT};text-decoration:none}
+.wb-callout a:hover,.wb-pr-list a:hover,a.wb-pill:hover{text-decoration:underline}
+.wb-pill[data-tone=stage]{background:${SELECTED};color:${ACCENT}}
+.wb-pill-btn{border:0;font-family:inherit;cursor:pointer}
+.wb-pill-btn:hover{background:${HOVER};color:${TEXT}}
+.wb-loop{margin:0 0 14px;max-width:820px}
+.wb-loop>.wb-section-title{margin-top:0}
+.wb-loop-row{display:inline-flex;flex-wrap:wrap;align-items:center;gap:4px;margin:0 0 8px}
+.wb-callout .wb-loop-row{margin:4px 0 0;display:flex}
+.wb-fold>summary{display:flex;align-items:center;gap:8px;cursor:pointer;list-style:none;padding:4px 0;font-size:var(--wb-ui);line-height:var(--wb-ui-lh);color:${TEXT}}
+.wb-fold>summary::-webkit-details-marker{display:none}
+.wb-fold>summary::before{content:'▸';color:${MUTED};font-size:var(--wb-tag);line-height:var(--wb-tag-lh)}
+.wb-fold[open]>summary::before{content:'▾'}
+details.wb-loop>summary.wb-section-title{font-size:var(--wb-meta);line-height:var(--wb-meta-lh);color:${MUTED}}
+.wb-fold>.wb-md{padding:8px 12px;margin:2px 0 8px;border:1px solid ${BORDER};border-radius:8px;background:${SURFACE}}
+.wb-progress{display:grid;grid-template-columns:minmax(56px,auto) 1fr;gap:4px 12px;margin:4px 0 6px}
+.wb-progress dt{color:${MUTED};font-size:var(--wb-meta);line-height:var(--wb-meta-lh);padding-top:2px}
+.wb-progress dd{margin:0;min-width:0}
+.wb-pr-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px;font-size:var(--wb-ui);line-height:var(--wb-ui-lh)}
+.wb-pr-list li{display:flex;align-items:center;gap:8px;min-width:0;overflow-wrap:anywhere}
+.wb-review-hint[data-kind=passed] b{color:var(--dsw-alias-state-success-primary,#16a34a)}
+.wb-review-hint[data-kind=rejected] b{color:var(--dsw-alias-state-error-primary,#dc2626)}
 .wb-avatar{flex:none;display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;border-radius:50%;font-size:12px;font-weight:600;line-height:1;user-select:none}
 .wb-actor-dot{flex:none;width:7px;height:7px;border-radius:50%;display:inline-block;background:${MUTED}}
 .wb-actor-dot[data-actor=human]{background:var(--dsw-alias-state-idle-primary,#3b82f6)}
@@ -348,6 +374,11 @@ window.__ModuleLoader__.load({
 .wb-field select{appearance:auto;cursor:pointer}
 .wb-field.wb-check{flex-direction:row;align-items:center;gap:8px}
 .wb-field.wb-check input{width:auto;margin:0;padding:0}
+/* A settings checkbox sits inside a .wb-field: without this the field's
+   width:100% input rule stretched the box and squeezed its text to an ellipsis. */
+.wb-field .wb-check{display:inline-flex;padding:7px 0;color:${TEXT};font-size:var(--wb-ui);line-height:var(--wb-ui-lh)}
+.wb-field .wb-check input{width:auto;flex:none;margin:0;padding:0;border:0}
+.wb-field .wb-check>span{white-space:normal}
 .wb-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:0 14px}
 .wb-subhead{margin:12px 0 6px;font-size:var(--wb-meta);line-height:var(--wb-meta-lh);font-weight:600;color:${TEXT}}
 .wb-role-avatar{cursor:default}
@@ -411,6 +442,24 @@ window.__ModuleLoader__.load({
 @container (max-width:340px){.wb-owner-name{display:none}}`
     }
 
-    return { stylesheet }
+    /** Stroked 24×24 icon paths for the panel's `Glyph` (no host icon set dependency). */
+    const GLYPHS = Object.freeze({
+      comment: ['M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'],
+      bolt: ['M13 2 3 14h9l-1 8 10-12h-9l1-8z'],
+      tag: ['M20.59 13.41 12 22l-9-9V4a2 2 0 0 1 2-2h9l8.59 8.59a2 2 0 0 1 0 2.82z', 'M7.5 7.5h.01'],
+      folder: ['M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z'],
+      search: ['M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z', 'M21 21l-4.35-4.35'],
+      close: ['M18 6 6 18', 'M6 6l12 12'],
+      send: ['m22 2-7 20-4-9-9-4z', 'M22 2 11 13'],
+      check: ['M20 6 9 17l-5-5'],
+      alert: ['M12 9v4', 'M12 17h.01', 'M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z'],
+      clock: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z', 'M12 6v6l4 2'],
+      branch: ['M6 3v12', 'M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M18 9a9 9 0 0 1-9 9'],
+      edit: ['M12 20h9', 'M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z'],
+      arrowUp: ['M12 19V5', 'm5 12 7-7 7 7'],
+      arrowDown: ['M12 5v14', 'm19 12-7 7-7-7'],
+    })
+
+    return { stylesheet, GLYPHS }
   },
 })

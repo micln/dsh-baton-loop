@@ -12,7 +12,7 @@
 | `humanFinalAcceptance` | `true` | `true`：审查员通过只记「机器初审」，需求仍停在 `awaiting_acceptance` 等人终审；`false`：审查员通过直接 `accepted` |
 | `reviewerDifferentModel` | `false` | `true`：审查员有效模型与跟进会话相同（或取不到）时不派审，记诊断并通知 |
 
-三个字段都是 `scope: 'both'`，但标了 `panel: false`：`client.js` 还没有它们的标签、说明和控件（本次不许改 `client.js`），所以 `settings()` RPC 的 `fields` 不返回它们，面板看不到；改法是写 `<workspace>/.baton/settings.json` 或 profile `config`。面板保存某一层时，`keepUnlistedSettings()` 把这一层里已存的这三个值带上，不会被面板保存冲掉；面板以后接入时删掉 `panel: false` 并补 `SETTINGS_FORM_KEYS` / `SETTINGS_LABELS` / `SETTINGS_HELP`。
+三个字段都是 `scope: 'both'`，2026-11-30 起在设置页可见（`autoReviewer` 是带「关闭」的机器人下拉，另两个是勾选框，见 [`SETTINGS.md`](SETTINGS.md)）；也可以写 `<workspace>/.baton/settings.json` 或 profile `config`。保存请求里没带的键由 `keepUnlistedSettings()` 保留。
 
 ### 流程
 
@@ -116,7 +116,7 @@ notify:
 - `wb_issue_block({ needs: 'human' | 'agent' })`，默认 `human`。折叠为 `issue.blockedNeeds`（缺省 `'human'`），解除阻塞时清空。
 - `needs: 'agent'`：agent 自己能解决的阻塞（例如在等子任务），不发通知；唤醒行为与以前完全一样（人工阻塞仍唤醒 owner）。
 - 自动阻塞（续跑/预算/启动重试/任务失败）没有 `needs`，按 `human` 处理并通知。
-- 面板尚未显示 `blockedNeeds` / `reviewRequest` / `machineReview`；`issueView` 已经返回这三个字段，`client.js` / `wire.js` 未改。
+- 面板（2026-11-30）：验收卡显示 `machineReview` 的结论与批注（通过时标「机器初审已通过，待你终审」），`reviewRequest` 进行中 / 跳过也有一行；受阻详情显示 `blockedNeeds`，「需要我」只收 `human`（缺省按 human）。读的是已有 `getIssue` / `listIssues`，没加 RPC。
 
 ## 4. 事件与消费方变化（同步到 `flows.js` / [`FLOWS.md`](FLOWS.md)）
 
@@ -129,4 +129,4 @@ notify:
 - 真实钉钉 webhook（加签、markdown 渲染、限流）。
 - 真实 LLM 审查会话的一轮完整闭环（派审 → 审查员重跑命令 → `wb_issue_review`）；只用 stub agent 验证。
 - 真实宿主上 `agent.model.current()` / `sessionQuery.readSession()` 的取值路径；只按宿主源码实现并在 stub 上测。
-- 面板展示：三个新设置与三个新字段都没有 UI。
+- 面板展示已接入并在隔离真实宿主 + 浏览器里核对过（见 [`PANEL-CLIENT.md`](PANEL-CLIENT.md)「循环信息」）；真实审查员会话产生的 `machineReview` 未在面板上看过（核对用的是 ingress 注入的事件）。

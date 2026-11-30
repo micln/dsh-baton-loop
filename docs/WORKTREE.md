@@ -14,7 +14,7 @@
 
 基准 ref 与超时描述「本机怎么跑 git」，和启动重试三个旋钮一样只认 profile。
 
-**UI 待接入**：`client.js` 会按字段表通用渲染出这一项，但只有兜底控件——标签是原始键名 `worktreeMode`、普通文本框、没有说明文案（`SETTINGS_LABELS` / `SETTINGS_HELP` / 下拉都在 `client.js` 里）。本次按约束不改 `client.js`，所以设置页能填 `off` / `per-issue` 并保存，但下拉、中文标签与说明（「加字段必须同时加说明」）留给下一个改 `client.js` 的负责人。
+**UI（2026-11-30 接入）**：设置页是下拉（关闭 / 每需求），带中英文标签与说明；选项来自 `settings()` RPC 字段上的 `options`，旧宿主不带时退回文本框。
 
 ## 开工（`startIssue`）
 
@@ -67,5 +67,5 @@
 - 退役被取消（期间来了唤醒）或退役时状态已变，`onRetire` 不触发，不会清理；之后没有补扫。留下的 worktree 需人工 `git worktree remove`。
 - 验收后人类评论把需求重开回 `in_progress`（LIFECYCLE「验收后又有新工作」）时不会重建 worktree；文案里的恢复命令依赖 agent 执行。
 - 多机共享项目时，另一台机器上的 `worktree` 记录在本机路径下可能不存在：清理记 `missing`，唤醒文案按本机工作区解析路径。
-- 面板没有显示 `lastWorktree*` 诊断，只在 `status()` 里。
+- 面板（2026-11-30）在详情头部显示 `worktree.branch`，点击复制相对路径（不做打开目录）。`lastWorktree*` 诊断仍只在 `status()` 里，面板不显示；设置页的 `worktreeMode` 已是下拉。
 - 只用 `node --test`（假 exec 单测 + 真实 git 的插件级测试）验证；2026-11-30 `node scripts/host-smoke.mjs` PASS 21/21，但冒烟不开 `per-issue`，只说明默认关闭时宿主装配不受影响。真实宿主里开启后的建/删、真实模型 turn 是否会按文案在 worktree 里干活**未验证**。
