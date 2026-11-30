@@ -36,6 +36,10 @@ export const NO_WAKE_CASES = Object.freeze([
   Object.freeze({ id: 'text_edit', type: 'issue.updated', level: 'L2', when: Object.freeze({}), reason: 'requirement text edit' }),
   Object.freeze({ id: 'accepted', type: 'issue.reviewed', level: 'L2', when: Object.freeze({ verdict: 'accept' }), reason: 'acceptance ends the work' }),
   Object.freeze({ id: 'automated_stop', type: 'issue.blocked', level: 'L2', when: Object.freeze({ automated: true }), reason: 'automatic stop ends the work' }),
+  // The follower already retired on submit; a machine pre-review waits for a
+  // human, and a skipped review is a notice for a human, not work for a session.
+  Object.freeze({ id: 'machine_review', type: 'issue.machine_reviewed', level: 'L2', when: Object.freeze({}), reason: 'machine pre-review waits for a human' }),
+  Object.freeze({ id: 'review_skipped', type: 'issue.review_skipped', level: 'L2', when: Object.freeze({}), reason: 'review not sent; a human decides' }),
 ])
 
 /** The no-wake case one event matches, if any. */

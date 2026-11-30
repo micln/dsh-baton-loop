@@ -74,6 +74,14 @@ export const DEFAULTS = Object.freeze({
   // How many requirements one agent may run at once; ready ones queue behind.
   agentLoadDefault: 3,
   agentLoad: Object.freeze({}),
+  /**
+   * Automatic review of submitted requirements (auto-review.js). `''` / `'none'`
+   * is off; a bot id opens a fresh session for that bot on every submission.
+   * With `humanFinalAcceptance` the bot's accept is only a machine pre-review.
+   */
+  autoReviewer: '',
+  humanFinalAcceptance: true,
+  reviewerDifferentModel: false,
 })
 
 /** Fill defaults and coerce obviously wrong values instead of crashing a host. */

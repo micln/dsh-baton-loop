@@ -7,6 +7,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { buildWakeMessage } from './wake-message.js'
+import { reviewStillWanted } from './auto-review.js'
 
 /**
  * @param {object} deps
@@ -109,6 +110,7 @@ async function wake(event, decision, issueId, issueLeadTarget = false) {
     if (event.type === 'issue.started') return currentIssue?.state === 'in_progress' && currentIssue.leadSessionId === event.payload?.sessionId && isLocalOrigin(currentIssue.sessionOrigin)
     if (event.type === 'task.dispatched') return currentTask?.state === 'queued' && currentTask.issueId === event.payload?.issueId && currentTask.mode === event.payload?.mode && currentTask.sessionId === event.payload?.sessionId && currentTask.prompt === event.payload?.prompt
     if (event.type === 'issue.recovery') return currentIssue?.state === 'in_progress' && currentIssue.leadSessionId === event.payload?.sessionId && isLocalOrigin(currentIssue.sessionOrigin)
+    if (event.type === 'issue.review_requested') return reviewStillWanted(currentIssue, event)
     if (event.type === 'task.recovery') return currentTask?.state === 'queued' && currentTask.sessionId === event.payload?.wake?.sessionId && isLocalOrigin(currentTask.sessionOrigin)
     return true
   }

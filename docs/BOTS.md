@@ -21,6 +21,7 @@
 - 机器人提示词只在**一条会话的第一次唤醒**注入：新会话（`decision.mode === 'fresh'` 的派单，或 `startIssue()` 建好后用 `wake:{mode:'reuse'}` 发的 `issue.started`），以及会话改绑到另一个机器人（`wb_bot_bind`）后的下一次唤醒。之后只发 `wakeMessageText()` 的「为什么唤醒 / 接下来做什么」。是否注入必须在写 `wake:<messageId>` 意图时算好并记进意图（`{ phase:'intent', rolePrompt, role }`）；重放一律用意图里的决定，**不再读绑定**，否则崩溃重投时正文会变、撞上「wake identity collision」。标记 `meta/rolePrompt_<sessionId> = { role, at }` 只在投递成功时与 `delivered:true` 同一个 `store.flush()` 写入；旧记录没有 `rolePrompt` 字段按 false（已投递过）。机器人没提示词或会话未绑定：行为不变。`wake-prompt-once.test.js` 钉死首次注入、改绑、空提示词与崩溃重放。
 - 派单：`wb_task_dispatch` 的 `preset` 可直接填机器人 id——新会话按默认预设（`wakePreset`）打开，机器人的提示词与工具策略绑定到这条会话；填既不是机器人、也不是宿主预设的名字会在写事件前报错（见硬约束 24）。
 - 工具：`wb_bot_list` / `wb_bot_save` / `wb_bot_bind`（工具总数 16）。`wb_bot_save` 的 `load` 缺省取**当前设置里的** `agentLoadDefault`（保存时读 `config.agentLoadDefault`；传 0 或留空同样走默认），`avatar` 可选（空 = 名字首字）。面板新建机器人时并发数留空 = 跟随默认。
+- 自动派审（[`REVIEW-NOTIFY.md`](REVIEW-NOTIFY.md)）：`autoReviewer` 填机器人 id 时，每次提交为该机器人新开一个审查会话（预先 `bindRole`，首唤醒注入提示词、套工具策略）。机器人的 `model` **只在审查会话上生效**：在 `llm` 的 provider 里解析成 `{provider, model}`，钉到 `meta/sessionModel_<sessionId>`，`agentOptionsFor(sessionId)` 建会话时覆盖默认模型；其余会话仍不读机器人的 `model`。审查会话不计入机器人的并发 `load`，在它自己的结论之后退役。
 - 局限：MCP 是全局 fleet + 项目级挂载，技能靠目录扫描，**都不按机器人**；要按机器人分必须改 `dsh-mcp-autoload` 与技能加载层。
 
 ### 14. 唤醒会话必须 `select` 预设，`create()` 不会挂载 composition

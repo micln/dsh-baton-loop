@@ -74,6 +74,30 @@ export const SETTINGS_FIELDS = Object.freeze([
     description: 'Wake budget one requirement may spend.',
   }),
   Object.freeze({
+    key: 'autoReviewer',
+    scope: 'both',
+    kind: 'text',
+    // Not in the settings tab yet (client.js has no label, help or control for
+    // it): edited in `.baton/settings.json` or profile config, and kept intact
+    // when the panel saves a layer without it (see `keepUnlistedSettings`).
+    panel: false,
+    description: 'Bot id that reviews a submitted requirement in a fresh session; "none" (or empty) turns it off.',
+  }),
+  Object.freeze({
+    key: 'humanFinalAcceptance',
+    scope: 'both',
+    kind: 'bool',
+    panel: false,
+    description: 'A reviewer bot\'s accept only records a machine pre-review; a human still gives the final verdict.',
+  }),
+  Object.freeze({
+    key: 'reviewerDifferentModel',
+    scope: 'both',
+    kind: 'bool',
+    panel: false,
+    description: 'Skip the automatic review when the reviewer would run on the same model as the follower.',
+  }),
+  Object.freeze({
     key: 'maxDepth',
     scope: 'global',
     kind: 'int',
@@ -154,6 +178,29 @@ export function normalizeSettings(values) {
     if (parsed !== undefined) settings[field.key] = parsed
   }
   return settings
+}
+
+/** Fields the settings tab renders; `panel: false` ones are file/profile only for now. */
+export function panelFields() {
+  return SETTINGS_FIELDS.filter(field => field.panel !== false)
+}
+
+/**
+ * A panel save only sends the fields it renders. Keys it cannot show must keep
+ * their stored value instead of being dropped by the save.
+ * @param incoming - normalized values the panel sent.
+ * @param raw - the raw values object (to tell "absent" from "cleared").
+ * @param stored - the layer's current values.
+ * @returns incoming plus the stored values of unlisted, absent fields.
+ */
+export function keepUnlistedSettings(incoming, raw, stored) {
+  const kept = { ...incoming }
+  const sent = raw !== null && typeof raw === 'object' ? raw : {}
+  for (const field of SETTINGS_FIELDS) {
+    if (field.panel !== false || Object.hasOwn(sent, field.key)) continue
+    if (stored?.[field.key] !== undefined) kept[field.key] = stored[field.key]
+  }
+  return kept
 }
 
 /** Fields the project layer is allowed to override. */

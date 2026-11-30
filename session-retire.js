@@ -24,6 +24,11 @@ export const RETIRE_WAIT_MS = 120_000
 
 const SETTLED = new Set(['awaiting_acceptance', 'accepted', 'closed'])
 
+/** A follower session ends once its requirement settles. */
+const leadSettled = (issue, sessionId) => issue.leadSessionId === sessionId && SETTLED.has(issue.state)
+/** A reviewer session (auto-review.js) ends once it gave its verdict. */
+const reviewerDone = (issue, sessionId) => issue.reviewRequest?.sessionId === sessionId
+
 /** Unref'd sleep: a pending retirement must never hold the process open. */
 function sleep(ms) {
   return new Promise(resolve => {
@@ -42,7 +47,7 @@ function sleep(ms) {
 export function createRetirement({ readIssue, onRetire = () => {}, onError = () => {}, trace = () => {}, waitMs = RETIRE_WAIT_MS } = {}) {
   /** sessionId → the handle that can end it. */
   const handles = new Map()
-  /** sessionId → issueId whose settlement is waiting for the turn to drain. */
+  /** sessionId → { issueId, wanted } whose settlement is waiting for the turn to drain. */
   const requests = new Map()
 
   async function retire(sessionId) {
@@ -55,14 +60,15 @@ export function createRetirement({ readIssue, onRetire = () => {}, onError = () 
     // The submit turn may still be running (the tool call is what led here), so
     // wait for it instead of cancelling the turn that reported the work done.
     if (agent?.status !== 'idle') await Promise.race([agent.whenIdle().catch(() => undefined), sleep(waitMs)])
-    const issueId = requests.get(sessionId)
+    const request = requests.get(sessionId)
     // Cancelled by a wake (a comment, a rejection): the session is wanted again.
-    if (issueId === undefined) return
+    if (request === undefined) return
+    const { issueId, wanted } = request
     requests.delete(sessionId)
     // Re-read before ending: the requirement may have been reopened or rebound
     // while this was waiting.
     const issue = readIssue(issueId)
-    if (issue === undefined || issue.leadSessionId !== sessionId || !SETTLED.has(issue.state)) return
+    if (issue === undefined || !wanted(issue, sessionId)) return
     if (handles.get(sessionId) !== handle) return
     await handle.dispose()
     handles.delete(sessionId)
@@ -89,31 +95,43 @@ export function createRetirement({ readIssue, onRetire = () => {}, onError = () 
 
     /**
      * Called after a dispatched event was acknowledged: settle means "submitted,
-     * accepted or closed", and only then does the bound session end.
+     * accepted or closed", and only then does the bound session end. A reviewer
+     * session ends after its own verdict.
      */
     settle(event) {
       const type = event.type
+      const issueId = event.payload?.issueId ?? event.subject?.id
+      if (typeof issueId !== 'string') return
+      // A reviewer bot's verdict (pre-review, accept or reject) ends the review
+      // session it was opened for; the follower is handled below as before.
+      if (type === 'issue.machine_reviewed' || type === 'issue.reviewed') {
+        const reviewer = readIssue(issueId)?.reviewRequest?.sessionId
+        if (typeof reviewer === 'string' && reviewer === event.payload?.bySessionId) request(reviewer, issueId, reviewerDone)
+      }
       const settles = type === 'issue.submitted' || type === 'issue.closed'
         || (type === 'issue.reviewed' && event.payload?.verdict === 'accept')
       if (!settles) return
-      const issueId = event.payload?.issueId ?? event.subject?.id
-      if (typeof issueId !== 'string') return
       const issue = readIssue(issueId)
       const sessionId = issue?.leadSessionId
       if (typeof sessionId !== 'string' || sessionId === '') return
       if (!SETTLED.has(issue.state)) return
-      if (!handles.has(sessionId) || requests.has(sessionId)) return
-      requests.set(sessionId, issueId)
-      retire(sessionId).catch(error => {
-        requests.delete(sessionId)
-        onError({ sessionId, issueId, error })
-        trace(`retire:failed ${sessionId} ${error?.message ?? error}`)
-      })
+      request(sessionId, issueId, leadSettled)
     },
 
     /** Sessions currently tracked; diagnostics and tests only. */
     tracked() {
       return [...handles.keys()]
     },
+  }
+
+  /** Queue one retirement; `wanted` re-checks the requirement after the turn drains. */
+  function request(sessionId, issueId, wanted) {
+    if (!handles.has(sessionId) || requests.has(sessionId)) return
+    requests.set(sessionId, { issueId, wanted })
+    retire(sessionId).catch(error => {
+      requests.delete(sessionId)
+      onError({ sessionId, issueId, error })
+      trace(`retire:failed ${sessionId} ${error?.message ?? error}`)
+    })
   }
 }

@@ -243,6 +243,12 @@ export function emptyIssue(id, { title, body, labels, assignee, mainSessionId, b
     submittedBy: null,
     acceptedIndependently: null,
     acceptanceOverride: false,
+    // Automatic review (auto-review.js) and block triage: who the block waits
+    // for (`human` | `agent`), the reviewer session asked for this submission,
+    // and the reviewer's verdict when it is only a machine pre-review.
+    blockedNeeds: null,
+    reviewRequest: null,
+    machineReview: null,
     wakeCount: 0,
     createdAt: ts,
     updatedAt: ts,
@@ -267,6 +273,16 @@ export function emptyTask(id, { issueId, preset, mode, sessionId, sessionOrigin,
     wakeSeq: 0,
     createdAt: ts,
     updatedAt: ts,
+  }
+}
+
+/** The machine pre-review a reviewer bot's verdict records. */
+function machineReviewOf(payload, ts) {
+  return {
+    verdict: payload.verdict === 'reject' ? 'reject' : 'accept',
+    reviewerSessionId: typeof payload.reviewerSessionId === 'string' ? payload.reviewerSessionId : null,
+    at: ts,
+    note: typeof payload.note === 'string' && payload.note !== '' ? payload.note.slice(0, 2000) : null,
   }
 }
 
@@ -360,6 +376,7 @@ export function foldIssue(issue, event) {
       ...issue,
       state: 'blocked',
       blockedReason: typeof payload.reason === 'string' ? payload.reason : '',
+      blockedNeeds: payload.needs === 'agent' ? 'agent' : 'human',
       blockedAt: ts,
       // Remember where to resume: a blocked requirement goes back to the step it
       // was interrupted at, which is `in_progress` when it already had a session.
@@ -414,6 +431,7 @@ export function foldIssue(issue, event) {
       ...issue,
       state: target,
       blockedReason: null,
+      blockedNeeds: null,
       blockedAt: null,
       resumeState: null,
       updatedAt: ts,
@@ -427,6 +445,8 @@ export function foldIssue(issue, event) {
       phase: null,
       evidence: parseEvidence(payload.evidence),
       submittedBy: payload.by ?? null,
+      // A new submission is a new thing to review.
+      machineReview: null,
       updatedAt: ts,
     }
   }
@@ -444,8 +464,31 @@ export function foldIssue(issue, event) {
       // clears the flag; `submittedBy` stays as history.
       acceptedIndependently: accept ? payload.independent === true : null,
       acceptanceOverride: accept ? payload.override === true : false,
+      ...(payload.machine === true ? { machineReview: machineReviewOf(payload, ts) } : {}),
       updatedAt: ts,
     }
+  }
+  if (type === 'issue.review_requested' || type === 'issue.review_skipped') {
+    if (issue.state !== 'awaiting_acceptance') return issue
+    const requested = type === 'issue.review_requested'
+    return {
+      ...issue,
+      reviewRequest: {
+        status: requested ? 'requested' : 'skipped',
+        roleId: typeof payload.roleId === 'string' ? payload.roleId : null,
+        sessionId: requested && typeof payload.sessionId === 'string' ? payload.sessionId : null,
+        submittedEventId: typeof payload.submittedEventId === 'string' ? payload.submittedEventId : null,
+        ...(requested ? {} : { reason: typeof payload.reason === 'string' ? payload.reason : null }),
+        at: ts,
+      },
+      updatedAt: ts,
+    }
+  }
+  // A reviewer bot's accept while a human keeps the final verdict: recorded,
+  // the state stays `awaiting_acceptance`.
+  if (type === 'issue.machine_reviewed') {
+    if (issue.state !== 'awaiting_acceptance') return issue
+    return { ...issue, machineReview: machineReviewOf(payload, ts), updatedAt: ts }
   }
   // Closing is how a stuck requirement releases its agent's slot: without it an
   // in-progress requirement that never gets submitted blocks the queue forever.

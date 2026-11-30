@@ -177,3 +177,22 @@ test('the model carries effects and reserved types for the panel', () => {
   assert.deepEqual(model.deadLetter, { id: 'dead', kind: 'fallback' })
   assert.deepEqual(model.phases, ['dev', 'test'])
 })
+
+test('auto-review events record review state without moving the requirement', () => {
+  const model = buildFlows()
+  for (const type of ['issue.review_requested', 'issue.review_skipped', 'issue.machine_reviewed']) {
+    const definition = model.events.find(item => item.type === type)
+    assert.ok(definition, `${type} is defined`)
+    assert.equal(definition.effects.length, 0, `${type} has no designed state move`)
+  }
+  assert.ok(model.triggers.some(trigger => trigger.id === 'review'))
+  const waiting = probeIssue('awaiting_acceptance')
+  const requested = foldIssue(waiting, { id: 'e1', seq: 1, ts: 5, type: 'issue.review_requested', payload: { issueId: 'flow-issue', roleId: 'verifier', sessionId: 's-r', submittedEventId: 'e0' } })
+  assert.equal(requested.state, 'awaiting_acceptance')
+  assert.deepEqual(requested.reviewRequest, { status: 'requested', roleId: 'verifier', sessionId: 's-r', submittedEventId: 'e0', at: 5 })
+  const reviewed = foldIssue(requested, { id: 'e2', seq: 2, ts: 6, type: 'issue.machine_reviewed', payload: { issueId: 'flow-issue', verdict: 'accept', reviewerSessionId: 's-r', note: 'ok' } })
+  assert.equal(reviewed.state, 'awaiting_acceptance')
+  assert.deepEqual(reviewed.machineReview, { verdict: 'accept', reviewerSessionId: 's-r', at: 6, note: 'ok' })
+  const blocked = foldIssue(probeIssue('in_progress'), { id: 'e3', seq: 3, ts: 7, type: 'issue.blocked', payload: { issueId: 'flow-issue', reason: 'subtask', needs: 'agent' } })
+  assert.equal(blocked.blockedNeeds, 'agent')
+})

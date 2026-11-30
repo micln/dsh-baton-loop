@@ -23,6 +23,11 @@ export function wakeMessageText(event, decision) {
     lines.push(`做完了调用 wb_issue_submit（issueId=${issueId}，summary 一句话说明改了什么）；中途被卡住就调用 wb_issue_block（issueId=${issueId}，reason=原因），别默默停下。`)
     lines.push('需求若有验收标准，提交时用 wb_issue_submit 的 evidence 逐条给证据（有 command 的写 command + exitCode=0，没有 command 的写 verdict）；缺证据会被拒绝。')
     lines.push('需要人决策时直接说出来，不要自己猜。')
+  } else if (event.type === 'issue.review_requested') {
+    // The brief (criteria + evidence) is the summary above; this is the job.
+    const issueId = event.payload?.issueId ?? event.subject?.id
+    lines.push(`逐条复核：有 command 的断言就自己重跑一遍，人工断言按需求正文核对；不要替提交者改代码。`)
+    lines.push(`核完调用 wb_issue_review（issueId=${issueId}，verdict=accept 或 reject，body 写明每条断言的复核结论）。`)
   } else if (event.type === 'issue.submitted') {
     lines.push('有人提交了这条需求等你验收；看完再决定接受或打回。')
   } else if (event.type === 'issue.reviewed') {

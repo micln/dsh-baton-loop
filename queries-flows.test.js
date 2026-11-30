@@ -27,8 +27,8 @@ function queriesOf() {
 test('the model view never reads project state or the event log', () => {
   const model = queriesOf().flows({})
   assert.deepEqual(model, buildFlows({ workspace: '' }))
-  assert.equal(model.counts.events, 19)
-  assert.equal(model.counts.triggers, 5)
+  assert.equal(model.counts.events, 22)
+  assert.equal(model.counts.triggers, 6)
   assert.equal(model.counts.consumers, 5)
   assert.equal(model.counts.issueStates, 7)
 })

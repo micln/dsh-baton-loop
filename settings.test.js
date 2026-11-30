@@ -5,7 +5,7 @@ import { mergeSettings, removeProjectSettings } from './settings.js'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { readProjectSettings, writeProjectSettings } from './settings.js'
+import { normalizeSettings, projectFields, readProjectSettings, writeProjectSettings } from './settings.js'
 
 test('project settings use .baton and do not read the legacy file', () => {
   const root = mkdtempSync(join(tmpdir(), 'baton-settings-'))
@@ -246,4 +246,17 @@ test('implicit and explicit revisions reject changes and unread baselines', () =
   const read = readProjectSettings(root)
   writeFileSync(read.path, '{"version":1,"settings":{"agentLoadDefault":7}}')
   assert.throws(() => writeProjectSettings(root, {}), /changed/)
+})
+
+test('review knobs are project-overridable, hidden from the panel, and survive a panel save', async () => {
+  const { keepUnlistedSettings, panelFields } = await import('./settings.js')
+  assert.deepEqual(normalizeSettings({ autoReviewer: ' verifier ', humanFinalAcceptance: 'false', reviewerDifferentModel: true }),
+    { autoReviewer: 'verifier', humanFinalAcceptance: false, reviewerDifferentModel: true })
+  for (const key of ['autoReviewer', 'humanFinalAcceptance', 'reviewerDifferentModel']) {
+    assert.equal(projectFields().includes(key), true)
+    assert.equal(panelFields().some(field => field.key === key), false, 'no label/help/control in client.js yet')
+  }
+  const stored = { autoReviewer: 'verifier', reliveLimit: 5 }
+  assert.deepEqual(keepUnlistedSettings({ reliveLimit: 7 }, { reliveLimit: '7' }, stored), { reliveLimit: 7, autoReviewer: 'verifier' })
+  assert.deepEqual(keepUnlistedSettings({}, { autoReviewer: '' }, stored), {}, 'an explicit clear still clears')
 })

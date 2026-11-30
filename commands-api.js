@@ -8,6 +8,7 @@
 import { randomUUID } from 'node:crypto'
 import { commentEvent, completionEvent, dispatchEvent } from './commands.js'
 import { acceptanceGaps, parseCriteria } from './issue.js'
+import { machineReviewRoute } from './auto-review.js'
 
 /**
  * @param {object} deps
@@ -22,8 +23,9 @@ import { acceptanceGaps, parseCriteria } from './issue.js'
  * @param {(key: string) => (object|undefined)} deps.resolveWorkspace a workspace choice from the panel.
  * @param {(cwd: string) => object} deps.describeWorkspace which project a directory belongs to.
  * @param {() => object} deps.internal the plugin's own api (resolved lazily: it is built after this).
+ * @param {(issue: object, key: string) => unknown} [deps.knob] one setting for one requirement (project layer first).
  */
-export function createCommands({ runtime, config, emit, commandKey, getRole, listRoles, listPresets, bindRole, resolveWorkspace, describeWorkspace, internal }) {
+export function createCommands({ runtime, config, emit, commandKey, getRole, listRoles, listPresets, bindRole, resolveWorkspace, describeWorkspace, internal, knob = (_issue, key) => config[key] }) {
   /**
    * A human restarting work (assign / unblock) hands out a fresh autonomous wake
    * budget. Without this a requirement that once spent `perIssueWakeBudget` can
@@ -154,7 +156,7 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
      * session reviewing its own requirement and wakes that caller for its own
      * write. Panel reviews pass no session and keep waking the lead.
      */
-    async reviewIssue({ issueId, verdict, by, bySessionId, override }) {
+    async reviewIssue({ issueId, verdict, by, bySessionId, override, note }) {
       const issue = runtime.store.get('issues', issueId)?.issue
       if (issue === undefined) throw new Error(`no such requirement: ${issueId}`)
       if (verdict !== 'accept' && verdict !== 'reject') throw new Error('verdict must be accept or reject')
@@ -170,6 +172,22 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
       if (verdict === 'accept') {
         const gaps = acceptanceGaps(issue.criteria ?? [], issue.evidence ?? [])
         if (gaps.length > 0 && override !== true) throw new Error(`cannot accept: ${gaps.join('; ')}`)
+      }
+      // The reviewer bot opened for this submission (auto-review.js): with a
+      // human keeping the final verdict, its accept is only a pre-review.
+      const { route, machine } = machineReviewRoute({ issue, bySessionId, verdict, humanFinal: knob(issue, 'humanFinalAcceptance') })
+      const reviewNote = typeof note === 'string' && note.trim() !== '' ? note.trim() : undefined
+      if (route === 'machine') {
+        await emit({
+          source: 'workbench',
+          type: 'issue.machine_reviewed',
+          dedupeKey: commandKey('issue.machine_reviewed', issueId),
+          partition: `issue:${issueId}`,
+          subject: { kind: 'issue', id: issueId },
+          payload: { issueId, verdict, by, bySessionId, reviewerSessionId: bySessionId, note: reviewNote, summary: '机器初审通过，等人终审' },
+        })
+        await internal().pumpNow()
+        return runtime.store.get('issues', issueId)?.issue
       }
       await emit({
         source: 'workbench',
@@ -189,6 +207,7 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
           // owner accepting itself, and a human override from a clean accept.
           independent: !selfReview,
           override: override === true,
+          ...(machine ? { machine: true, note: reviewNote } : {}),
           summary: verdict === 'accept' ? '需求已验收' : '需求被打回',
           ...(verdict === 'reject' ? { wake: { mode: 'reuse', sessionId: issue.leadSessionId ?? undefined } } : {}),
         },

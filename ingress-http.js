@@ -1,36 +1,21 @@
 /**
- * Outbound notices and HTTP ingress.
+ * HTTP ingress.
  *
- * Extracted from index.js; behaviour is unchanged. Ingress only normalizes a
- * request into an event and appends it — waking happens later, in dispatch.
+ * Extracted from index.js. Ingress only normalizes a request into an event and
+ * appends it — waking happens later, in dispatch. Outbound notices moved to
+ * notify.js (a dispatch-side consumer).
  */
-import { signatureHeaderFor, signatureMatches } from './ingress.js'
+import { resolveSecret, signatureHeaderFor, signatureMatches } from './ingress.js'
 
 /**
  * @param {object} deps
  * @param {object} deps.ctx plugin context (`get('webServer')`, `effect`).
  * @param {object} deps.runtime plugin runtime (`status`).
- * @param {object} deps.config normalized plugin config (`ingress`, `notify`).
+ * @param {object} deps.config normalized plugin config (`ingress`).
  * @param {(message: string) => void} deps.trace debug trace sink.
  * @param {(input: object) => Promise<{event: {id: string}, duplicate: boolean}>} deps.emit append one event.
  */
 export function createIngressHttp({ ctx, runtime, config, trace, emit }) {
-/** Post a completion notice to the configured outbound endpoints. */
-async function notifyOutbound(event) {
-  const endpoints = config.notify.outbound ?? []
-  for (const endpoint of endpoints) {
-    try {
-      await fetch(endpoint.url, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ eventId: event.id, type: event.type, payload: event.payload }),
-      })
-    } catch (error) {
-      runtime.status.lastNotifyError = String(error?.message ?? error)
-    }
-  }
-}
-
 /** Register HTTP ingress routes when a web server exists. */
 function setupIngress() {
   const webServer = ctx.get('webServer')
@@ -116,8 +101,9 @@ async function ingest(source, settings, request, response) {
 /** Verify one delivery against its source's signature header. */
 function verifySignature(source, settings, body, headers) {
   const name = settings.header ?? signatureHeaderFor(source)
-  return signatureMatches({ secret: settings.secret, body, header: headers[name] })
+  // `env:NAME` is resolved here: the host passes plugin config through verbatim.
+  return signatureMatches({ secret: resolveSecret(settings.secret), body, header: headers[name] })
 }
 
-  return { notifyOutbound, setupIngress }
+  return { setupIngress }
 }

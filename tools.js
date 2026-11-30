@@ -248,11 +248,14 @@ export function registerTools(ctx, api) {
       // session twice (its own note and its own verdict).
       const bySessionId = actor.sessionId ?? undefined
       const by = actor.sessionId ?? api.humanActor
-      if (typeof args.body === 'string' && args.body.trim() !== '') {
+      // The auto-review session's accept keeps its note on the verdict
+      // (`machineReview.note`): as a comment it would resume the retired follower.
+      const reviewerAccept = args.verdict === 'accept' && bySessionId !== undefined && api.getIssue(issueId)?.reviewRequest?.sessionId === bySessionId
+      if (typeof args.body === 'string' && args.body.trim() !== '' && !reviewerAccept) {
         await api.addComment({ issueId, body: args.body.trim(), actor: by, bySessionId })
         await api.pumpNow()
       }
-      const issue = await api.reviewIssue({ issueId, verdict: args.verdict, by, bySessionId })
+      const issue = await api.reviewIssue({ issueId, verdict: args.verdict, by, bySessionId, note: args.body })
       return { issueId, state: issue.state, acceptedBy: issue.acceptedBy ?? null }
     },
     { isConcurrencySafe: () => true, presentCall: args => ({ card: 'generic', title: 'Review requirement', kind: 'write', rawInput: args.verdict }) },
@@ -261,13 +264,15 @@ export function registerTools(ctx, api) {
   register(tool(
     'wb_issue_block',
     'Mark a requirement blocked and say why. The owner is woken with the reason; '
-      + 'work on it waits until someone unblocks it.',
+      + 'work on it waits until someone unblocks it. needs="agent" marks a block you resolve yourself '
+      + '(e.g. waiting for a subtask) and sends no human notification; the default "human" does.',
     {
       type: 'object',
       additionalProperties: false,
       properties: {
         issueId: { type: 'string', description: 'Requirement id.' },
         reason: { type: 'string', description: 'What is blocking it, and what would unblock it.' },
+        needs: { type: 'string', enum: ['human', 'agent'], description: 'Who must act: human (default, notifies) or agent (no notification).' },
       },
       required: ['issueId', 'reason'],
     },
@@ -281,7 +286,7 @@ export function registerTools(ctx, api) {
         dedupeKey: commandKey('issue.blocked', issueId),
         partition: `issue:${issueId}`,
         subject: { kind: 'issue', id: issueId },
-        payload: { issueId, reason, by: actor.sessionId, bySessionId: actor.sessionId ?? undefined, summary: `需求受阻：${reason}` },
+        payload: { issueId, reason, needs: args.needs === 'agent' ? 'agent' : 'human', by: actor.sessionId, bySessionId: actor.sessionId ?? undefined, summary: `需求受阻：${reason}` },
       })
       await api.pumpNow()
       return { issueId, state: api.getIssue(issueId)?.state ?? 'blocked', eventId: event.event.id }

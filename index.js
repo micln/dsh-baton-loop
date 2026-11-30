@@ -30,6 +30,8 @@ import { createAgentSessions } from './agent-sessions.js'
 import { createWake } from './wake.js'
 import { wakeMessageText, buildWakeMessage } from './wake-message.js'
 import { createIngressHttp } from './ingress-http.js'
+import { createNotify } from './notify.js'
+import { createAutoReview, reviewStillWanted } from './auto-review.js'
 import { createEmitSerial } from './emit-event.js'
 import { createQueue } from './queue.js'
 import { createQueries } from './queries.js'
@@ -325,6 +327,7 @@ export function apply(ctx, rawConfig, testBackend) {
     if (event.type === 'issue.started' && (issue?.state !== 'in_progress' || issue.leadSessionId !== event.payload?.sessionId || !isLocalOrigin(issue.sessionOrigin))) return 'done'
     if (event.type === 'task.dispatched' && (!task || task.state !== 'queued' || task.issueId !== event.payload?.issueId || task.mode !== event.payload?.mode || task.sessionId !== event.payload?.sessionId || task.prompt !== event.payload?.prompt)) return 'done'
     if (event.type === 'issue.recovery' && (issue?.state !== 'in_progress' || issue.leadSessionId !== event.payload?.sessionId)) return 'done'
+    if (event.type === 'issue.review_requested' && !reviewStillWanted(issue, event)) return 'done'
     const decision = decide(event, {
       rules: loadRules(),
       tasks: id => (id === undefined ? undefined : runtime.store.get('tasks', id)?.task),
@@ -358,7 +361,7 @@ export function apply(ctx, rawConfig, testBackend) {
     trace(`dispatch:decide ${event.id} level=${decision.level} mode=${decision.mode} suppressed=${verdict.suppressed}`)
     runtime.store.put('decisions', decisionKey(event.seq, SUBSCRIPTION_DISPATCH), { decision: record })
 
-    if (event.type === 'task.completed' && event.payload?.notify !== false) await notifyOutbound(event)
+    notify.onEvent(event, issue); await autoReview.onEvent(event, issue) // before the gates: they hold wakes, not notices
 
     if (verdict.suppressed === 'concurrency') return 'retry'
     if (verdict.suppressed !== undefined) return 'done'
@@ -446,8 +449,9 @@ export function apply(ctx, rawConfig, testBackend) {
     roleOf, getRole, applyRolePolicy, wakePending, reuseAgent, createAgent,
   })
 
-  const { notifyOutbound, setupIngress } = createIngressHttp({ ctx, runtime, config, trace, emit })
-
+  const { setupIngress } = createIngressHttp({ ctx, runtime, config, trace, emit })
+  const notify = runtime.notify = createNotify({ runtime, config, trace })
+  const autoReview = runtime.autoReview = createAutoReview({ ctx, runtime, trace, emit, knob, getRole, bindRole, agentOptionsFor })
 
   const queries = createQueries({ ctx, runtime, refreshProjects, listRegistryWorkspaces, describeWorkspace, roleOf, startStatus })
   const settingsApi = createSettingsApi({
@@ -479,7 +483,7 @@ export function apply(ctx, rawConfig, testBackend) {
 
   const commands = createCommands({
     runtime, config, emit, commandKey, getRole, listRoles, listPresets: hostPresetIds, bindRole,
-    resolveWorkspace, describeWorkspace, internal: () => internalApi,
+    resolveWorkspace, describeWorkspace, internal: () => internalApi, knob,
   })
 
   const api = {

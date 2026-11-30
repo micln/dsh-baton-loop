@@ -44,6 +44,8 @@
     "queue.js",
     "workspace-sync.js",
     "session-retire.js",
+    "auto-review.js",
+    "notify.js",
     "client.js",
     "client.dicts.js",
     "client.styles.js",
