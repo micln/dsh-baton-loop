@@ -32,6 +32,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 | [`docs/VALIDATION.md`](docs/VALIDATION.md) | 验证状态与证据（真实宿主冒烟、真实模型端到端）；结论按日期看，未验证项在文末 |
 | [`docs/P0-SPEC.md`](docs/P0-SPEC.md) | P0 冻结契约：验收标准/证据/独立验收/任务预算的数据形状与门禁规则 |
 | [`docs/RELEASE.md`](docs/RELEASE.md) | 与设计文档的差异、发布前检查项 |
+| [`docs/WORKTREE.md`](docs/WORKTREE.md) | 可选的每需求 git worktree（`worktreeMode`，默认关）：开工建、失败语义、会话 cwd 取舍、验收/结束后清理 |
 
 **本文件与各专题都要留在 65536 字节以内**：这是每次会话的注入预算，超了尾部会被静默截断（2026-11-21 实测 68345 字节被截到 65135）。体积大的内容拆到 `docs/`，本文件只留索引与速查。
 
@@ -62,6 +63,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 | `agent-sessions.js` / `wake.js` / `wake-message.js` | 会话创建/续接与预设挂载；一次唤醒的投递；唤醒文案 | 同上 |
 | `queries.js` / `commands-api.js` / `ingress-http.js` | 面板只读查询；写命令（指派/建单/评论…）；HTTP 入口与出站通知 | 同上 |
 | `workspace-sync.js` / `session-retire.js` | 会话挂入工作区；需求收尾后退役会话 | 有专属测试 |
+| `worktree.js` | 可选的每需求 git worktree（默认关）：开工建、验收/结束后干净才删；git 经注入的 `exec` | 是（`worktree.test.js` 假 exec；`plugin-worktree.test.js` 真 git） |
 | `bus.js` | 信封归一化、去重、seq、claim/lease、游标、死信、级联深度 | 是（`bus.test.js`） |
 | `policy.js` | 决策链 L-target/L0/L1/L2/L3/L4 + 闸门顺序 | 是（`policy.test.js`） |
 | `issue.js` | issue/task 状态机与事件处理辅助函数；共享历史不得回放覆盖状态文件 | 是（`issue.test.js`） |

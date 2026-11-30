@@ -126,6 +126,10 @@ node migrate-lean.mjs --project <项目绝对路径> --source <域目录> [--sou
 
 证据是**结构化的自述**：工作台记下「声称跑了哪条命令、退出码是多少」，但无法证明命令真的跑过。把它当验收清单看，不要当可信执行记录；命令被记下来，才能复核时重跑。
 
+## 每条需求独立 worktree（可选）
+
+默认关闭；关闭时行为完全不变，也不会调用 git。给项目把 `worktreeMode` 设成 `per-issue`（设置页，或在 `.baton/settings.json` 写 `"worktreeMode": "per-issue"`）后，每条需求开工时会先建一个 git worktree：位置 `<workspace>/.baton/worktrees/<issueId>`，分支 `baton/<issueId>`，基于当前 HEAD（或 profile 的 `config.worktreeBase`）。`.baton/worktrees/` 会写进仓库的 `.git/info/exclude`，`git status` 保持干净，不改任何受版本管理的文件。会话仍在工作区目录里打开（侧栏归组不受影响），唤醒文案写明 worktree 路径和分支，要求 agent 只在那里改、在那个分支上提交，禁止直接改主干。需求验收通过或结束、会话退役后，worktree 干净才用 `git worktree remove`（不加 `--force`）删除，分支保留；不干净就留着。工作区不是 git 仓库时照常开工、不建 worktree；git 命令失败按启动失败处理（退避重试，用尽后 blocked）。设置页里这一项暂时是普通文本框（填 `off` / `per-issue`）。细节见 [`docs/WORKTREE.md`](docs/WORKTREE.md)。
+
 ## 机器人
 
 机器人（bot）是全局共享的具名定义，不是 DSH 会话：它包含提示词、并发容量、可选模型和工具策略，可在面板「机器人」页编辑。本次集成暂不支持项目级机器人，未来可能考虑支持；项目设置可以选择全局机器人。历史内部字段和存储键可能仍叫 `role`，它们不是另一套机器人命名空间。

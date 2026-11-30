@@ -126,6 +126,10 @@ A submission is refused, naming the missing or failing criteria, when a command 
 
 Evidence is a **structured self-report**: the workbench records which command supposedly ran and with what exit code, but it cannot prove the command really ran. Treat it as a reviewer's checklist, not a trusted execution trace; the recorded command is what makes a re-run possible.
 
+## Per-requirement worktree (optional)
+
+Off by default; with it off nothing changes and git is never called. Set `worktreeMode` to `per-issue` for a project (settings tab, or `"worktreeMode": "per-issue"` in `.baton/settings.json`) and every requirement that starts gets its own git worktree at `<workspace>/.baton/worktrees/<issueId>` on branch `baton/<issueId>`, cut from the current HEAD (or the profile's `config.worktreeBase`). `.baton/worktrees/` is added to the repository's `.git/info/exclude`, so `git status` stays clean and no tracked file changes. The session still opens in the workspace (so the sidebar groups it); its wake message names the worktree path and branch and tells the agent to work and commit only there, never on the main branch. Once the requirement is accepted or closed and its session retired, a clean worktree is removed with `git worktree remove` (no `--force`) and the branch is kept; a dirty one is left in place. A workspace that is not a git repository starts without a worktree; a git failure is a failed start (retried with backoff, then blocked). In the settings tab the field is a plain text box (`off` / `per-issue`) for now. Details: [`docs/WORKTREE.md`](docs/WORKTREE.md).
+
 ## Bots
 
 A bot is a globally shared named definition, not a DSH session: it has a prompt, concurrency capacity, optional model and tool policy. The panel's **Bots** tab edits these properties. Project-level bots are not supported in this integration; they may be considered in the future. Project settings can select a global bot. Historical internal fields and storage keys may still say `role`; they are not a separate bot namespace.
