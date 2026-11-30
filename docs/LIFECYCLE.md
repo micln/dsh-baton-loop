@@ -6,7 +6,7 @@
 
 
 - `issue.criteria` = `[{id,text,command?}]`，`issue.evidence` = 提交时的证据；解析与门禁在 `issue.js` 的 `parseCriteria` / `parseEvidence` / `acceptanceGaps`。
-- `wb_issue_submit` 在 emit **之前**校验：带 command 的断言必须有 `exitCode === 0` 的证据，人工断言必须有 `verdict`；不通过就抛错、不写事件。`reviewIssue(accept)` 用同一份 `acceptanceGaps` 复核；`override` 只走面板 RPC，**不要**给 agent 工具加。
+- `wb_issue_submit` 在 emit **之前**校验：带 command 的断言必须有 `exitCode === 0` 的证据，人工断言必须有 `verdict`；不通过就抛错、不写事件。`reviewIssue(accept)` 用同一份 `acceptanceGaps` 复核；开启 `requireCiPass` 时两处再加 `ciGaps`（最新 CI 须为成功，见 [`CI-LINK.md`](CI-LINK.md)）；`override` 只走面板 RPC，**不要**给 agent 工具加。
 - 自验收拦截在 `commands-api.reviewIssue`：`bySessionId` 等于 `issue.leadSessionId` 或 `issue.submittedBy` 时拒绝 accept。`acceptedIndependently` / `acceptanceOverride` 由 `issue.reviewed` 折叠。
 - `issue.updated` 带 `criteria` 会清空 `evidence`；`awaiting_acceptance` 阶段禁止改断言。
 - 断言编辑走独立 RPC `setCriteria`，**不要**复用 `updateIssue`：`issueView` 把 body 截到 2000 字符，复用会把长正文写短。

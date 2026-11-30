@@ -28,6 +28,9 @@ export const NOTIFY_EVENTS = Object.freeze([
   'issue.submitted',
   'issue.machine_reviewed',
   'issue.review_skipped',
+  // CI linking (ci-link.js): the first failure of a commit, and a merged PR.
+  'issue.ci',
+  'issue.pr_merged',
 ])
 
 /** What an endpoint receives when it names no `events` (the pre-existing behaviour). */
@@ -42,6 +45,8 @@ const HEADINGS = Object.freeze({
   'issue.blocked': '需求受阻，需要人处理',
   'issue.submitted': '需求待验收',
   'issue.review_skipped': '审查员未派出',
+  'issue.ci': 'CI 失败',
+  'issue.pr_merged': 'PR 已合并',
 })
 
 /**
@@ -73,6 +78,13 @@ export function noticeFor(event, issue) {
       return { type: 'issue.review_skipped', heading: HEADINGS['issue.review_skipped'], reason: text(payload.summary) || text(payload.reason) }
     case 'issue.machine_reviewed':
       return { type: 'issue.machine_reviewed', heading: '机器初审通过，等人终审', reason: text(payload.note) }
+    // Only the failure that also wakes the follower (`alert`): one per commit.
+    case 'issue.ci':
+      if (payload.alert !== true) return null
+      return { type: 'issue.ci', heading: HEADINGS['issue.ci'], reason: text(payload.summary) }
+    case 'issue.linked':
+      if (payload.pr?.state !== 'merged') return null
+      return { type: 'issue.pr_merged', heading: HEADINGS['issue.pr_merged'], reason: text(payload.pr.url) }
     case 'issue.reviewed':
       if (payload.machine !== true) return null
       return {

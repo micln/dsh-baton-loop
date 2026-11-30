@@ -99,7 +99,7 @@ test('both diagrams render one node per state and the right trigger/consumer box
   assert.equal(issueNodes.length, 7, 'seven requirement states')
   const pipeline = tree(core.EventPipelineDiagram({ t, data: model() }))
   const boxes = pipeline.elements.filter(node => node?.props?.className === 'wb-flow-box')
-  assert.equal(boxes.length, 6 + 1 + 1 + 4 + 1, 'triggers + write + bus + consumers + dead letter')
+  assert.equal(boxes.length, 7 + 1 + 1 + 4 + 1, 'triggers + write + bus + consumers + dead letter')
 })
 
 test('the event view shows the pipeline, the matrix, and every definition', () => {
@@ -108,7 +108,7 @@ test('the event view shows the pipeline, the matrix, and every definition', () =
   for (const heading of ['事件全景', '事件关系矩阵', '事件定义', '触发器', '消费方']) {
     assert.match(rendered.text, new RegExp(heading))
   }
-  assert.match(rendered.text, /事件类型 23/)
+  assert.match(rendered.text, /事件类型 25/)
   assert.match(rendered.text, /3 次失败/)
   assert.match(rendered.text, /需求创建/)
   assert.match(rendered.text, /建立需求卡/)
@@ -122,10 +122,10 @@ test('the matrix has one row per event and marks triggers and consumers apart', 
   const t = dict('zh')
   const rendered = core.FlowMatrix({ t, data: model() })
   const rows = rendered.props.children.flat()
-  assert.equal(rows.length, 24, 'header + 23 events')
+  assert.equal(rows.length, 26, 'header + 25 events')
   const body = rows[1]
   const cells = body.props.children.flat().slice(1)
-  assert.equal(cells.length + 1, 12, 'event + 6 triggers + 5 consumers')
+  assert.equal(cells.length + 1, 13, 'event + 7 triggers + 5 consumers')
   assert.ok(cells.some(cell => cell.props['data-group'] === 'trigger' && cell.props['data-on'] === 'true'))
   assert.ok(cells.some(cell => cell.props['data-group'] === 'consumer' && cell.props['data-on'] === 'true'))
   assert.equal(cells.filter(cell => cell.props['data-on'] === 'true').length, 5, 'issue.created: panel+agent+ingress produce it, state+wake consume it')

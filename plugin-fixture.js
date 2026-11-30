@@ -61,7 +61,7 @@ export function fakeAgent(id, restrict, options = {}) {
 }
 
 /** A host context stub exposing exactly what index.js touches. */
-export function fakeContext({ storage, agents = new Map(), createHook, workspaces, workspaceRegistry, hideCreated = false, neverIdle = false, resumable = new Set(), readSession, mountPreset, sessionFlush, resumeHook } = {}) {
+export function fakeContext({ storage, agents = new Map(), createHook, workspaces, workspaceRegistry, hideCreated = false, neverIdle = false, resumable = new Set(), readSession, mountPreset, sessionFlush, resumeHook, webServer } = {}) {
   const tools = new Map()
   const restrictions = []
   const listeners = new Map()
@@ -139,6 +139,7 @@ export function fakeContext({ storage, agents = new Map(), createHook, workspace
         const mountPresetComposition = mountPreset ?? (async () => {})
         return { mount: mountPresetComposition, select: mountPresetComposition, list: async () => [{ id: 'standard', name: 'Standard' }, { id: 'mini', name: 'Mini' }] }
       }
+      if (name === 'webServer') return webServer
       if (name === 'sessionQuery') return { readSession: readSession ?? (async id => ({ session: { id, agentPreset: 'standard' }, events: [] })) }
       if (name === 'workspaceRegistry') {
         if (workspaceRegistry !== undefined) return workspaceRegistry

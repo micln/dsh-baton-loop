@@ -105,6 +105,14 @@ export const SETTINGS_FIELDS = Object.freeze([
     description: 'Skip the automatic review when the reviewer would run on the same model as the follower.',
   }),
   Object.freeze({
+    key: 'requireCiPass',
+    scope: 'both',
+    kind: 'bool',
+    // File/profile only until the panel gets a label and help text for it.
+    panel: false,
+    description: 'Submitting and accepting a requirement need its latest CI result to be green (docs/CI-LINK.md).',
+  }),
+  Object.freeze({
     key: 'maxDepth',
     scope: 'global',
     kind: 'int',

@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { commentEvent, completionEvent, dispatchEvent } from './commands.js'
 import { acceptanceGaps, parseCriteria } from './issue.js'
 import { machineReviewRoute } from './auto-review.js'
+import { ciGaps, prOf } from './ci-link.js'
 import { clip, progressPatch, readProgress, PROGRESS_REJECTION_LIMIT } from './progress.js'
 
 /**
@@ -171,7 +172,8 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
         throw new Error('owning session cannot accept its own requirement; ask another agent or accept it from the panel')
       }
       if (verdict === 'accept') {
-        const gaps = acceptanceGaps(issue.criteria ?? [], issue.evidence ?? [])
+        // `requireCiPass` (off by default) adds the CI gate; a panel override passes both.
+        const gaps = [...acceptanceGaps(issue.criteria ?? [], issue.evidence ?? []), ...ciGaps(issue, knob(issue, 'requireCiPass'))]
         if (gaps.length > 0 && override !== true) throw new Error(`cannot accept: ${gaps.join('; ')}`)
       }
       // The reviewer bot opened for this submission (auto-review.js): with a
@@ -275,6 +277,42 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
         })
         await internal().pumpNow({ promote: false })
         return { issueId, eventId: event.event.id, progress: readProgress(internal().getIssue(issueId)) }
+      } finally {
+        runtime.suppressPromotions -= 1
+      }
+    },
+    /** CI gate gaps of one requirement (`[]` when `requireCiPass` is off), for `wb_issue_submit`. */
+    ciGapsFor(issueId) {
+      const issue = internal().getIssue(issueId)
+      return issue === undefined ? [] : ciGaps(issue, knob(issue, 'requireCiPass'))
+    },
+    /**
+     * Record a pull request on a requirement (`wb_issue_link`). Bookkeeping like
+     * progress: `issue.linked` wakes nobody and the drain never promotes work.
+     * Later CI events for the PR's branch or head commit link through it.
+     */
+    async linkIssue({ issueId, kind, url, branch, number, state, sha, bySessionId }) {
+      const issue = internal().getIssue(issueId)
+      if (issue === undefined) throw new Error(`no such issue: ${issueId}`)
+      if (kind !== 'pr') throw new Error('kind must be "pr"')
+      let parsed
+      try { parsed = new URL(url) } catch { throw new Error('url must be an http(s) URL') }
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error('url must be an http(s) URL')
+      if (state !== undefined && !['open', 'merged', 'closed'].includes(state)) throw new Error('state must be open, merged or closed')
+      const pr = prOf({ url, branch, number, state, sha })
+      const who = typeof bySessionId === 'string' && bySessionId !== '' ? bySessionId : internal().humanActor
+      runtime.suppressPromotions += 1
+      try {
+        const event = await emit({
+          source: 'tool',
+          type: 'issue.linked',
+          dedupeKey: commandKey('issue.linked', issueId),
+          partition: `issue:${issueId}`,
+          subject: { kind: 'issue', id: issueId },
+          payload: { issueId, kind: 'pr', pr, via: 'tool', by: who, bySessionId: who, summary: `关联 PR（${pr.state}）：${pr.url}` },
+        })
+        await internal().pumpNow({ promote: false })
+        return { issueId, eventId: event.event.id, links: internal().getIssue(issueId)?.links ?? null }
       } finally {
         runtime.suppressPromotions -= 1
       }
