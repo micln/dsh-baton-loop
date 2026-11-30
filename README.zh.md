@@ -143,6 +143,20 @@ node migrate-lean.mjs --project <项目绝对路径> --source <域目录> [--sou
 
 `wb_issue_block` 可带 `needs: 'agent'`，表示 agent 自己能解决的阻塞（例如在等子任务），不发通知；默认 `human` 会通知。自动停止（续跑或预算耗尽、启动失败、子任务失败）一律按 `human`。细节见 [docs/REVIEW-NOTIFY.md](docs/REVIEW-NOTIFY.md)。
 
+## 多阶段需求（可选，按项目）
+
+没有 `.baton/stages.json` 时行为完全不变。有了它，项目里每条需求按阶段推进，例如需求评审 → 技术设计 → 技术开发 → 功能测试：
+
+```json
+{ "version": 1, "stages": [
+  { "id": "review", "label": "需求评审", "gate": "reviewer", "reviewer": "verifier", "maxRounds": 3 },
+  { "id": "design", "label": "技术设计", "gate": "human", "maxRounds": 2, "timeoutMs": 86400000 },
+  { "id": "dev", "label": "技术开发", "bot": "coder", "maxRounds": 5, "criteria": [{ "text": "单测全绿", "command": "npm test" }] }
+] }
+```
+
+需求开工即进入第一个阶段（此后 dev/test 的 `phase` 不再使用）。agent 用 `wb_stage_advance({ issueId, output, evidence? })` 结束一个阶段：此时校验本阶段的验收标准，产出交给之后所有阶段。gate `none` 直接进入下一阶段；`reviewer` 复用自动派审为审查机器人新开会话，通过进入下一阶段、打回留在本阶段并计一轮；`human` 停在待验收，等人在面板通过或打回。下一阶段指定了别的 `bot` 时需求回到队列，由队列为该机器人开新会话，唤醒文案带阶段名、本阶段标准和上游产出，原会话退役。最后一个阶段用 `wb_issue_submit` 收尾（需求级标准 + 最后阶段标准），之后走原有验收。超过 `maxRounds`（gate 打回、自动续跑都计轮）或停留超过 `timeoutMs` 时自动阻塞交给人（照常通知；静默时段不计数、不升级）。文件非法会报告原因，该项目按无阶段运行。细节见 [`docs/STAGES.md`](docs/STAGES.md)。
+
 ## 每条需求独立 worktree（可选）
 
 默认关闭；关闭时行为完全不变，也不会调用 git。给项目把 `worktreeMode` 设成 `per-issue`（设置页，或在 `.baton/settings.json` 写 `"worktreeMode": "per-issue"`）后，每条需求开工时会先建一个 git worktree：位置 `<workspace>/.baton/worktrees/<issueId>`，分支 `baton/<issueId>`，基于当前 HEAD（或 profile 的 `config.worktreeBase`）。`.baton/worktrees/` 会写进仓库的 `.git/info/exclude`，`git status` 保持干净，不改任何受版本管理的文件。会话仍在工作区目录里打开（侧栏归组不受影响），唤醒文案写明 worktree 路径和分支，要求 agent 只在那里改、在那个分支上提交，禁止直接改主干。需求验收通过或结束、会话退役后，worktree 干净才用 `git worktree remove`（不加 `--force`）删除，分支保留；不干净就留着。工作区不是 git 仓库时照常开工、不建 worktree；git 命令失败按启动失败处理（退避重试，用尽后 blocked）。设置页里这一项暂时是普通文本框（填 `off` / `per-issue`）。细节见 [`docs/WORKTREE.md`](docs/WORKTREE.md)。

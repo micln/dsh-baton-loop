@@ -35,6 +35,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 | [`docs/P0-SPEC.md`](docs/P0-SPEC.md) | P0 冻结契约：验收标准/证据/独立验收/任务预算的数据形状与门禁规则 |
 | [`docs/RELEASE.md`](docs/RELEASE.md) | 与设计文档的差异、发布前检查项 |
 | [`docs/WORKTREE.md`](docs/WORKTREE.md) | 可选的每需求 git worktree（`worktreeMode`，默认关）：开工建、失败语义、会话 cwd 取舍、验收/结束后清理 |
+| [`docs/STAGES.md`](docs/STAGES.md) | 按项目的多阶段流程（`.baton/stages.json`）：存储取舍、阶段折叠、`wb_stage_advance` 与三种 gate、换机器人开会话、轮次/超时升级、与 `phase` 和需求级门禁的关系 |
 
 **本文件与各专题都要留在 65536 字节以内**：这是每次会话的注入预算，超了尾部会被静默截断（2026-11-21 实测 68345 字节被截到 65135）。体积大的内容拆到 `docs/`，本文件只留索引与速查。
 
@@ -70,9 +71,10 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 | `bus.js` | 信封归一化、去重、seq、claim/lease、游标、死信、级联深度 | 是（`bus.test.js`） |
 | `policy.js` | 决策链 L-target/L0/L1/L2/L3/L4 + 闸门顺序 | 是（`policy.test.js`） |
 | `issue.js` | issue/task 状态机与事件处理辅助函数；共享历史不得回放覆盖状态文件 | 是（`issue.test.js`） |
-| `flows.js` | 面板「关系」tab 的状态/事件模型定义：状态含义、13+3 条设计迁移、23 种事件、6 类触发器、5 类消费方。**不读事件日志、不统计历史**；迁移由 `flows.test.js` 逐条对 `foldIssue`/`foldTask` 验证。**未来按项目自定义的接缝在 `buildFlows()`**（合并项目定义并把 `source` 改为 `'project'`）。设计原文 [`docs/FLOWS.md`](docs/FLOWS.md) | 是（`flows.test.js`） |
+| `flows.js` | 面板「关系」tab 的状态/事件模型定义：状态含义、13+3 条设计迁移、26 种事件、6 类触发器、5 类消费方。**不读事件日志、不统计历史**；迁移由 `flows.test.js` 逐条对 `foldIssue`/`foldTask` 验证。按项目自定义的接缝在 `buildFlows()`：项目有 `.baton/stages.json` 时带上 `stages`/`stageFlow` 并返回 `source: 'project'`。设计原文 [`docs/FLOWS.md`](docs/FLOWS.md) | 是（`flows.test.js`） |
 | `store.js` | storage-domain 表封装 + 同步影子（未落盘的写立刻可读） | 是（plugin-*.test 用内存 stub） |
-| `tools.js` / `tools-progress.js` | 17 个 agent 工具（手写 ToolDefinition，不 import 宿主）；`wb_progress_update` 在后者 | 是 |
+| `tools.js` / `tools-progress.js` | 18 个 agent 工具（含 `tools-stages.js` 的 `wb_stage_advance`）（手写 ToolDefinition，不 import 宿主）；`wb_progress_update` 在后者 | 是 |
+| `stage-model.js` / `stages.js` / `tools-stages.js` | 多阶段：定义校验与 `foldStage`（`foldIssue` 末尾调用，无阶段时原样返回）、阶段文案；运行时推进/gate/轮次与超时升级（挂在心跳 sweep 与 `beforeRecovery`）；`wb_stage_advance` 与最后阶段提交校验（见 [`docs/STAGES.md`](docs/STAGES.md)） | 是（`stage-model.test.js`、`plugin-stages.test.js`） |
 | `progress.js` | 需求进度记录：截断、patch 校验、折叠、打回批注、唤醒节（见 [`docs/PROGRESS.md`](docs/PROGRESS.md)） | 是（`progress.test.js`） |
 | `ingress.js` | 入口签名规则（GitHub/通用 header、HMAC 常量时间比较），不碰总线 | 是（`ingress.test.js`） |
 | `commands.js` | comment/dispatch/completion 载荷构造，工具与面板共用 | 是 |

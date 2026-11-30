@@ -143,6 +143,20 @@ Each `notify.outbound` entry is `{ url, secret?, events?, format? }`. Without `e
 
 `wb_issue_block` takes `needs: 'agent'` for a block the agent resolves itself (waiting for a subtask) — no notification; the default `human` notifies. Automatic stops (relive or wake budget spent, failed starts, failed subtasks) count as `human`. Details: [docs/REVIEW-NOTIFY.md](docs/REVIEW-NOTIFY.md).
 
+## Multi-stage requirements (optional, per project)
+
+Without `.baton/stages.json` nothing changes. With it, a project splits every requirement into stages, e.g. review → design → dev → QA:
+
+```json
+{ "version": 1, "stages": [
+  { "id": "review", "label": "Requirement review", "gate": "reviewer", "reviewer": "verifier", "maxRounds": 3 },
+  { "id": "design", "label": "Technical design", "gate": "human", "maxRounds": 2, "timeoutMs": 86400000 },
+  { "id": "dev", "label": "Development", "bot": "coder", "maxRounds": 5, "criteria": [{ "text": "tests pass", "command": "npm test" }] }
+] }
+```
+
+A requirement enters the first stage when it starts (the dev/test `phase` is then unused). The agent finishes a stage with `wb_stage_advance({ issueId, output, evidence? })`: stage criteria are checked then, and the output is handed to every later stage. Gate `none` moves on at once; `reviewer` opens a fresh reviewer session (the auto-review path) whose accept moves on and whose reject keeps the stage and costs a round; `human` waits in awaiting acceptance until someone accepts or rejects it in the panel. A next stage with another `bot` goes back to the queue, which opens that bot's session with the stage brief and the upstream outputs; the previous session retires. The last stage finishes with `wb_issue_submit` (requirement criteria plus the last stage's criteria) and the normal acceptance follows. Going past `maxRounds` (gate rejections, automatic continuations) or staying longer than `timeoutMs` blocks the requirement for a human (notified as usual; quiet hours neither count nor escalate). An invalid file is reported and the project runs without stages. Details: [`docs/STAGES.md`](docs/STAGES.md).
+
 ## Per-requirement worktree (optional)
 
 Off by default; with it off nothing changes and git is never called. Set `worktreeMode` to `per-issue` for a project (settings tab, or `"worktreeMode": "per-issue"` in `.baton/settings.json`) and every requirement that starts gets its own git worktree at `<workspace>/.baton/worktrees/<issueId>` on branch `baton/<issueId>`, cut from the current HEAD (or the profile's `config.worktreeBase`). `.baton/worktrees/` is added to the repository's `.git/info/exclude`, so `git status` stays clean and no tracked file changes. The session still opens in the workspace (so the sidebar groups it); its wake message names the worktree path and branch and tells the agent to work and commit only there, never on the main branch. Once the requirement is accepted or closed and its session retired, a clean worktree is removed with `git worktree remove` (no `--force`) and the branch is kept; a dirty one is left in place. A workspace that is not a git repository starts without a worktree; a git failure is a failed start (retried with backoff, then blocked). In the settings tab the field is a plain text box (`off` / `per-issue`) for now. Details: [`docs/WORKTREE.md`](docs/WORKTREE.md).

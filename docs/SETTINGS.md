@@ -33,6 +33,8 @@
 
 **面板不显示的字段**（`SETTINGS_FIELDS` 里 `panel: false`）：`settings()` RPC 的 `fields` 用 `panelFields()` 过滤掉它们，因为 `client.js` 还没有对应的标签、说明与控件（否则布尔会套上「显示重启按钮」的勾选文案）。面板保存一层时 `keepUnlistedSettings()` 保留该层已存的这些值；请求里显式带空串仍表示清除。面板接入时去掉 `panel: false`，同时补 `SETTINGS_FORM_KEYS` / `SETTINGS_LABELS` / `SETTINGS_HELP`。
 
+**阶段定义不是设置字段**：按项目的多阶段流程放在 `<workspace>/.baton/stages.json`，不进 `SETTINGS_FIELDS`、没有全局层、面板不编辑；文件非法只让该项目回退到无阶段，不影响 `settings.json`。理由与格式见 [`STAGES.md`](STAGES.md)。`gate: reviewer` 未写 `reviewer` 时读本表的 `autoReviewer`（`knob()`）。
+
 启动失败重试的三个旋钮（`startRetryLimit` / `startCooldownMs` / `startCooldownMaxMs`）**不在 `SETTINGS_FIELDS` 里**：它们描述本机怎么处理一次失败启动，不是需求的业务偏好，只认 profile `config`。
 
 - `reliveSweepMs` 默认 30s（`DEFAULTS` 里新增）；改成 0 时 `restartSweep()` 清掉 interval 不再起。心跳只在 `applyGlobalSettings()` 之后启动，否则存下来的间隔不会生效。
