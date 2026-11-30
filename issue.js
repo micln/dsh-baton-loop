@@ -206,6 +206,17 @@ export function acceptanceGaps(criteria, evidence) {
   return gaps
 }
 
+/**
+ * `issue.started` worktree payload (`{ path, branch, base }`, path relative to
+ * the workspace), or undefined when absent or malformed.
+ */
+export function parseWorktree(value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const { path, branch, base } = value
+  if (![path, branch, base].every(item => typeof item === 'string' && item !== '')) return undefined
+  return { path, branch, base }
+}
+
 /** An issue with no comments and no tasks. */
 export function emptyIssue(id, { title, body, labels, assignee, mainSessionId, by, ts, workspaceId, workspaceTitle, workspacePath, leadSessionId, autoAssign }) {
   return {
@@ -347,6 +358,9 @@ export function foldIssue(issue, event) {
       leadSessionId: payload.sessionId ?? issue.leadSessionId,
       sessionOrigin: payload.sessionOrigin ?? (payload.sessionId && payload.sessionId !== issue.leadSessionId ? null : issue.sessionOrigin ?? null),
       assignee: payload.assignee ?? issue.assignee,
+      // Only present when the project runs `worktreeMode: 'per-issue'`; the key
+      // stays absent otherwise so existing records are unchanged.
+      ...(parseWorktree(payload.worktree) === undefined ? {} : { worktree: parseWorktree(payload.worktree) }),
       updatedAt: ts,
     }
   }

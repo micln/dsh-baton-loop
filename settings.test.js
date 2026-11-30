@@ -247,3 +247,13 @@ test('implicit and explicit revisions reject changes and unread baselines', () =
   writeFileSync(read.path, '{"version":1,"settings":{"agentLoadDefault":7}}')
   assert.throws(() => writeProjectSettings(root, {}), /changed/)
 })
+
+test('worktreeMode is a per-project enum that defaults to off', async () => {
+  const { normalizeSettings, projectFields } = await import('./settings.js')
+  const { normalizeConfig } = await import('./plugin-config.js')
+  assert.equal(normalizeConfig({}).worktreeMode, 'off')
+  assert.equal(normalizeConfig({ worktreeMode: 'bogus' }).worktreeMode, 'off')
+  assert.ok(projectFields().includes('worktreeMode'))
+  assert.deepEqual(normalizeSettings({ worktreeMode: ' per-issue ' }), { worktreeMode: 'per-issue' })
+  assert.deepEqual(normalizeSettings({ worktreeMode: 'always' }), {})
+})
