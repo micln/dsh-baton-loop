@@ -113,3 +113,20 @@ test('a development host reports the toggle the panel draws the button from', as
   const on = await boot({ config: { devMode: true } })
   assert.equal(on.api.status().dev, true)
 })
+
+test('the settings RPC lists the review, CI and worktree knobs with their control data', async () => {
+  const { api } = await boot({ config: { autoReviewer: 'verifier' } })
+  const view = await api.settings({})
+  const fields = Object.fromEntries(view.fields.map(field => [field.key, field]))
+  for (const key of ['autoReviewer', 'humanFinalAcceptance', 'reviewerDifferentModel', 'requireCiPass', 'worktreeMode']) assert.ok(fields[key], key)
+  assert.deepEqual(fields.worktreeMode.options, ['off', 'per-issue'])
+  assert.equal(fields.requireCiPass.kind, 'bool')
+  assert.equal(view.global.autoReviewer, 'verifier')
+  // A save from a panel that does not send the field yet keeps it; "none" turns it off.
+  await api.saveSettings({ scope: 'global', values: JSON.stringify({ requireCiPass: 'true' }) })
+  await api.saveSettings({ scope: 'global', values: JSON.stringify({ reliveLimit: '4' }) })
+  assert.equal(api.config.requireCiPass, true)
+  await api.saveSettings({ scope: 'global', values: JSON.stringify({ autoReviewer: 'none', requireCiPass: 'false' }) })
+  assert.equal(api.config.autoReviewer, 'none')
+  assert.equal(api.config.requireCiPass, false)
+})

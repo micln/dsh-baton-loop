@@ -58,5 +58,5 @@
 
 ## 已知边界
 
-- 面板尚未展示进度（`client.js` 未改；`getIssue` 详情已带 `progress` 字段，`client.dicts.js` 已有事件名翻译）。`client.dicts.js` 是 chunk，改它不触发热更新，需 `touch client.js` 或重启后关系页才显示新事件的翻译。
+- 面板（2026-11-30）在正文下方显示「进度」块（试过 / 卡在 / 下一步 / 备注 + 最近一次打回批注，可折叠），**只读**。不做人工编辑的理由：进度是给被唤醒的 agent 接手用的「状态脊柱」，写入路径是 `issue.progress` 事件（带 `bySessionId`，落项目状态文件，见上文存储决策）；面板写入要么新加一个 RPC + 一个 human 作者语义（谁的「试过」？下次唤醒注入的是人写的还是 agent 写的？），要么借本地存储域——而本地存储域不在这条写入路径上，写进去的东西不会进状态文件、不会进唤醒注入。人要补充信息就写评论，评论会唤醒 agent，由它用 `wb_progress_update` 改进度。`client.dicts.js` 是 chunk，改它不触发热更新，需 `touch client.js`。
 - 升级瞬间若有「已写 intent、未确认投递」的 `issue.started` / `issue.recovery` / 打回唤醒，新文案多了提醒行，重放比对会报 identity collision、需人工确认（与任何唤醒文案改动相同的一次性风险）。

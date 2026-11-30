@@ -124,11 +124,11 @@ CI 门禁（`requireCiPass`，见 [`CI-LINK.md`](CI-LINK.md)）同样只在最�
 
 ## 8. 关系视图
 
-`queries.flows({ workspace })` 读该工作区的 `stages.json`：有阶段时 `buildFlows` 返回 `source: 'project'`、`stages`（校验后的定义）与 `stageFlow`（阶段迁移表，见 `flows.js` 的 `STAGE_FLOW`）；否则与原来一样 `source: 'builtin'`、无这两个键。面板（`client.js`）尚未渲染 `stages` / `stageFlow`，只会显示「项目覆盖」来源；`client.dicts.js` 已有三个新事件的中英文名、含义与唤醒说明。
+`queries.flows({ workspace })` 读该工作区的 `stages.json`：有阶段时 `buildFlows` 返回 `source: 'project'`、`stages`（校验后的定义）与 `stageFlow`（阶段迁移表，见 `flows.js` 的 `STAGE_FLOW`）；否则与原来一样 `source: 'builtin'`、无这两个键。关系页（`client.js`）尚未渲染 `stages` / `stageFlow`，只会显示「项目覆盖」来源（需求详情的阶段展示见下文 §9）；`client.dicts.js` 已有三个新事件的中英文名、含义与唤醒说明。
 
 ## 9. 未做 / 已知边界
 
-- 面板不显示阶段、轮次、产出，也没有专门的「放行」按钮（human gate 用待验收卡的通过/打回）。`issueView` 与 `wb_issue_get` 已带阶段字段。
+- 面板（2026-11-30）：详情头部显示「阶段 第几/共几 · 名称 · 第 n/上限 轮 · 已停留」，正文下方是阶段轨道与上游产出（折叠；停 gate 时连同待放行的本阶段产出）；停 gate 时验收卡改成「阶段放行 / 打回本阶段」，文案写明「阶段放行，不是需求验收」，不显示需求级标准与「仍要通过」，仍走 `remote.reviewIssue`。阶段名与 `maxRounds` 来自 `getIssue` 详情新带的 `stageDefs`（`service.stageDefsView` 读该需求项目的 `stages.json`），列表行不带。关系页的 `stages` / `stageFlow` 仍未渲染。已在隔离真实宿主 + 浏览器里点过一次 human gate 放行（design → dev），但用的是 ingress 注入的事件，不是真实 agent 走 `wb_stage_advance`。
 - 需求进行中修改 `stages.json`：当前阶段 id 被删掉时 `wb_stage_advance` 报错指路，需求仍可用 `wb_issue_submit` 收尾；阶段顺序改变按新文件计算「下一个」。
 - 阶段 gate 的审查员不受 `reviewerDifferentModel` 约束（那是最终验收派审的规则）。
 - 换机器人后原会话的退役依赖 `retirement` 跟踪到该会话的 handle（本插件开的会话都会跟踪）。

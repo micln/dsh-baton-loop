@@ -13,7 +13,7 @@
  * @module dsh-workbench/service
  */
 import { readProgress } from './progress.js'
-import { stageView } from './stage-model.js'
+import { readProjectStages, stageView } from './stage-model.js'
 
 /**
  * Build the Remote service class over one plugin api.
@@ -388,12 +388,17 @@ export function issueView(issue, wakeCount, withEvidence = false) {
     sessionOrigin: issue.sessionOrigin ?? null,
     // Why a human is needed: a block reason is only useful next to the state.
     blockedReason: issue.blockedReason ?? null,
-    // Who the block waits for, and the automatic review (panel wiring pending).
+    // Who the block waits for ('human' | 'agent'), and the automatic review.
     blockedNeeds: issue.blockedNeeds ?? null,
     reviewRequest: issue.reviewRequest == null ? null : { ...issue.reviewRequest },
     machineReview: issue.machineReview == null ? null : { ...issue.machineReview },
     // Where `issue.unblocked` sends it back to, so the panel can say so.
     resumeState: issue.resumeState ?? null,
+    // Optional per-requirement worktree, linked PRs and the latest CI rollup
+    // (small, so the board row can flag a red CI too).
+    worktree: issue.worktree == null ? null : { ...issue.worktree },
+    links: { prs: Array.isArray(issue.links?.prs) ? issue.links.prs.map(pr => ({ ...pr })) : [] },
+    ci: issue.ci == null ? null : { ...issue.ci, runs: Array.isArray(issue.ci.runs) ? issue.ci.runs.map(run => ({ ...run })) : [] },
     workspaceId: issue.workspaceId ?? null,
     workspaceTitle: issue.workspaceTitle ?? null,
     workspacePath: issue.workspacePath ?? null,
@@ -414,9 +419,17 @@ export function issueView(issue, wakeCount, withEvidence = false) {
     view.evidence = Array.isArray(issue.evidence) ? issue.evidence.map(row => ({ ...row })) : []
     view.progress = readProgress(issue)
   }
-  // Staged requirements only (docs/STAGES.md); panel wiring comes later.
+  // Staged requirements only (docs/STAGES.md); the detail also carries the
+  // project's stage list so the panel can name the stage and its round limit.
   Object.assign(view, stageView(issue))
+  if (withEvidence === true && typeof issue.stage === 'string') view.stageDefs = stageDefsView(issue.workspacePath)
   return view
+}
+
+/** The project's stage definitions as the panel shows them; [] when unreadable. */
+export function stageDefsView(workspacePath) {
+  const { stages } = readProjectStages(workspacePath)
+  return (stages ?? []).map(stage => ({ id: stage.id, label: stage.label, gate: stage.gate, maxRounds: stage.maxRounds ?? null, timeoutMs: stage.timeoutMs ?? null }))
 }
 
 /** Panel-shaped bus event. */

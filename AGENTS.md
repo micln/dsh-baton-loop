@@ -84,7 +84,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 | `wire.js` | Remote 契约（invocation 描述符） | 是（`wire-*.test.js` 与 client 镜像对比，夹具 `wire-fixture.js`） |
 | `typert.js` | 宿主 Typert manifest | 是 |
 | `service.js` | `WorkbenchService extends TypertRemoteService`，动态 import 宿主包 | 否（需要宿主 typert） |
-| `client.js` | 浏览器 bundle：`main` 整页（`sidebar.panellist` 行选中它） | 是（`wire-*.test.js` 用 `new Function` 加载） |
+| `client.js` | 浏览器 bundle：`main` 整页（`sidebar.panellist` 行选中它）；纯数据 chunk `client.dicts.js`（en/zh 文案）、`client.styles.js`（CSS + 图标路径 `GLYPHS`） | 是（`wire-*.test.js` 用 `new Function` 加载；`loop-panel.test.js` 钉阶段/进度/CI/机器初审/阻塞分级与设置控件） |
 | `scripts/host-smoke.mjs` | 真实宿主冒烟：隔离 `DSH_HOME` + 临时 web profile，装插件、启动、验装配/入口/项目落盘/热重载/禁用恢复，自清理（**不进发布包**，`files` 不含 `scripts/`） | 它自己就是验证器：`node scripts/host-smoke.mjs` |
 
 ## 命令
@@ -103,11 +103,12 @@ WB_DEBUG=1 dsh --profile <p> ...  # 启动轨迹写 /tmp/wb-workbench-debug.log
 
 完整记录（最新一条在最上面，含真实宿主冒烟、真实模型端到端、三态建需求、重启按钮）见 [`docs/VALIDATION.md`](docs/VALIDATION.md)。
 
-- **最新：2026-11-30 按项目多阶段流程（分支 `feat/stages`，已合并 master 的 CI/PR 关联）**：合并后 `npm test` 597 通过；本 worktree `node scripts/host-smoke.mjs` 合并前后均 PASS 21/21（合并后关系视图 28 事件 / 7 触发器）；冒烟不覆盖阶段推进。真实宿主上的换机器人开会话、真实 LLM 多阶段闭环、面板展示阶段未验证，见 [`docs/STAGES.md`](docs/STAGES.md) §9。
+- **最新：2026-11-30 面板接入四批能力（分支 `feat/panel-loop`）**：设置页显示 `autoReviewer`（机器人下拉）/ `humanFinalAcceptance` / `reviewerDifferentModel` / `requireCiPass`（勾选框）/ `worktreeMode`（下拉）；详情显示阶段、进度（只读）、CI/PR、机器初审、阻塞分级、worktree 分支；「需要我」不收 `needs:'agent'`。没加 RPC，`issueView` 补 `worktree`/`links`/`ci`，详情补 `stageDefs`。`npm test` 605 通过；`node scripts/host-smoke.mjs` PASS 21/21；隔离真实宿主 + ego-browser 截图核对（数据由签名 ingress 注入，不是真实 agent），截图与未核对项见 [`docs/PANEL-CLIENT.md`](docs/PANEL-CLIENT.md)「循环信息」。`client.js` 5878 行（LEGACY 同步上调）。
+- **2026-11-30 按项目多阶段流程（分支 `feat/stages`，已合并 master 的 CI/PR 关联）**：合并后 `npm test` 597 通过；本 worktree `node scripts/host-smoke.mjs` 合并前后均 PASS 21/21（合并后关系视图 28 事件 / 7 触发器）；冒烟不覆盖阶段推进。真实宿主上的换机器人开会话、真实 LLM 多阶段闭环、面板展示阶段未验证，见 [`docs/STAGES.md`](docs/STAGES.md) §9。
 - **2026-11-30 CI/PR 关联 + CI 门禁（分支 `feat/ci-link`，基于 `feat/verify-notify` 合并后的提交）**：`npm test` 577 通过；本 worktree `node scripts/host-smoke.mjs` PASS 21/21（关系视图 25 事件 / 7 触发器）。真实 GitHub webhook 投递、Codeup/云效/Jenkins 回调、真实 LLM 对 CI 失败唤醒的反应、面板展示 `links`/`ci` 均未验证（冒烟不发 CI 载荷），见 [`docs/CI-LINK.md`](docs/CI-LINK.md) §11。`npm pack --dry-run`（临时 cache）51 个文件，含 `ci-link.js`、`tools-ci.js`。
 - **2026-11-30 自动派审 + 主动通知（分支 `feat/verify-notify`，已合并 master 的 worktree 与 progress）**：合并后 `npm test` 551 通过；`node scripts/host-smoke.mjs` PASS 21/21（关系视图 23 事件 / 6 触发器）。真实钉钉 webhook、真实 LLM 审查闭环、真实宿主上的模型取值路径未验证，见 [`docs/REVIEW-NOTIFY.md`](docs/REVIEW-NOTIFY.md) §5。
 - **2026-11-27 P0 + 关系模型**（隔离 `DSH_HOME` + 临时 web profile）`node scripts/host-smoke.mjs` PASS 20/20；`npm test` 488 通过。面板的验收标准区块、验收卡与关系视图只有单测，真实浏览器渲染未核对。
 - **2026-11-25 关系视图**冒烟 PASS 21/21（`workbench/flows` 返回 12 状态 / 19 事件 / 16 条设计迁移）。
 - **2026-11-22 真实宿主冒烟** PASS 20/20；当场修掉「空 `workspaceRegistry.list()` 不回退」与「descriptor 漂移误报」（硬约束 22）。
-- **尚未验证**：`desktop` profile、真实 GitHub webhook、真实 LLM turn 与验收闭环、整进程重启后的域持久性、多实例双写、面板渲染自动化、`config.strictStoragePath`。
+- **尚未验证**：`desktop` profile、真实 GitHub webhook、真实 LLM turn 与验收闭环、整进程重启后的域持久性、多实例双写、面板渲染自动化（2026-11-30 只做过一次人工驱动的浏览器核对）、`config.strictStoragePath`。
 - 改 host 半或入口逻辑后**先跑 `node scripts/host-smoke.mjs`**，再叫人验证；它不覆盖面板渲染与真实模型 turn。

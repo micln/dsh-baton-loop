@@ -345,6 +345,18 @@ window.__ModuleLoader__.load({
         flowInjectionHint: 'Any type can also be injected through the generic entry (wb_bus_emit / HTTP ingress); the matrix only lists the trigger that actively produces each type.',
         flowProtocolHint: 'issue.relocated, issue.phase and issue.state_changed have no active producer: they are protocol types for the generic entry. Phase changes actually ride on issue.commented.',
         flowReservedEventsHint: 'The bus also registers agent.idle, wake.decided and wake.suppressed as reserved types; nothing produces or consumes them today, so they are not counted above.',
+        // Loop facts (stages, progress, CI/PR, machine review, worktree) and their settings.
+        stagePill: 'Stage', stageHint: 'Project stage pipeline (.baton/stages.json): position, round / limit, time in this stage.', stageRound: 'round {round}/{max}', stageStay: '{time} here', stageTitle: 'Stages', stageNoOutputs: 'No earlier stage has recorded an output yet.', stageOutputOf: 'Output of “{stage}”', stageOutputCurrent: 'Output of “{stage}” (waiting for release)',
+        stageRelease: 'Release stage', stageReject: 'Send back to this stage', stageReleasedNotice: 'Stage released.', stageGateTitle: 'Stage gate: {stage}', stageGateNeed: 'Stage release, not acceptance', stageGateHint: 'Release moves the requirement to the next stage; send back keeps it in this stage and costs a round. This is not the requirement\'s acceptance.', stageGateReviewer: 'A reviewer bot was asked; you may decide first.', stageGatePlaceholder: 'What must change before this stage can move on? (optional)',
+        progressTitle: 'Progress', progressRejection: 'Last send-back:', progress_tried: 'Tried', progress_blocker: 'Stuck on', progress_next: 'Next', progress_notes: 'Notes', progressReadOnly: 'Written by the agent with wb_progress_update; read-only here.',
+        linksTitle: 'CI and pull requests', ciHint: 'Latest CI result of the linked commit.', ci_success: 'passed', ci_failure: 'failed', ci_pending: 'running', ci_none: 'no result yet', prNone: 'No pull request linked.', pr_open: 'open', pr_merged: 'merged', pr_closed: 'closed',
+        machine_passed: 'Machine pre-review passed', machine_rejected: 'Machine pre-review sent it back', machine_requested: 'A reviewer bot is reviewing', machine_skipped: 'Automatic review skipped', machinePassedNeed: 'Pre-review passed, your final call',
+        blockedNeedsHuman: 'Needs you', blockedNeedsAgent: 'The agent can clear this itself (not in “Needs me”)', worktreeCopy: 'click to copy the worktree path', worktreeCopied: 'Worktree path copied.',
+        settingsWorktree: 'Per-requirement worktree', settingsHelpWorktree: 'off: sessions work in the workspace. per-issue: each started requirement gets its own git worktree and branch, removed after acceptance when clean.', settingsOption_worktreeMode_off: 'off', settingsOption_worktreeMode_per_issue: 'per-issue (own worktree + branch)',
+        settingsAutoReviewer: 'Automatic reviewer', settingsHelpAutoReviewer: 'Bot that reviews every submitted requirement in a fresh session. Off: no automatic review.', settingsReviewerOff: 'Off',
+        settingsHumanFinal: 'Human final acceptance', settingsHelpHumanFinal: 'On: a reviewer bot\'s accept is only a machine pre-review and you still accept. Off: the bot\'s accept is the acceptance.', settingsHumanFinalOn: 'Keep the final call for a human',
+        settingsReviewerModel: 'Reviewer on a different model', settingsHelpReviewerModel: 'Skip the automatic review when the reviewer would run on the same model as the follower (or that model is unknown).', settingsReviewerModelOn: 'Require a different model',
+        settingsRequireCi: 'Require green CI', settingsHelpRequireCi: 'Submitting and accepting need the latest CI result to pass (no result also blocks); “accept anyway” in the panel still overrides.', settingsRequireCiOn: 'Block on CI', settingsEnabled: 'On',
       },
       zh: {
         entry: 'Baton Loop · 工作台', title: 'Baton Loop · 工作台',
@@ -648,6 +660,18 @@ window.__ModuleLoader__.load({
         flowInjectionHint: '任何类型都可以由通用入口（wb_bus_emit / HTTP ingress）注入；矩阵只列会主动产生该类型的触发点。',
         flowProtocolHint: 'issue.relocated / issue.phase / issue.state_changed 当前没有主动生产者，只作为协议事件由外部入口使用；阶段切换实际由 issue.commented 的 phase 字段完成。',
         flowReservedEventsHint: '总线还登记了 agent.idle / wake.decided / wake.suppressed 三个保留类型，当前没有生产者或消费者，不计入上面的事件数。',
+        // 循环信息（阶段、进度、CI/PR、机器初审、worktree）及其设置。
+        stagePill: '阶段', stageHint: '项目多阶段流程（.baton/stages.json）：第几阶段、第几轮 / 上限、本阶段已停留多久。', stageRound: '第 {round}/{max} 轮', stageStay: '已停留 {time}', stageTitle: '阶段', stageNoOutputs: '上游阶段还没有记录产出。', stageOutputOf: '「{stage}」的产出', stageOutputCurrent: '「{stage}」的产出（待放行）',
+        stageRelease: '阶段放行', stageReject: '打回本阶段', stageReleasedNotice: '已放行到下一阶段。', stageGateTitle: '阶段放行：{stage}', stageGateNeed: '阶段放行，不是需求验收', stageGateHint: '放行 = 进入下一阶段；打回 = 留在本阶段继续改并计一轮。这一步不是需求验收，需求做完后还会有验收。', stageGateReviewer: '已派审查员机器人，你也可以先决定。', stageGatePlaceholder: '这个阶段还要改什么才能放行？（可选）',
+        progressTitle: '进度', progressRejection: '上次打回：', progress_tried: '试过', progress_blocker: '卡在', progress_next: '下一步', progress_notes: '备注', progressReadOnly: '由 agent 用 wb_progress_update 记录，面板只读。',
+        linksTitle: 'CI 与 PR', ciHint: '关联提交的最新 CI 结论。', ci_success: '成功', ci_failure: '失败', ci_pending: '进行中', ci_none: '未收到', prNone: '还没有关联 PR。', pr_open: '打开', pr_merged: '已合并', pr_closed: '已关闭',
+        machine_passed: '机器初审已通过', machine_rejected: '机器初审打回', machine_requested: '审查员机器人审查中', machine_skipped: '自动派审已跳过', machinePassedNeed: '机器初审已通过，待你终审',
+        blockedNeedsHuman: '需要你处理', blockedNeedsAgent: 'agent 自己能解决（不进「需要我」）', worktreeCopy: '点击复制 worktree 路径', worktreeCopied: '已复制 worktree 路径。',
+        settingsWorktree: '每需求 worktree', settingsHelpWorktree: '关闭：会话在工作区目录里干活。每需求：每条需求开工时建独立的 git worktree 和分支，验收后干净才删。', settingsOption_worktreeMode_off: '关闭', settingsOption_worktreeMode_per_issue: '每需求（独立 worktree + 分支）',
+        settingsAutoReviewer: '自动派审', settingsHelpAutoReviewer: '需求提交后由这个机器人在新会话里审查。关闭 = 不自动派审。', settingsReviewerOff: '关闭',
+        settingsHumanFinal: '人工终审', settingsHelpHumanFinal: '开：审查员通过只记「机器初审」，仍由你验收。关：审查员通过即验收通过。', settingsHumanFinalOn: '最终验收留给人',
+        settingsReviewerModel: '审查员换模型', settingsHelpReviewerModel: '审查员与跟进会话模型相同（或取不到模型）时不派审。', settingsReviewerModelOn: '要求不同模型',
+        settingsRequireCi: '要求 CI 通过', settingsHelpRequireCi: '提交与验收要求最新 CI 结论为成功（没收到结果也拦）；面板的「仍要通过」仍可人工放行。', settingsRequireCiOn: 'CI 不过就拦', settingsEnabled: '开启',
       },
     }
     return { DICTS }

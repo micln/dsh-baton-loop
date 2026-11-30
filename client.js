@@ -1745,7 +1745,8 @@ window.__ModuleLoader__.load({
      */
     function needsMeReason(issue, agents, now = Date.now(), pending = undefined) {
       if (issue === undefined || issue === null) return null
-      if (issue.state === 'blocked') return 'blocked'
+      // A block the agent can clear itself (`blockedNeeds: 'agent'`) is not yours.
+      if (issue.state === 'blocked' && blockNeeds(issue) === 'human') return 'blocked'
       if (issue.state === 'awaiting_acceptance') return 'review'
       if (pending !== undefined && pending !== null && issue.state !== 'closed') return 'decision'
       if (issue.state !== 'in_progress') return null
@@ -1971,22 +1972,8 @@ window.__ModuleLoader__.load({
 
     // ---- glyphs -------------------------------------------------------------
 
-    const GLYPH_PATHS = {
-      comment: ['M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z'],
-      bolt: ['M13 2 3 14h9l-1 8 10-12h-9l1-8z'],
-      tag: ['M20.59 13.41 12 22l-9-9V4a2 2 0 0 1 2-2h9l8.59 8.59a2 2 0 0 1 0 2.82z', 'M7.5 7.5h.01'],
-      folder: ['M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z'],
-      search: ['M11 19a8 8 0 1 0 0-16 8 8 0 0 0 0 16z', 'M21 21l-4.35-4.35'],
-      close: ['M18 6 6 18', 'M6 6l12 12'],
-      send: ['m22 2-7 20-4-9-9-4z', 'M22 2 11 13'],
-      check: ['M20 6 9 17l-5-5'],
-      alert: ['M12 9v4', 'M12 17h.01', 'M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z'],
-      clock: ['M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20z', 'M12 6v6l4 2'],
-      branch: ['M6 3v12', 'M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6z', 'M18 9a9 9 0 0 1-9 9'],
-      edit: ['M12 20h9', 'M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z'],
-      arrowUp: ['M12 19V5', 'm5 12 7-7 7 7'],
-      arrowDown: ['M12 5v14', 'm19 12-7 7-7-7'],
-    }
+    /** Icon path data from client.styles.js (pure data); {} until that chunk loads. */
+    let GLYPH_PATHS = {}
 
     /** Small stroked icon; no dependency on the host icon set. */
     function Glyph(props) {
@@ -2806,6 +2793,7 @@ window.__ModuleLoader__.load({
     /** Tooltip for the one-click shortcut a "needs me" row offers. */
     function quickLabel(t, quick) {
       if (quick === 'accept') return t('quickAccept')
+      if (quick === 'release') return t('stageRelease')
       if (quick === 'open') return t('decisionAction')
       return t('quickUnblock')
     }
@@ -2858,7 +2846,7 @@ window.__ModuleLoader__.load({
                 'aria-label': quickLabel(t, quick),
                 onClick: event => { event.stopPropagation(); onQuick(quick, issue.id) },
                 onKeyDown: event => event.stopPropagation(),
-              }, h(Glyph, { name: quick === 'accept' ? 'check' : quick === 'open' ? 'branch' : 'bolt', size: 13 }))),
+              }, h(Glyph, { name: quick === 'accept' || quick === 'release' ? 'check' : quick === 'open' ? 'branch' : 'bolt', size: 13 }))),
           canAssign
             ? h('label', {
               className: 'wb-assign-wrap',
@@ -2900,6 +2888,7 @@ window.__ModuleLoader__.load({
             'data-dot': true,
             title: attentionHint === '' ? `${t('filterNeedsMe')}: ${attentionLabel}` : `${attentionLabel}: ${attentionHint}`,
           }, attentionLabel),
+        ciView(issue)?.status === 'failure' ? h('span', { className: 'wb-pill', 'data-tone': 'danger', 'data-dot': true, title: t('ciHint') }, `CI ${t('ci_failure')}`) : null,
         issue.commentCount > 0
           ? h('span', {
             className: 'wb-meta-item',
@@ -3991,6 +3980,158 @@ window.__ModuleLoader__.load({
           h('span', { className: 'wb-issue-edit-hint' }, t('bodyEditKeys'))))
     }
 
+    // ---- loop facts: stages, progress, CI/PR, machine review, worktree --------
+
+    /** Who a block waits for: 'agent' only when the host says so, else the human. */
+    function blockNeeds(issue) {
+      return issue?.blockedNeeds === 'agent' ? 'agent' : 'human'
+    }
+
+    /** Waiting at a stage gate: the verdict releases a stage, it is not the acceptance. */
+    function stageGated(issue) {
+      return issue?.state === 'awaiting_acceptance' && typeof issue.stage === 'string'
+        && issue.stageGate !== null && typeof issue.stageGate === 'object' && issue.stageGate.stage === issue.stage
+    }
+
+    /** Stage facts for the header and the outputs fold; null without stages. */
+    function stageInfo(issue, now = Date.now()) {
+      if (typeof issue?.stage !== 'string') return null
+      const defs = (Array.isArray(issue.stageDefs) ? issue.stageDefs : []).filter(item => typeof item?.id === 'string')
+      const index = defs.findIndex(item => item.id === issue.stage)
+      const outputs = issue.stageOutputs !== null && typeof issue.stageOutputs === 'object' ? issue.stageOutputs : {}
+      const gated = stageGated(issue)
+      const order = defs.length > 0 ? defs.map(item => item.id) : Object.keys(outputs)
+      const before = id => (index === -1 || defs.length === 0 ? id !== issue.stage : order.indexOf(id) < index)
+      return {
+        id: issue.stage,
+        label: defs[index]?.label ?? issue.stage,
+        index: index === -1 ? null : index + 1,
+        total: defs.length,
+        round: Number.isInteger(issue.stageRounds?.[issue.stage]) ? issue.stageRounds[issue.stage] : 0,
+        maxRounds: Number.isInteger(defs[index]?.maxRounds) ? defs[index].maxRounds : null,
+        stayMs: typeof issue.stageStartedAt === 'number' ? Math.max(0, now - issue.stageStartedAt) : null,
+        gate: gated ? (issue.stageGate.gate === 'reviewer' ? 'reviewer' : 'human') : null,
+        stages: defs.map(item => ({ id: item.id, label: item.label ?? item.id })),
+        outputs: order.filter(id => typeof outputs[id]?.text === 'string' && (before(id) || (gated && id === issue.stage)))
+          .map(id => ({ id, label: defs.find(item => item.id === id)?.label ?? id, text: outputs[id].text, at: outputs[id].at ?? null, current: id === issue.stage })),
+      }
+    }
+
+    /** Compact "time in stage": minutes, hours, then days. */
+    function durationText(ms) {
+      if (typeof ms !== 'number' || !Number.isFinite(ms)) return ''
+      if (ms < 3600e3) return `${Math.max(1, Math.round(ms / 60e3))}m`
+      return ms < 86400e3 ? `${Math.round(ms / 3600e3)}h` : `${Math.round(ms / 86400e3)}d`
+    }
+
+    const CI_TONES = Object.freeze({ success: 'success', failure: 'danger', pending: 'warn', none: 'neutral' })
+    const ciStatusOf = value => (value === 'success' || value === 'failure' ? value : 'pending')
+
+    /** CI headline + linked PRs; status 'none' until a check has reported. */
+    function ciView(issue) {
+      const ci = issue?.ci !== null && typeof issue?.ci === 'object' ? issue.ci : null
+      const prs = (Array.isArray(issue?.links?.prs) ? issue.links.prs : []).filter(pr => typeof pr?.url === 'string' && pr.url !== '')
+      if (ci === null && prs.length === 0) return null
+      const runs = (Array.isArray(ci?.runs) ? ci.runs : []).map(run => ({ name: String(run?.name ?? 'ci'), status: ciStatusOf(run?.conclusion), url: safeHref(run?.url) ?? '' }))
+      return {
+        status: runs.length === 0 ? 'none' : ciStatusOf(ci.conclusion),
+        name: typeof ci?.name === 'string' ? ci.name : '',
+        url: safeHref(ci?.url) ?? '',
+        sha: typeof ci?.sha === 'string' ? ci.sha.slice(0, 7) : '',
+        runs,
+        prs: prs.map(pr => ({ url: safeHref(pr.url) ?? '', number: Number.isInteger(pr.number) ? pr.number : null, state: pr.state === 'merged' || pr.state === 'closed' ? pr.state : 'open', branch: typeof pr.branch === 'string' ? pr.branch : '' })),
+      }
+    }
+
+    /** The agent-written progress record (wb_progress_update); null when empty. */
+    const PROGRESS_ROWS = Object.freeze(['tried', 'blocker', 'next', 'notes'])
+    function progressView(progress) {
+      if (progress === null || typeof progress !== 'object') return null
+      const rows = PROGRESS_ROWS.filter(key => typeof progress[key] === 'string' && progress[key].trim() !== '').map(key => ({ key, text: progress[key] }))
+      const rejection = typeof progress.rejection?.note === 'string' && progress.rejection.note !== '' ? progress.rejection : null
+      if (rows.length === 0 && rejection === null) return null
+      return { rows, rejection, updatedAt: progress.updatedAt ?? null, bySessionId: progress.bySessionId ?? null }
+    }
+
+    /** The automatic review as the review card states it, or null. */
+    function machineReviewView(issue) {
+      const review = issue?.machineReview
+      if (review?.verdict === 'accept' || review?.verdict === 'reject') {
+        return { kind: review.verdict === 'accept' ? 'passed' : 'rejected', note: typeof review.note === 'string' ? review.note : '', sessionId: review.reviewerSessionId ?? null }
+      }
+      const request = issue?.reviewRequest
+      if (request?.status === 'requested') return { kind: 'requested', note: '', sessionId: request.sessionId ?? null }
+      if (request?.status === 'skipped') return { kind: 'skipped', note: typeof request.reason === 'string' ? request.reason : '', sessionId: null }
+      return null
+    }
+
+    /** Header pills: stage position/round/stay, worktree branch (copies the path), CI. */
+    function LoopPills({ t, issue, onCopy }) {
+      const stage = stageInfo(issue)
+      const ci = ciView(issue)
+      const tree = typeof issue.worktree?.branch === 'string' ? issue.worktree : null
+      const round = stage === null ? '' : t('stageRound').replace('{round}', String(stage.round)).replace('{max}', stage.maxRounds === null ? '∞' : String(stage.maxRounds))
+      return h(React.Fragment, null,
+        stage === null ? null : h('span', { className: 'wb-pill', 'data-tone': 'stage', title: t('stageHint') },
+          `${t('stagePill')} ${stage.index === null ? '' : `${stage.index}/${stage.total} · `}${stage.label} · ${round}`,
+          stage.stayMs === null ? '' : ` · ${t('stageStay').replace('{time}', durationText(stage.stayMs))}`),
+        tree === null ? null : h('button', {
+          type: 'button', className: 'wb-pill wb-pill-btn', title: `${tree.path ?? ''} · ${t('worktreeCopy')}`, onClick: () => onCopy(String(tree.path ?? '')),
+        }, h(Glyph, { name: 'branch', size: 11 }), tree.branch),
+        ci === null ? null : h(ci.url === '' ? 'span' : 'a', {
+          className: 'wb-pill', 'data-tone': CI_TONES[ci.status], 'data-dot': true, title: t('ciHint'),
+          ...(ci.url === '' ? {} : { href: ci.url, target: '_blank', rel: 'noreferrer noopener' }),
+        }, `CI ${t(`ci_${ci.status}`)}${ci.name === '' ? '' : ` · ${ci.name}`}`))
+    }
+
+    /** Stage track and the outputs of earlier stages, each folded. */
+    function StageSection({ t, issue }) {
+      const stage = stageInfo(issue)
+      if (stage === null) return null
+      return h('section', { className: 'wb-loop' },
+        h('h3', { className: 'wb-section-title' }, h(Glyph, { name: 'branch', size: 12 }), t('stageTitle')),
+        stage.stages.length === 0 ? null : h('div', { className: 'wb-loop-row' }, stage.stages.map((item, n) => h('span', {
+          key: item.id, className: 'wb-pill', 'data-tone': item.id === stage.id ? 'stage' : 'muted',
+        }, `${n + 1}. ${item.label}`))),
+        stage.outputs.length === 0 ? h('p', { className: 'wb-hint' }, t('stageNoOutputs')) : stage.outputs.map(item => h('details', { key: item.id, className: 'wb-fold' },
+          h('summary', null, t(item.current ? 'stageOutputCurrent' : 'stageOutputOf').replace('{stage}', item.label), item.at === null ? null : h('span', { className: 'wb-devtag' }, relTime(item.at))),
+          renderMarkdown(item.text))))
+    }
+
+    /** Read-only progress: the agent writes it with wb_progress_update (docs/PANEL-CLIENT.md). */
+    function ProgressSection({ t, issue, shell }) {
+      const view = progressView(issue.progress)
+      if (view === null) return null
+      return h('details', { className: 'wb-loop wb-fold', open: true },
+        h('summary', { className: 'wb-section-title' }, h(Glyph, { name: 'edit', size: 12 }), t('progressTitle'),
+          view.updatedAt === null ? null : h('span', { className: 'wb-devtag' }, relTime(view.updatedAt))),
+        view.rejection === null ? null : h('div', { className: 'wb-callout', 'data-tone': 'warn' }, h(Glyph, { name: 'alert', size: 14 }),
+          h('span', null, h('b', null, t('progressRejection')), ' ', view.rejection.note)),
+        h('dl', { className: 'wb-progress' }, view.rows.map(row => h(React.Fragment, { key: row.key },
+          h('dt', null, t(`progress_${row.key}`)), h('dd', null, renderMarkdown(row.text))))),
+        h('p', { className: 'wb-hint' }, t('progressReadOnly'),
+          view.bySessionId === null ? null : h(React.Fragment, null, ' · ', h(SessionRef, { t, shell, sessionId: view.bySessionId }))))
+    }
+
+    /** CI headline (failure in the danger tone) and the linked pull requests. */
+    function LinksSection({ t, issue }) {
+      const ci = ciView(issue)
+      if (ci === null) return null
+      const link = (url, text) => (url === '' ? h('span', null, text) : h('a', { href: url, target: '_blank', rel: 'noreferrer noopener' }, text))
+      return h('section', { className: 'wb-loop' },
+        h('h3', { className: 'wb-section-title' }, h(Glyph, { name: 'branch', size: 12 }), t('linksTitle')),
+        h('div', { className: 'wb-callout', 'data-tone': ci.status === 'failure' ? 'danger' : ci.status === 'pending' ? 'warn' : undefined },
+          h(Glyph, { name: ci.status === 'success' ? 'check' : ci.status === 'failure' ? 'alert' : 'clock', size: 14 }),
+          h('span', null, h('b', null, `CI ${t(`ci_${ci.status}`)}`),
+            ci.name === '' ? null : h(React.Fragment, null, ' · ', link(ci.url, ci.name)),
+            ci.sha === '' ? null : h('code', { className: 'wb-devtag' }, ` ${ci.sha}`),
+            ci.runs.length < 2 ? null : h('span', { className: 'wb-loop-row' }, ci.runs.map(run => h('span', { key: run.name, className: 'wb-pill', 'data-tone': CI_TONES[run.status] }, link(run.url, `${run.name} · ${t(`ci_${run.status}`)}`)))))),
+        ci.prs.length === 0 ? h('p', { className: 'wb-hint' }, t('prNone')) : h('ul', { className: 'wb-pr-list' }, ci.prs.map(pr => h('li', { key: pr.url },
+          h('span', { className: 'wb-pill', 'data-tone': pr.state === 'merged' ? 'review' : pr.state === 'closed' ? 'muted' : 'success' }, t(`pr_${pr.state}`)),
+          link(pr.url, pr.number === null ? pr.url : `PR #${pr.number}`),
+          pr.branch === '' ? null : h('code', { className: 'wb-devtag' }, pr.branch)))))
+    }
+
     function PageBody(props) {
       const t = props.t
       const state = usePanel()
@@ -4222,7 +4363,7 @@ window.__ModuleLoader__.load({
       }
 
       /** Inbox shortcut: accept without a note; a rejection still needs words. */
-      async function acceptFromRow(issueId) {
+      async function acceptFromRow(issueId, notice = 'acceptNotice') {
         panel.set({ busy: true, error: undefined, notice: undefined })
         let legacy = false
         try {
@@ -4234,7 +4375,7 @@ window.__ModuleLoader__.load({
             legacy = true
           }
           await refresh(remote, t)
-          panel.set({ busy: false, notice: legacy ? t('overrideNeedsRestart') : t('acceptNotice') })
+          panel.set({ busy: false, notice: legacy ? t('overrideNeedsRestart') : t(notice) })
         } catch (error) {
           panel.set({ busy: false, error: `${t('failed')}: ${messageOf(error)}` })
         }
@@ -4253,8 +4394,8 @@ window.__ModuleLoader__.load({
       }
 
       const onQuick = (action, issueId) => {
-        if (action === 'accept') {
-          void acceptFromRow(issueId)
+        if (action === 'accept' || action === 'release') {
+          void acceptFromRow(issueId, action === 'release' ? 'stageReleasedNotice' : 'acceptNotice')
           return
         }
         if (action === 'open') {
@@ -4269,7 +4410,7 @@ window.__ModuleLoader__.load({
       }
       const quickOf = item => {
         if (filter !== 'needs_me') return undefined
-        if (item.state === 'awaiting_acceptance') return 'accept'
+        if (item.state === 'awaiting_acceptance') return stageGated(item) ? 'release' : 'accept'
         if (item.state === 'blocked') return 'unblock'
         return pendingDecision(panel.get().pending ?? {}, item) === undefined ? undefined : 'open'
       }
@@ -4337,7 +4478,9 @@ window.__ModuleLoader__.load({
               ? t('blockedNoReason')
               : issue.blockedReason,
             ' ',
-            issue.resumeState === 'ready' ? t('blockedQueue') : t('blockedWork')),
+            issue.resumeState === 'ready' ? t('blockedQueue') : t('blockedWork'),
+            ' ',
+            h('span', { className: 'wb-pill', 'data-tone': blockNeeds(issue) === 'agent' ? 'info' : 'danger' }, t(blockNeeds(issue) === 'agent' ? 'blockedNeedsAgent' : 'blockedNeedsHuman'))),
           h('button', {
             type: 'button',
             className: 'wb-btn',
@@ -4407,7 +4550,12 @@ window.__ModuleLoader__.load({
       // The review card shows the same checklist the detail pane does; a single
       // non-passing row disables plain acceptance, and "accept anyway" records
       // the human override on the host.
-      const reviewRows = issue === undefined ? [] : criteriaState(issue)
+      // A stage gate releases one stage: the requirement-level criteria are not
+      // checked there, so the card shows neither them nor "accept anyway".
+      const gated = stageGated(issue)
+      const gateStage = gated ? stageInfo(issue) : null
+      const machine = issue === undefined || issue.state !== 'awaiting_acceptance' ? null : machineReviewView(issue)
+      const reviewRows = issue === undefined || gated ? [] : criteriaState(issue)
       const reviewBlocked = reviewRows.some(row => row.status !== 'pass')
       const reviewActions = issue === undefined ? [] : reviewButtons(draftEntry(issue.id).r).map(key => h('button', {
         key,
@@ -4417,7 +4565,7 @@ window.__ModuleLoader__.load({
         disabled: state.busy || (key === 'accept' && reviewBlocked),
         title: key === 'accept' && reviewBlocked ? t('criteriaAcceptBlocked') : undefined,
         onClick: () => { void review(key) },
-      }, t(key === 'accept' ? 'accept' : 'reject')))
+      }, t(gated ? (key === 'accept' ? 'stageRelease' : 'stageReject') : key === 'accept' ? 'accept' : 'reject')))
       if (reviewBlocked) {
         reviewActions.push(h('button', {
           key: 'accept-anyway',
@@ -4435,8 +4583,12 @@ window.__ModuleLoader__.load({
         ? h('div', { className: 'wb-review' },
           h('div', { className: 'wb-review-head' },
             h(Glyph, { name: 'alert', size: 13 }),
-            h('span', null, t('review')),
-            h('span', { className: 'wb-review-need' }, t('reviewNeedsYou'))),
+            h('span', null, gated ? t('stageGateTitle').replace('{stage}', gateStage.label) : t('review')),
+            h('span', { className: 'wb-review-need' }, t(gated ? 'stageGateNeed' : machine?.kind === 'passed' ? 'machinePassedNeed' : 'reviewNeedsYou'))),
+          gated ? h('p', { className: 'wb-review-hint' }, t('stageGateHint'), gateStage.gate === 'reviewer' ? ` ${t('stageGateReviewer')}` : '') : null,
+          machine === null ? null : h('div', { className: 'wb-review-hint', 'data-kind': machine.kind },
+            h('b', null, t(`machine_${machine.kind}`)), machine.note === '' ? null : ` · ${machine.note}`,
+            machine.sessionId === null ? null : h(React.Fragment, null, ' · ', h(SessionRef, { t, shell, sessionId: machine.sessionId }))),
           reviewRows.length === 0
             ? null
             : h('div', { className: 'wb-review-criteria' }, h(CriteriaRows, { t, rows: reviewRows, dense: true })),
@@ -4444,7 +4596,7 @@ window.__ModuleLoader__.load({
             value: draftEntry(issue.id).r,
             tone: 'review',
             persistent: true,
-            placeholder: `${t('reviewPlaceholder')} · ${t('reviewHintShort')}`,
+            placeholder: `${t(gated ? 'stageGatePlaceholder' : 'reviewPlaceholder')} · ${t('reviewHintShort')}`,
             onChange: event => setDraft(issue.id, 'r', event.target.value),
             // Writing a note is usually a rejection: Enter sends it back and a
             // separate click is only needed to accept (user request).
@@ -4748,6 +4900,11 @@ window.__ModuleLoader__.load({
                         issue.phase === null || issue.phase === undefined
                           ? null
                           : h('span', { className: 'wb-pill' }, t(`phase_${issue.phase}`)),
+                        h(LoopPills, {
+                          t,
+                          issue,
+                          onCopy: async path => panel.set({ notice: (await copyText(path)) ? t('worktreeCopied') : t('failed') }),
+                        }),
                         issue.labels.map(label => h('span', { key: label, className: 'wb-tag' }, `#${label}`)),
                         assignControl,
                         canClose
@@ -4778,6 +4935,9 @@ window.__ModuleLoader__.load({
                           onSave: text => saveCriteria(text),
                         })
                         : null,
+                      h(StageSection, { t, issue }),
+                      h(ProgressSection, { key: `p:${issue.id}`, t, issue, shell }),
+                      h(LinksSection, { t, issue }),
                       blockedCallout,
                       decisionCallout,
                       heldCallout,
@@ -4835,38 +4995,37 @@ window.__ModuleLoader__.load({
 
     // ---- settings tab -------------------------------------------------------
 
-    /** Field order of the form; the host sends scopes and limits for each. */
-    const SETTINGS_FORM_KEYS = Object.freeze([
-      'autoAssignRole', 'agentLoadDefault', 'wakePreset', 'reliveLimit', 'reliveCooldownMs',
-      'perIssueWakeBudget', 'maxDepth', 'maxConcurrentWakes', 'reliveSweepMs', 'devMode',
-    ])
-
-    const SETTINGS_LABELS = Object.freeze({
-      autoAssignRole: 'settingsAutoAssign',
-      agentLoadDefault: 'settingsAgentLoad',
-      wakePreset: 'settingsWakePreset',
-      reliveLimit: 'settingsReliveLimit',
-      reliveCooldownMs: 'settingsReliveCooldown',
-      perIssueWakeBudget: 'settingsWakeBudget',
-      maxDepth: 'settingsMaxDepth',
-      maxConcurrentWakes: 'settingsMaxWakes',
-      reliveSweepMs: 'settingsSweep',
-      devMode: 'settingsDevMode',
+    /**
+     * Form order, then [label, help, checkbox text] per field; the host sends
+     * scope, kind, limits and enum options. A field must ship with its help line.
+     */
+    const SETTINGS_TEXT = Object.freeze({
+      autoAssignRole: ['settingsAutoAssign', 'settingsHelpAutoAssign'],
+      agentLoadDefault: ['settingsAgentLoad', 'settingsHelpAgentLoad'],
+      wakePreset: ['settingsWakePreset', 'settingsHelpWakePreset'],
+      reliveLimit: ['settingsReliveLimit', 'settingsHelpReliveLimit'],
+      reliveCooldownMs: ['settingsReliveCooldown', 'settingsHelpReliveCooldown'],
+      perIssueWakeBudget: ['settingsWakeBudget', 'settingsHelpWakeBudget'],
+      worktreeMode: ['settingsWorktree', 'settingsHelpWorktree'],
+      autoReviewer: ['settingsAutoReviewer', 'settingsHelpAutoReviewer'],
+      humanFinalAcceptance: ['settingsHumanFinal', 'settingsHelpHumanFinal', 'settingsHumanFinalOn'],
+      reviewerDifferentModel: ['settingsReviewerModel', 'settingsHelpReviewerModel', 'settingsReviewerModelOn'],
+      requireCiPass: ['settingsRequireCi', 'settingsHelpRequireCi', 'settingsRequireCiOn'],
+      maxDepth: ['settingsMaxDepth', 'settingsHelpMaxDepth'],
+      maxConcurrentWakes: ['settingsMaxWakes', 'settingsHelpMaxWakes'],
+      reliveSweepMs: ['settingsSweep', 'settingsHelpSweep'],
+      devMode: ['settingsDevMode', 'settingsHelpDevMode', 'settingsDevModeOn'],
     })
+    const SETTINGS_FORM_KEYS = Object.freeze(Object.keys(SETTINGS_TEXT))
 
-    /** One sentence per field, shown under its control. */
-    const SETTINGS_HELP = Object.freeze({
-      autoAssignRole: 'settingsHelpAutoAssign',
-      agentLoadDefault: 'settingsHelpAgentLoad',
-      wakePreset: 'settingsHelpWakePreset',
-      reliveLimit: 'settingsHelpReliveLimit',
-      reliveCooldownMs: 'settingsHelpReliveCooldown',
-      perIssueWakeBudget: 'settingsHelpWakeBudget',
-      maxDepth: 'settingsHelpMaxDepth',
-      maxConcurrentWakes: 'settingsHelpMaxWakes',
-      reliveSweepMs: 'settingsHelpSweep',
-      devMode: 'settingsHelpDevMode',
-    })
+    /** Which control a settings field gets; every closed list is a native `<select>`. */
+    function settingsControlKind(field) {
+      if (field?.key === 'autoAssignRole') return 'role'
+      if (field?.key === 'wakePreset') return 'preset'
+      if (field?.key === 'autoReviewer') return 'reviewer'
+      if (field?.kind === 'enum') return Array.isArray(field.options) && field.options.length > 0 ? 'enum' : 'text'
+      return field?.kind === 'bool' ? 'check' : field?.kind === 'int' ? 'number' : 'text'
+    }
 
     /**
      * Form state for one layer: a project edits its own values on top of the
@@ -4937,7 +5096,7 @@ window.__ModuleLoader__.load({
         const value = data.global === undefined || data.global === null ? undefined : data.global[key]
         return value === undefined || value === null ? '' : String(value)
       }
-      const label = field => t(SETTINGS_LABELS[field.key] ?? field.key)
+      const label = field => t(SETTINGS_TEXT[field.key]?.[0] ?? field.key)
       const setDraft = (key, value) => panel.set({
         settingsDraft: { ...draft, [key]: value },
         settingsError: undefined,
@@ -4980,26 +5139,34 @@ window.__ModuleLoader__.load({
 
       const control = field => {
         const value = draft[field.key] ?? ''
-        if (field.key === 'wakePreset') return presetControl()
-        if (field.key === 'autoAssignRole') {
-          return h('select', {
-            value,
-            onChange: event => setDraft(field.key, event.target.value),
-          },
-            h('option', { value: 'auto' }, t('settingsAuto')),
-            h('option', { value: 'none' }, t('settingsNone')),
-            roles.map(role => h('option', { key: role.id, value: role.id }, roleOptionLabel(role))))
+        const kind = settingsControlKind(field)
+        const select = (current, options, map = next => next) => h('select', { value: current, onChange: event => setDraft(field.key, map(event.target.value)) }, options)
+        if (kind === 'preset') return presetControl()
+        // Reviewer: "off" is written as `none` (empty would only mean "inherit");
+        // a stored id that is no longer a bot stays visible as its own option.
+        if (kind === 'reviewer') {
+          const current = value === '' ? 'none' : value
+          return select(current, [h('option', { key: '@off', value: 'none' }, t('settingsReviewerOff'))]
+            .concat(roles.map(role => h('option', { key: role.id, value: role.id }, roleOptionLabel(role))))
+            .concat(current === 'none' || roles.some(role => role.id === current) ? [] : [h('option', { key: current, value: current }, `${current} (${t('settingsPresetMissing')})`)]),
+            // Off while the global layer is already off keeps the inherited value, so no override is written.
+            next => (next === 'none' && ['', 'none'].includes(globalText(field.key)) ? globalText(field.key) : next))
         }
-        if (field.kind === 'bool') {
+        if (kind === 'enum') return select(value, field.options.map(option => h('option', { key: option, value: option }, tokenLabel(t, `settingsOption_${field.key}_`, option))))
+        if (kind === 'role') {
+          return select(value, [h('option', { key: '@auto', value: 'auto' }, t('settingsAuto')), h('option', { key: '@none', value: 'none' }, t('settingsNone'))]
+            .concat(roles.map(role => h('option', { key: role.id, value: role.id }, roleOptionLabel(role)))))
+        }
+        if (kind === 'check') {
           return h('label', { className: 'wb-check' },
             h('input', {
               type: 'checkbox',
               checked: value === true || value === 'true',
               onChange: event => setDraft(field.key, event.target.checked),
             }),
-            h('span', null, t('settingsDevModeOn')))
+            h('span', null, t(SETTINGS_TEXT[field.key]?.[2] ?? 'settingsEnabled')))
         }
-        if (field.kind === 'int') {
+        if (kind === 'number') {
           return h('input', {
             type: 'number',
             value,
@@ -5014,7 +5181,7 @@ window.__ModuleLoader__.load({
 
       const renderField = field => {
         const custom = overridden(field.key)
-        const help = SETTINGS_HELP[field.key]
+        const help = SETTINGS_TEXT[field.key]?.[1]
         return h('div', { className: 'wb-field', key: field.key },
           h('div', { className: 'wb-field-head' },
             h('span', { className: 'wb-field-name' }, label(field)),
@@ -5422,6 +5589,8 @@ window.__ModuleLoader__.load({
       TABS,
       tabOf,
       SETTINGS_FORM_KEYS,
+      SETTINGS_TEXT,
+      settingsControlKind,
       settingsFormValues,
       settingsWorkspaceKey,
       settingsOverridden,
@@ -5495,6 +5664,9 @@ window.__ModuleLoader__.load({
       flowWakeName,
       /** Why a requirement needs a human, or null (drives the "Needs me" chip). */
       needsMeReason,
+      /** Loop facts the detail pane reads off `getIssue` (stages, progress, CI/PR, review, blocks). */
+      blockNeeds, stageGated, stageInfo, durationText, ciView, progressView, machineReviewView,
+      LoopPills, StageSection, ProgressSection, LinksSection,
       /** The shell's live pending interactions, joined to a requirement's session. */
       pendingSummary,
       pendingDecisions,
@@ -5589,6 +5761,7 @@ window.__ModuleLoader__.load({
         const chunk = await require.async('./client.styles.js')
         if (typeof chunk?.stylesheet === 'function') stylesheet = chunk.stylesheet
         else warn('stylesheet chunk has no stylesheet export')
+        if (chunk?.GLYPHS !== undefined) GLYPH_PATHS = chunk.GLYPHS
       } catch (error) {
         warn(`stylesheet chunk failed: ${error instanceof Error ? error.message : String(error)}`)
       }

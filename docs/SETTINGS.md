@@ -20,11 +20,11 @@
 | `reliveLimit` | 全局 + 项目 | 1–50 |
 | `reliveCooldownMs` | 全局 + 项目 | 0–86400000 |
 | `perIssueWakeBudget` | 全局 + 项目 | 1–1000；只统计自动唤醒（人工评论/验收/指派不计），人工指派或解除阻塞会清零 |
-| `worktreeMode` | 全局 + 项目 | `off`（默认）/ `per-issue`：每条需求开工时建独立 git worktree，见 [`WORKTREE.md`](WORKTREE.md)；设置页暂为通用文本框，标签/说明/下拉待 `client.js` 接入 |
-| `autoReviewer` | 全局 + 项目（**面板不显示**） | 文本；`''` / `none` = 关（默认），机器人 id = 提交后自动派审，见 [`REVIEW-NOTIFY.md`](REVIEW-NOTIFY.md) |
-| `humanFinalAcceptance` | 全局 + 项目（面板不显示） | 布尔，默认 `true`：审查员通过只记机器初审，人终审 |
-| `reviewerDifferentModel` | 全局 + 项目（面板不显示） | 布尔，默认 `false`：审查员与跟进会话模型相同或取不到时不派审 |
-| `requireCiPass` | 全局 + 项目（面板不显示） | 布尔，默认 `false`：`true` 时提交与验收要求最新 CI 结论为成功（未收到结果也拦），面板人工跳过校验仍可放行，见 [`CI-LINK.md`](CI-LINK.md) |
+| `worktreeMode` | 全局 + 项目 | `off`（默认）/ `per-issue`：每条需求开工时建独立 git worktree，见 [`WORKTREE.md`](WORKTREE.md)；设置页是下拉（选项来自 RPC 的 `options`） |
+| `autoReviewer` | 全局 + 项目 | 文本；`''` / `none` = 关（默认），机器人 id = 提交后自动派审，见 [`REVIEW-NOTIFY.md`](REVIEW-NOTIFY.md)；设置页是机器人下拉，第一项「关闭」写 `none` |
+| `humanFinalAcceptance` | 全局 + 项目 | 布尔，默认 `true`：审查员通过只记机器初审，人终审；设置页勾选框 |
+| `reviewerDifferentModel` | 全局 + 项目 | 布尔，默认 `false`：审查员与跟进会话模型相同或取不到时不派审；设置页勾选框 |
+| `requireCiPass` | 全局 + 项目 | 布尔，默认 `false`；设置页勾选框：`true` 时提交与验收要求最新 CI 结论为成功（未收到结果也拦），面板人工跳过校验仍可放行，见 [`CI-LINK.md`](CI-LINK.md) |
 | `maxDepth` | 仅全局 | 1–32 |
 | `maxConcurrentWakes` | 仅全局 | 1–64 |
 | `reliveSweepMs` | 仅全局 | 0–86400000，0 = 关心跳 |
@@ -32,7 +32,8 @@
 
 消费点统一走 `knob(issue, key)`（项目层优先、否则 `config`）：`dispatch()` 的 `maxDepth`/`perIssueWakeBudget`、`pumpQueues()` 的 `agentLoadDefault`、`createAgent()` 的 `wakePreset`、`reconcileStalled*()` 的 `reliveCooldownMs`/`reliveLimit`、`pumpAssignments()` 的 `autoAssignTarget(issue)`。**加新的按项目旋钮时把读取点改成 `knob()`，不要直接读 `config`。**
 
-**面板不显示的字段**（`SETTINGS_FIELDS` 里 `panel: false`：三个自动派审开关与 `requireCiPass`）：`settings()` RPC 的 `fields` 用 `panelFields()` 过滤掉它们，因为 `client.js` 还没有对应的标签、说明与控件（否则布尔会套上「显示重启按钮」的勾选文案）。面板保存一层时 `keepUnlistedSettings()` 保留该层已存的这些值；请求里显式带空串仍表示清除。面板接入时去掉 `panel: false`，同时补 `SETTINGS_FORM_KEYS` / `SETTINGS_LABELS` / `SETTINGS_HELP`。
+**面板字段（2026-11-30 起全部可见）**：`SETTINGS_FIELDS` 已没有 `panel: false` 的字段，`settings()` RPC 的 `fields` 带 `key/scope/kind/min/max/options`（`options` 是 enum 的取值，本轮新增）。`client.js` 里每个字段一行 `SETTINGS_TEXT[key] = [标签, 说明, 勾选文案?]`（键序即表单顺序，`SETTINGS_FORM_KEYS` 由它派生），控件由 `settingsControlKind(field)` 决定：`autoAssignRole` → `role`、`wakePreset` → `preset`、`autoReviewer` → `reviewer`（机器人下拉 + 「关闭」= `none`；全局已经是关时选「关闭」写回全局值，不产生项目覆盖；已不存在的机器人 id 作为额外选项保留）、`kind: enum` → 原生 `<select>`（旧宿主不带 `options` 时退回文本框）、`bool` → 勾选框（各自的勾选文案，不再共用「显示重启按钮」）、`int` → 数字框。`loop-panel.test.js` 钉死「每个字段都有标签与说明、控件类型」。
+- **`keepUnlistedSettings()` 的语义**：保存请求里**没带**的键保留该层已存值（不再只限 `panel: false` 字段），**带了空串**仍表示清除。这样新面板总是带全量键、行为与以前一致；还没热更新的旧面板 bundle 不带新键，保存时也不会把文件里的 `autoReviewer` 等冲掉。加新字段时只需加 `SETTINGS_FIELDS` 一行和 `SETTINGS_TEXT` 一行（加上 en/zh 文案）。
 
 **阶段定义不是设置字段**：按项目的多阶段流程放在 `<workspace>/.baton/stages.json`，不进 `SETTINGS_FIELDS`、没有全局层、面板不编辑；文件非法只让该项目回退到无阶段，不影响 `settings.json`。理由与格式见 [`STAGES.md`](STAGES.md)。`gate: reviewer` 未写 `reviewer` 时读本表的 `autoReviewer`（`knob()`）。
 
