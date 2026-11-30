@@ -82,6 +82,8 @@ export const DEFAULTS = Object.freeze({
   autoReviewer: '',
   humanFinalAcceptance: true,
   reviewerDifferentModel: false,
+  /** CI gate (ci-link.js, docs/CI-LINK.md): submit/accept need a green CI result. Off = unchanged. */
+  requireCiPass: false,
   /**
    * Optional per-requirement git worktree (docs/WORKTREE.md). `off` keeps the
    * old behaviour; `per-issue` is also a per-project settings field. Base ref
@@ -123,6 +125,7 @@ export function normalizeConfig(raw) {
     maxConcurrentWakes: positive(config.maxConcurrentWakes, DEFAULTS.maxConcurrentWakes),
     perIssueWakeBudget: positive(config.perIssueWakeBudget, DEFAULTS.perIssueWakeBudget),
     worktreeMode: config.worktreeMode === 'per-issue' ? 'per-issue' : 'off',
+    requireCiPass: config.requireCiPass === true,
     worktreeBase: typeof config.worktreeBase === 'string' ? config.worktreeBase.trim() : '',
     worktreeTimeoutMs: positive(config.worktreeTimeoutMs, DEFAULTS.worktreeTimeoutMs),
     quietHours: Array.isArray(config.quietHours) ? config.quietHours : [],

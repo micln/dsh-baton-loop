@@ -212,3 +212,17 @@ test('optional payload fields are declared and fold into the requirement', () =>
     assert.ok(EVENT_DEFINITIONS.find(item => item.type === type).consumers.includes('retire'))
   }
 })
+
+test('CI linking: issue.linked / issue.ci are bookkeeping written by the ci trigger', () => {
+  const model = buildFlows()
+  assert.ok(model.triggers.some(trigger => trigger.id === 'ci'))
+  for (const type of ['issue.linked', 'issue.ci']) {
+    const definition = model.events.find(item => item.type === type)
+    assert.ok(definition.producers.includes('ci'), `${type} comes from the ci trigger`)
+    assert.ok(definition.consumers.includes('notify'))
+    assert.equal(definition.effects.length, 0, `${type} has no designed state move`)
+    const folded = foldIssue(probeIssue('in_progress'), { id: 'e1', seq: 1, ts: 9, type, payload: { issueId: 'flow-issue', pr: { url: 'https://pr/1', state: 'merged' }, run: { name: 't', conclusion: 'failure' } } })
+    assert.equal(folded.state, 'in_progress')
+  }
+  assert.equal(model.events.find(item => item.type === 'issue.ci').wakeNote, 'ci_failure_once')
+})

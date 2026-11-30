@@ -49,6 +49,8 @@
     "auto-review.js",
     "notify.js",
     "worktree.js",
+    "ci-link.js",
+    "tools-ci.js",
     "client.js",
     "client.dicts.js",
     "client.styles.js",

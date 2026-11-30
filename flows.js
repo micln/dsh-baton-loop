@@ -49,6 +49,9 @@ export const TRIGGERS = Object.freeze([
   // Auto-review (auto-review.js): reacts to a landed `issue.submitted` and
   // writes `issue.review_requested` / `issue.review_skipped`, like the queue.
   Object.freeze({ id: 'review', kind: 'pump' }),
+  // CI linking (ci-link.js): reads a landed `external.received` and writes
+  // `issue.linked` / `issue.ci` for the requirement it belongs to.
+  Object.freeze({ id: 'ci', kind: 'pump' }),
 ])
 
 /** Who reads an event, beyond the generic dead-letter fallback. */
@@ -136,6 +139,8 @@ export const EVENT_DEFINITIONS = Object.freeze([
   Object.freeze({ type: 'task.completed', subject: 'task', producers: Object.freeze(['agent']), consumers: Object.freeze(['state', 'wake', 'notify']), wake: 'initiator' }),
   Object.freeze({ type: 'task.failed', subject: 'task', producers: Object.freeze(['agent', 'sweep']), consumers: Object.freeze(['state', 'wake', 'notify']), wake: 'initiator' }),
   Object.freeze({ type: 'task.recovery', subject: 'task', producers: Object.freeze(['sweep']), consumers: Object.freeze(['wake', 'recovery']), wake: 'producer' }),
+  Object.freeze({ type: 'issue.linked', subject: 'issue', producers: Object.freeze(['ci', 'agent']), consumers: Object.freeze(['state', 'wake', 'notify']), wake: 'none', wakeNote: 'link_silent' }),
+  Object.freeze({ type: 'issue.ci', subject: 'issue', producers: Object.freeze(['ci']), consumers: Object.freeze(['state', 'wake', 'notify']), wake: 'issue', wakeNote: 'ci_failure_once' }),
   Object.freeze({ type: 'external.received', subject: 'external', producers: Object.freeze(['ingress']), consumers: Object.freeze(['wake']), wake: 'rule' }),
 ])
 

@@ -61,6 +61,12 @@ export function wakeMessageText(event, decision, context = {}) {
     const issueId = event.payload?.issueId ?? event.subject?.id
     lines.push(`逐条复核：有 command 的断言就自己重跑一遍，人工断言按需求正文核对；不要替提交者改代码。上面若给了 worktree，命令在那个目录里跑，只读、不提交。`)
     lines.push(`核完调用 wb_issue_review（issueId=${issueId}，verdict=accept 或 reject，body 写明每条断言的复核结论）。`)
+  } else if (event.type === 'issue.ci') {
+    // Only the first failure of a commit wakes (policy.js `ci_quiet`); the summary
+    // above names the failing check and its link. The state does not change.
+    const issueId = event.payload?.issueId ?? event.subject?.id
+    lines.push(`需求 ${issueId} 的 CI 失败了：打开上面的链接看失败原因，修好后推送到同一分支（状态不会自动改变，CI 转绿前验收会被门禁拦下）。`)
+    lines.push(`需求若已在待验收，修完再调用 wb_issue_submit（issueId=${issueId}）更新说明；判断不是代码问题（例如 CI 环境故障）就用 wb_issue_comment 说明，需要人处理时用 wb_issue_block。`)
   } else if (event.type === 'issue.submitted') {
     lines.push('有人提交了这条需求等你验收；看完再决定接受或打回。')
   } else if (event.type === 'issue.reviewed') {

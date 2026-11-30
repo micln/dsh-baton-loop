@@ -41,6 +41,11 @@ export const NO_WAKE_CASES = Object.freeze([
   // human, and a skipped review is a notice for a human, not work for a session.
   Object.freeze({ id: 'machine_review', type: 'issue.machine_reviewed', level: 'L2', when: Object.freeze({}), reason: 'machine pre-review waits for a human' }),
   Object.freeze({ id: 'review_skipped', type: 'issue.review_skipped', level: 'L2', when: Object.freeze({}), reason: 'review not sent; a human decides' }),
+  // CI linking (ci-link.js): a linked PR is bookkeeping, and a CI result wakes
+  // the follower only when it is the first failure of a commit (`alert: true`,
+  // computed by the producer); success, pending and repeats stay silent.
+  Object.freeze({ id: 'linked', type: 'issue.linked', level: 'L2', when: Object.freeze({}), reason: 'link recorded' }),
+  Object.freeze({ id: 'ci_quiet', type: 'issue.ci', level: 'L2', when: Object.freeze({}), unless: Object.freeze({ alert: true }), reason: 'CI passed, pending, or already reported' }),
 ])
 
 /** The no-wake case one event matches, if any. */
@@ -48,6 +53,7 @@ export function noWakeCase(event) {
   for (const entry of NO_WAKE_CASES) {
     if (entry.type !== event.type) continue
     const payload = event.payload ?? {}
+    if (entry.unless !== undefined && Object.entries(entry.unless).every(([key, value]) => payload[key] === value)) continue
     if (Object.entries(entry.when).every(([key, value]) => payload[key] === value)) return entry
   }
   return undefined

@@ -87,6 +87,8 @@ notify:
 | `issue.submitted` | `issue.submitted` | 待验收 |
 | `issue.machine_reviewed` | `issue.machine_reviewed`，或带 `machine: true` 的 `issue.reviewed` | 审查员结论（初审通过 / 直接通过 / 打回） |
 | `issue.review_skipped` | `issue.review_skipped` | 审查员未派出（模型相同、取不到模型、机器人不存在） |
+| `issue.ci` | `issue.ci` 且 `alert: true` | 进行中/待验收的需求某提交第一次 CI 失败（与唤醒同一口径），见 [`CI-LINK.md`](CI-LINK.md) |
+| `issue.pr_merged` | `issue.linked` 且 `pr.state === 'merged'` | 关联的 PR 已合并 |
 
 ### 格式
 
