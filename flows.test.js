@@ -196,3 +196,19 @@ test('auto-review events record review state without moving the requirement', ()
   const blocked = foldIssue(probeIssue('in_progress'), { id: 'e3', seq: 3, ts: 7, type: 'issue.blocked', payload: { issueId: 'flow-issue', reason: 'subtask', needs: 'agent' } })
   assert.equal(blocked.blockedNeeds, 'agent')
 })
+
+test('optional payload fields are declared and fold into the requirement', () => {
+  const declared = EVENT_DEFINITIONS.filter(item => item.optionalPayload !== undefined)
+    .map(item => `${item.type}:${item.optionalPayload.join(',')}`)
+  assert.deepEqual(declared, ['issue.started:worktree'])
+  const worktree = { path: '.baton/worktrees/flow-issue', branch: 'baton/flow-issue', base: 'abc123' }
+  const edge = ISSUE_FLOW.find(item => item.event === 'issue.started')
+  const started = foldIssue(probeIssue('ready'), eventOf(edge, { ...ISSUE_CASES[3].payload, worktree }))
+  assert.deepEqual(started.worktree, worktree)
+  const plain = foldIssue(probeIssue('ready'), eventOf(edge, ISSUE_CASES[3].payload))
+  assert.equal(Object.hasOwn(plain, 'worktree'), false, 'without the field the record keeps its old keys')
+  // Removal rides the existing retire consumer of accept/close.
+  for (const type of ['issue.reviewed', 'issue.closed']) {
+    assert.ok(EVENT_DEFINITIONS.find(item => item.type === type).consumers.includes('retire'))
+  }
+})

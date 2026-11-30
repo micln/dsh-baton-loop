@@ -22,6 +22,7 @@ DSH already knows how to run an agent in a session. It does not know *what* shou
 | `wb_issue_comment` | Comment on an issue, optionally changing state, labels, or assignee. |
 | `wb_issue_get` / `wb_issue_list` | Read one issue with its comment tail, or list issues by project, state or label. |
 | `wb_issue_submit` / `wb_issue_review` / `wb_issue_block` | Submit for acceptance with evidence, accept or reject, report a block. |
+| `wb_progress_update` | Record an issue's progress: what was tried, what blocks it, what comes next (plus optional notes). Wakes nobody and changes no state; `wb_issue_get` reads it back. |
 | `wb_task_dispatch` | Dispatch a task to a reused session, or open a fresh one on an agent preset or as a bot (a bot id keeps the default preset and applies the bot's prompt and tool policy). |
 | `wb_task_complete` | Close a task; completion returns to the session that dispatched it. |
 | `wb_bus_emit` / `wb_bus_tail` | Emit an arbitrary event onto the bus / read the newest events. |
@@ -96,6 +97,8 @@ Create an issue (pool) → assign it to a bot (ready, queued by capacity) → th
 
 **Recovery after interruption.** The workbench periodically checks stalled in-progress issues and dispatched tasks, and tries to continue in the original session rather than creating another. Already queued messages are woken first. The original session and its preset must still be available; older records without a reliable session binding, or repeated failures, require human attention. When the retry limit is reached the issue is blocked with the reason `自动续跑已达 N 次，需人工处理` (`recovery gave up after N attempts`), so it stops holding a concurrency slot; unblocking it once the session is fixed hands out a fresh budget. Quiet hours suspend this recovery entirely: no wake is requested and no attempt is spent, so an issue is not blocked for wakes that never happened. Session messages and workbench records cannot be committed atomically, so execution exactly once cannot be guaranteed after an abrupt exit. Check the original session before intervening.
 
+**Progress records.** Every issue has one progress record (what was tried, what blocks it, what comes next, plus optional notes), stored in the issue's state file. Agents write it with `wb_progress_update` at key points and read it with `wb_issue_get`; writing progress wakes no session and never changes the issue's state. Recovery, rejection, unblock and task-recovery wakes include a "last progress" section when a record exists; a rejection's review note is kept separately as the latest rejection note (only the newest is kept). Each field has a length limit and is truncated beyond it. Details: [docs/PROGRESS.md](docs/PROGRESS.md).
+
 See [the issue journey](../docs/workbench-user-journey.md) for details and the tool list.
 
 Two things that are not obvious from the layout:
@@ -139,6 +142,10 @@ With `autoReviewer: verifier` (global, or per project in `.baton/settings.json`;
 Each `notify.outbound` entry is `{ url, secret?, events?, format? }`. Without `events` only `task.completed` is sent (unchanged). Subscribable: `issue.blocked`, `issue.submitted`, `issue.machine_reviewed` (reviewer verdicts), `issue.review_skipped` (reviewer not sent), `task.failed`, `task.completed`. `format: dingtalk` posts a DingTalk custom-robot markdown message (title, state, reason, project) and signs it (`timestamp` + `sign`) when a `secret` is set; `secret` accepts `env:NAME`. A failed POST is a diagnostic only: no retry, the bus keeps moving.
 
 `wb_issue_block` takes `needs: 'agent'` for a block the agent resolves itself (waiting for a subtask) — no notification; the default `human` notifies. Automatic stops (relive or wake budget spent, failed starts, failed subtasks) count as `human`. Details: [docs/REVIEW-NOTIFY.md](docs/REVIEW-NOTIFY.md).
+
+## Per-requirement worktree (optional)
+
+Off by default; with it off nothing changes and git is never called. Set `worktreeMode` to `per-issue` for a project (settings tab, or `"worktreeMode": "per-issue"` in `.baton/settings.json`) and every requirement that starts gets its own git worktree at `<workspace>/.baton/worktrees/<issueId>` on branch `baton/<issueId>`, cut from the current HEAD (or the profile's `config.worktreeBase`). `.baton/worktrees/` is added to the repository's `.git/info/exclude`, so `git status` stays clean and no tracked file changes. The session still opens in the workspace (so the sidebar groups it); its wake message names the worktree path and branch and tells the agent to work and commit only there, never on the main branch. Once the requirement is accepted or closed and its session retired, a clean worktree is removed with `git worktree remove` (no `--force`) and the branch is kept; a dirty one is left in place. A workspace that is not a git repository starts without a worktree; a git failure is a failed start (retried with backoff, then blocked). In the settings tab the field is a plain text box (`off` / `per-issue`) for now. Details: [`docs/WORKTREE.md`](docs/WORKTREE.md).
 
 ## Bots
 
@@ -250,7 +257,7 @@ npm test          # node --test, no network, no install needed
 npm pack --dry-run
 ```
 
-Layout: `index.js` (host plugin: wiring, bus pump, dispatch, boot/dispose) with its parts in `emit-event.js` (single event write path), `projects.js` (`.baton/` snapshots), `settings-api.js`, `roles.js`, `queue.js`, `liveness.js`, `agent-sessions.js`, `wake.js` / `wake-message.js`, `queries.js`, `commands-api.js`, `ingress-http.js`, `plugin-config.js`, `restart.js`; `workspace-sync.js` (keeps sessions grouped under the workspace that owns their cwd), `bus.js` (envelope, claim/lease, cursors, dead letters), `policy.js` (decision chain + gates), `issue.js` (issue/task state-machine helpers), `flows.js` (state/event model definitions: states, events, triggers, consumers, designed moves), `store.js` (storage-domain tables with a synchronous shadow), `tools.js` (the sixteen tools), `commands.js` (payload builders shared by tools and panel), `service.js` + `wire.js` + `typert.js` (the Remote surface), `client.js` (browser bundle).
+Layout: `index.js` (host plugin: wiring, bus pump, dispatch, boot/dispose) with its parts in `emit-event.js` (single event write path), `projects.js` (`.baton/` snapshots), `settings-api.js`, `roles.js`, `queue.js`, `liveness.js`, `agent-sessions.js`, `wake.js` / `wake-message.js`, `queries.js`, `commands-api.js`, `ingress-http.js`, `plugin-config.js`, `restart.js`; `workspace-sync.js` (keeps sessions grouped under the workspace that owns their cwd), `bus.js` (envelope, claim/lease, cursors, dead letters), `policy.js` (decision chain + gates), `issue.js` (issue/task state-machine helpers), `flows.js` (state/event model definitions: states, events, triggers, consumers, designed moves), `store.js` (storage-domain tables with a synchronous shadow), `tools.js` + `tools-progress.js` (the seventeen tools), `progress.js` (issue progress records), `commands.js` (payload builders shared by tools and panel), `service.js` + `wire.js` + `typert.js` (the Remote surface), `client.js` (browser bundle).
 
 `WB_DEBUG=1` writes a boot trace to `/tmp/wb-workbench-debug.log`.
 

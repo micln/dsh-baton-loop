@@ -260,3 +260,13 @@ test('review knobs are project-overridable, hidden from the panel, and survive a
   assert.deepEqual(keepUnlistedSettings({ reliveLimit: 7 }, { reliveLimit: '7' }, stored), { reliveLimit: 7, autoReviewer: 'verifier' })
   assert.deepEqual(keepUnlistedSettings({}, { autoReviewer: '' }, stored), {}, 'an explicit clear still clears')
 })
+
+test('worktreeMode is a per-project enum that defaults to off', async () => {
+  const { normalizeSettings, projectFields } = await import('./settings.js')
+  const { normalizeConfig } = await import('./plugin-config.js')
+  assert.equal(normalizeConfig({}).worktreeMode, 'off')
+  assert.equal(normalizeConfig({ worktreeMode: 'bogus' }).worktreeMode, 'off')
+  assert.ok(projectFields().includes('worktreeMode'))
+  assert.deepEqual(normalizeSettings({ worktreeMode: ' per-issue ' }), { worktreeMode: 'per-issue' })
+  assert.deepEqual(normalizeSettings({ worktreeMode: 'always' }), {})
+})

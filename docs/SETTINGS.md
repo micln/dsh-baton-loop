@@ -20,6 +20,7 @@
 | `reliveLimit` | 全局 + 项目 | 1–50 |
 | `reliveCooldownMs` | 全局 + 项目 | 0–86400000 |
 | `perIssueWakeBudget` | 全局 + 项目 | 1–1000；只统计自动唤醒（人工评论/验收/指派不计），人工指派或解除阻塞会清零 |
+| `worktreeMode` | 全局 + 项目 | `off`（默认）/ `per-issue`：每条需求开工时建独立 git worktree，见 [`WORKTREE.md`](WORKTREE.md)；设置页暂为通用文本框，标签/说明/下拉待 `client.js` 接入 |
 | `autoReviewer` | 全局 + 项目（**面板不显示**） | 文本；`''` / `none` = 关（默认），机器人 id = 提交后自动派审，见 [`REVIEW-NOTIFY.md`](REVIEW-NOTIFY.md) |
 | `humanFinalAcceptance` | 全局 + 项目（面板不显示） | 布尔，默认 `true`：审查员通过只记机器初审，人终审 |
 | `reviewerDifferentModel` | 全局 + 项目（面板不显示） | 布尔，默认 `false`：审查员与跟进会话模型相同或取不到时不派审 |

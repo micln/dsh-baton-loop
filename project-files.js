@@ -33,6 +33,7 @@ export function validateRecord(kind, id, record) {
       Number.isSafeInteger(record.wakeCount) && record.wakeCount >= 0 &&
       Object.hasOwn(record, 'assignee') && nullableString(record.assignee) &&
       optional(record, 'autoAssign', value => typeof value === 'boolean') &&
+      optional(record, 'worktree', value => object(value) && ['path', 'branch', 'base'].every(key => typeof value[key] === 'string')) &&
       ['assignee', 'mainSessionId', 'leadSessionId', 'sessionOrigin', 'phase', 'acceptedBy', 'blockedReason', 'resumeState', 'createdBy', 'closedBy', 'closedNote']
         .every(key => optional(record, key, nullableString)) &&
       ['createdAt', 'updatedAt', 'acceptedAt', 'blockedAt', 'closedAt'].every(key => optional(record, key, value => value === null || number(value)))

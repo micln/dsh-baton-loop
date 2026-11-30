@@ -40,6 +40,7 @@ import { createSettingsApi } from './settings-api.js'
 import { DEFAULTS, normalizeConfig } from './plugin-config.js'
 import { restartHost } from './restart.js'
 import { createRetirement } from './session-retire.js'
+import { createWorktrees } from './worktree.js'
 import { appendFileSync } from 'node:fs'
 import { loadWorkbenchService } from './service.js'
 import { registerTools } from './tools.js'
@@ -114,6 +115,7 @@ export function apply(ctx, rawConfig, testBackend) {
     onRetire: ({ sessionId, issueId, at }) => {
       runtime.ownedAgents.delete(sessionId)
       runtime.status.lastRetire = { sessionId, issueId, at }
+      void worktrees.cleanup(issueId)
     },
     onError: ({ sessionId, error }) => {
       runtime.status.lastRetireError = `retire ${sessionId}: ${error?.message ?? error}`
@@ -255,7 +257,7 @@ export function apply(ctx, rawConfig, testBackend) {
       runtime.bus.ack(subscriptionId, event.seq)
       // Dispatch only: projection sees the same event, and the retirement is a
       // session action, not a state projection.
-      if (subscriptionId === SUBSCRIPTION_DISPATCH) retirement.settle(event)
+      if (subscriptionId === SUBSCRIPTION_DISPATCH) { retirement.settle(event); worktrees.settle(event) }
       return 'done'
     } catch (error) {
       trace(`handleOne:error ${subscriptionId}#${event.seq}: ${error?.message ?? error}`)
@@ -270,6 +272,8 @@ export function apply(ctx, rawConfig, testBackend) {
     projectDirectoryExists, refreshProjects, prepareProjectWrite, projectAvailable, knownWorkspacePaths,
     refreshProjectSettings, settingsFor, knob,
   } = createProjects({ ctx, runtime, config, trace, currentRegistry })
+  // Optional per-requirement git worktree (off by default): worktree.js, docs/WORKTREE.md.
+  const worktrees = createWorktrees({ runtime, config, knob, trace, readIssue: id => runtime.store?.get('issues', id)?.issue, tracked: () => retirement.tracked(), exec: testBackend?.exec })
 
   /** Role id that claims owner-less requirements of this project, or null. */
   function autoAssignTarget(issue) {
@@ -439,7 +443,7 @@ export function apply(ctx, rawConfig, testBackend) {
 
   const { pumpAssignments, pumpQueues, startStatus } = createQueue({
     runtime, config, trace, emit, commandKey, localSessionOrigin, refreshProjects, projectAvailable, knob,
-    autoAssignTarget, getRole, bindRole, applyRolePolicy, createAgent,
+    autoAssignTarget, getRole, bindRole, applyRolePolicy, createAgent, prepareWorktree: worktrees.prepare,
   })
   const { wakePending, reconcileStalledIssues, reconcileStalledTasks } = createLiveness({
     ctx, runtime, config, trace, emit, commandKey, isLocalOrigin, refreshProjects, projectAvailable, knob, reuseAgent, applyRolePolicy, quietRanges,

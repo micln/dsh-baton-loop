@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto'
 import { commentEvent, completionEvent, dispatchEvent } from './commands.js'
 import { acceptanceGaps, parseCriteria } from './issue.js'
 import { machineReviewRoute } from './auto-review.js'
+import { clip, progressPatch, readProgress, PROGRESS_REJECTION_LIMIT } from './progress.js'
 
 /**
  * @param {object} deps
@@ -176,7 +177,9 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
       // The reviewer bot opened for this submission (auto-review.js): with a
       // human keeping the final verdict, its accept is only a pre-review.
       const { route, machine } = machineReviewRoute({ issue, bySessionId, verdict, humanFinal: knob(issue, 'humanFinalAcceptance') })
-      const reviewNote = typeof note === 'string' && note.trim() !== '' ? note.trim() : undefined
+      // One note, two homes: a rejection's note lands on the progress record
+      // (progress.js), a reviewer bot's verdict also keeps it on `machineReview`.
+      const reviewNote = typeof note === 'string' && note.trim() !== '' ? clip(note.trim(), PROGRESS_REJECTION_LIMIT) : undefined
       if (route === 'machine') {
         await emit({
           source: 'workbench',
@@ -207,8 +210,9 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
           // owner accepting itself, and a human override from a clean accept.
           independent: !selfReview,
           override: override === true,
-          ...(machine ? { machine: true, note: reviewNote } : {}),
+          ...(machine ? { machine: true } : {}),
           summary: verdict === 'accept' ? '需求已验收' : '需求被打回',
+          ...((verdict === 'reject' || machine) && reviewNote !== undefined ? { note: reviewNote } : {}),
           ...(verdict === 'reject' ? { wake: { mode: 'reuse', sessionId: issue.leadSessionId ?? undefined } } : {}),
         },
       })
@@ -248,6 +252,32 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
       })
       await internal().pumpNow({ promote: false })
       return internal().getIssue(issueId)
+    },
+    /**
+     * Record what was tried, where it is stuck and what comes next. Bookkeeping
+     * only: like a comment it drains with `promote: false`, and policy wakes
+     * nobody for `issue.progress`, so it never starts, advances or revives work.
+     */
+    async updateProgress({ issueId, fields, bySessionId }) {
+      const issue = internal().getIssue(issueId)
+      if (issue === undefined) throw new Error(`no such issue: ${issueId}`)
+      const patch = progressPatch(fields)
+      const who = typeof bySessionId === 'string' && bySessionId !== '' ? bySessionId : internal().humanActor
+      runtime.suppressPromotions += 1
+      try {
+        const event = await internal().emit({
+          source: 'tool',
+          type: 'issue.progress',
+          dedupeKey: commandKey('issue.progress', issueId),
+          partition: `issue:${issueId}`,
+          subject: { kind: 'issue', id: issueId },
+          payload: { issueId, ...patch, by: who, bySessionId: who, summary: '进度已更新' },
+        })
+        await internal().pumpNow({ promote: false })
+        return { issueId, eventId: event.event.id, progress: readProgress(internal().getIssue(issueId)) }
+      } finally {
+        runtime.suppressPromotions -= 1
+      }
     },
     /** Shared write path: a comment from a tool or from the panel. */
     async addComment({ issueId, body, actor, bySessionId, state, labels, assignee }) {

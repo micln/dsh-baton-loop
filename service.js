@@ -12,6 +12,7 @@
  *
  * @module dsh-workbench/service
  */
+import { readProgress } from './progress.js'
 
 /**
  * Build the Remote service class over one plugin api.
@@ -93,7 +94,7 @@ export async function loadWorkbenchService(api) {
         await api.addComment({ issueId, body: body.trim(), actor: api.humanActor })
         await api.pumpNow()
       }
-      const issue = await api.reviewIssue({ issueId, verdict, by: api.humanActor, override: override === true })
+      const issue = await api.reviewIssue({ issueId, verdict, by: api.humanActor, override: override === true, note: body })
       return issueView(issue)
     }
 
@@ -410,6 +411,7 @@ export function issueView(issue, wakeCount, withEvidence = false) {
   }
   if (withEvidence === true) {
     view.evidence = Array.isArray(issue.evidence) ? issue.evidence.map(row => ({ ...row })) : []
+    view.progress = readProgress(issue)
   }
   return view
 }

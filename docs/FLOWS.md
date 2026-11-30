@@ -6,7 +6,7 @@
 - 事件、触发器、消费方、设计迁移：`flows.js`（`EVENT_DEFINITIONS` / `TRIGGERS` / `CONSUMERS` / `ISSUE_FLOW` / `TASK_FLOW`）
 - 唤醒分支：`policy.js` 的 `SUBSCRIPTION_CHAIN` / `NO_WAKE_CASES` / `decide`
 
-规模：**状态 12（需求 7 + 子任务 5）· 事件 22 · 触发器 6 · 消费方 5（另有死信兜底）· 设计迁移 16（需求 13 + 子任务 3）**。自动派审与通知的细节见 [`REVIEW-NOTIFY.md`](REVIEW-NOTIFY.md)。
+规模：**状态 12（需求 7 + 子任务 5）· 事件 23 · 触发器 6 · 消费方 5（另有死信兜底）· 设计迁移 16（需求 13 + 子任务 3）**。自动派审与通知的细节见 [`REVIEW-NOTIFY.md`](REVIEW-NOTIFY.md)。
 
 > 状态文件为容错还接受更多合法迁移（例如 `issue.started` 从 `accepted` 也能落到 `in_progress`），那是重放容错，不是设计流程；本文件与面板只列设计流程。完整合法表见 `ISSUE_TRANSITIONS`。
 
@@ -125,7 +125,7 @@ flowchart LR
   B -. 3 次失败 .-> D[死信]
 ```
 
-## 6. 事件（22）
+## 6. 事件（23）
 
 「直发」列只列会**主动**产生该类型的触发点；任何类型都可以由通用入口（`wb_bus_emit` / HTTP ingress）注入。
 
@@ -135,11 +135,12 @@ flowchart LR
 | `issue.assigned` | 指派负责人，需求进待开始 | 面板 / 工具 / 队列 | 状态 / 唤醒 | 需求跟进会话 | `pool` → `ready` |
 | `issue.started` | 队列为需求创建专属会话并开工 | 队列 | 状态 / 唤醒 | 生产者指定的会话 | `ready` → `in_progress` |
 | `issue.submitted` | 跟进人提交验收，跟进会话随后结束 | 工具 | 状态 / 唤醒 / 退役 / 通知 | 需求跟进会话（提交者不唤醒） | `in_progress` → `awaiting_acceptance` |
-| `issue.reviewed` | 人对已提交需求给出验收结论 | 面板 / 工具 | 状态 / 唤醒 / 退役 / 通知（审查员结论） | 生产者指定的会话（通过不唤醒） | 通过 → `accepted`；打回 → `in_progress` |
+| `issue.reviewed` | 人对已提交需求给出验收结论 | 面板 / 工具 | 状态 / 唤醒 / 退役 / 通知（审查员结论） | 生产者指定的会话（通过不唤醒） | 通过 → `accepted`；打回 → `in_progress`，批注记入 `progress.rejection`（审查员结论另记 `machineReview`） |
 | `issue.blocked` | 需求被暂停（人工或自动停止）；`needs` = `human`（默认）/ `agent` | 工具 / 队列 / 巡检 | 状态 / 唤醒 / 通知（`needs: agent` 不发） | 需求跟进会话（自动停不唤醒） | `pool`/`ready`/`in_progress` → `blocked` |
 | `issue.unblocked` | 解除阻塞，回到阻塞前的位置 | 面板 / 工具 | 状态 / 唤醒 | 需求跟进会话 | `blocked` → `ready` 或 `in_progress` |
 | `issue.recovery` | 巡检发现需求停滞，在原会话继续 | 巡检 | 唤醒 / 续跑 | 生产者指定的会话 | 不改状态 |
 | `issue.updated` | 修改标题或正文 | 面板 | 状态 / 唤醒 | 不唤醒 | 不改状态 |
+| `issue.progress` | 更新进度记录（试过 / 卡在 / 下一步，见 [`PROGRESS.md`](PROGRESS.md)） | 工具 | 状态 / 唤醒 | 不唤醒 | 不改状态（也不改 `updatedAt`） |
 | `issue.relocated` | 迁移需求所属项目（协议事件） | 无 | 状态 / 唤醒 | 不唤醒 | 不改状态 |
 | `issue.phase` | 切换开发 / 测试阶段（协议事件） | 无 | 状态 / 唤醒 | 需求跟进会话 | 不改工作流状态 |
 | `issue.state_changed` | 外部直接指定一个合法状态（协议事件） | 无 | 状态 / 唤醒 | 需求跟进会话 | 任意合法迁移 |
@@ -157,7 +158,7 @@ flowchart LR
 说明：
 
 - **协议事件**：`issue.relocated` / `issue.phase` / `issue.state_changed` 当前没有主动生产者，只由通用入口注入。阶段切换实际由 `issue.commented` 的 `phase` 字段完成。
-- **总线保留类型**：`agent.idle` / `wake.decided` / `wake.suppressed` 登记在 `bus.js`，当前没有生产者或消费者，不计入 22。
+- **总线保留类型**：`agent.idle` / `wake.decided` / `wake.suppressed` 登记在 `bus.js`，当前没有生产者或消费者，不计入 23。
 - **状态投影不是总线订阅**：`index.js` 的 `projection` 订阅是兼容占位；真正的投影在 `emit-event.js` 写入项目文件时同步完成。
 
 ## 7. 按项目自定义（未实现）

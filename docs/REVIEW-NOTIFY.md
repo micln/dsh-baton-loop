@@ -35,6 +35,8 @@
 - 「不能自己验收自己」不变：自验收检查在路由之前；审查会话是新会话，不等于 `leadSessionId` / `submittedBy`。
 - `issue.machine_reviewed` 在 `policy.js` 的 `NO_WAKE_CASES` 里：机器初审不唤醒任何人（跟进会话已经退役）。
 - 审查员 accept 时 `wb_issue_review` 的 `body` 不再写成评论（评论会经 L2 唤醒已退役的跟进会话），而是落在 `machineReview.note` 和事件的 `note`；reject 照旧先写评论。
+- 与进度记录（[`PROGRESS.md`](PROGRESS.md)）共存：事件上只有一个 `note`（截断到 `PROGRESS_REJECTION_LIMIT`）。打回时它同时折叠进 `progress.rejection`（人或审查员都一样）；审查员的结论（`machine: true` 或 `issue.machine_reviewed`）再额外记进 `machineReview.note`。审查员通过不写 `progress.rejection`。
+- 审查员唤醒文案与 worktree 段落共存：需求有 worktree 时文案里会出现路径，审查员被要求在那个目录里只读复核、不提交。
 - 人在面板终审照旧调用 `reviewIssue`；`machineReview` 保留为历史。新提交会清空 `machineReview`。
 
 ### 有效模型怎么取（`reviewerDifferentModel`）
@@ -116,7 +118,7 @@ notify:
 
 ## 4. 事件与消费方变化（同步到 `flows.js` / [`FLOWS.md`](FLOWS.md)）
 
-- 新事件 3 个：`issue.review_requested`、`issue.review_skipped`、`issue.machine_reviewed`（事件总数 19 → 22）。都不改工作流状态。
+- 新事件 3 个：`issue.review_requested`、`issue.review_skipped`、`issue.machine_reviewed`（本分支 19 → 22；与 master 的 `issue.progress` 合并后为 23）。都不改工作流状态。
 - 新触发器 `review`（自动派审，pump 类）：触发器 5 → 6。消费方仍是 5 类，`notify` 的覆盖范围扩大。
 - `task.failed` 的生产者加上 `sweep`（任务预算耗尽本来就会发，之前表里漏了）。
 

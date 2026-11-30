@@ -74,6 +74,13 @@ export const SETTINGS_FIELDS = Object.freeze([
     description: 'Wake budget one requirement may spend.',
   }),
   Object.freeze({
+    key: 'worktreeMode',
+    scope: 'both',
+    kind: 'enum',
+    options: Object.freeze(['off', 'per-issue']),
+    description: 'off: sessions work in the workspace; per-issue: each started requirement gets its own git worktree and branch.',
+  }),
+  Object.freeze({
     key: 'autoReviewer',
     scope: 'both',
     kind: 'text',
@@ -150,6 +157,10 @@ function coerce(field, value) {
     if (field.min !== undefined && number < field.min) return undefined
     if (field.max !== undefined && number > field.max) return undefined
     return number
+  }
+  if (field.kind === 'enum') {
+    const option = typeof value === 'string' ? value.trim() : value
+    return field.options.includes(option) ? option : undefined
   }
   if (field.kind === 'role') {
     if (value === AUTO_ASSIGN_AUTO || value === AUTO_ASSIGN_NONE) return value

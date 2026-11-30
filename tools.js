@@ -11,6 +11,8 @@
 
 import { randomUUID } from 'node:crypto'
 import { acceptanceGaps, parseCriteria, parseEvidence } from './issue.js'
+import { readProgress } from './progress.js'
+import { progressTool } from './tools-progress.js'
 
 /** Permissive output schema: the tool runtime validates values as lossless JSON. */
 const ANY_OBJECT = Object.freeze({ type: 'object', additionalProperties: true })
@@ -372,7 +374,7 @@ export function registerTools(ctx, api) {
 
   register(tool(
     'wb_issue_get',
-    'Read one workbench issue: metadata, state, acceptance criteria and their evidence, and the most recent comments (oldest first).',
+    'Read one workbench issue: metadata, state, acceptance criteria and their evidence, the progress record (tried / blocker / next, see wb_progress_update), and the most recent comments (oldest first).',
     {
       type: 'object',
       additionalProperties: false,
@@ -399,6 +401,7 @@ export function registerTools(ctx, api) {
           criteria: issue.criteria ?? [],
           evidence: issue.evidence ?? [],
           submittedBy: issue.submittedBy ?? null,
+          progress: readProgress(issue),
           tasks: issue.tasks,
           createdAt: issue.createdAt,
           updatedAt: issue.updatedAt,
@@ -657,6 +660,8 @@ export function registerTools(ctx, api) {
     },
     { presentCall: args => ({ card: 'generic', title: 'Bind bot', kind: 'write', rawInput: args.sessionId }) },
   ))
+
+  register(progressTool(api, actorOf))
 
   return registered
 }

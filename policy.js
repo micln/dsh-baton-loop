@@ -34,6 +34,7 @@ export const SUBSCRIPTION_CHAIN = Object.freeze([
 export const NO_WAKE_CASES = Object.freeze([
   Object.freeze({ id: 'relocated', type: 'issue.relocated', level: 'L2', when: Object.freeze({}), reason: 'project metadata change' }),
   Object.freeze({ id: 'text_edit', type: 'issue.updated', level: 'L2', when: Object.freeze({}), reason: 'requirement text edit' }),
+  Object.freeze({ id: 'progress', type: 'issue.progress', level: 'L2', when: Object.freeze({}), reason: 'progress record update' }),
   Object.freeze({ id: 'accepted', type: 'issue.reviewed', level: 'L2', when: Object.freeze({ verdict: 'accept' }), reason: 'acceptance ends the work' }),
   Object.freeze({ id: 'automated_stop', type: 'issue.blocked', level: 'L2', when: Object.freeze({ automated: true }), reason: 'automatic stop ends the work' }),
   // The follower already retired on submit; a machine pre-review waits for a

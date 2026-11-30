@@ -108,12 +108,15 @@ export const TASK_FLOW = Object.freeze([
  *
  * `producers: []` marks a protocol/legacy type: nothing in the panel or tools
  * emits it, but the generic HTTP/bus entry may inject it. `wakeNote` narrows a
- * route where the plain branch would overstate what happens.
+ * route where the plain branch would overstate what happens. `optionalPayload`
+ * lists payload fields that only some configurations write (`worktree` on
+ * `issue.started` exists only under `worktreeMode: 'per-issue'`; the `retire`
+ * consumer of accept/close then also removes that worktree when it is clean).
  */
 export const EVENT_DEFINITIONS = Object.freeze([
   Object.freeze({ type: 'issue.created', subject: 'issue', producers: Object.freeze(['panel', 'agent', 'ingress']), consumers: Object.freeze(['state', 'wake']), wake: 'issue', wakeNote: 'creator_excluded' }),
   Object.freeze({ type: 'issue.assigned', subject: 'issue', producers: Object.freeze(['panel', 'agent', 'queue']), consumers: Object.freeze(['state', 'wake']), wake: 'issue' }),
-  Object.freeze({ type: 'issue.started', subject: 'issue', producers: Object.freeze(['queue']), consumers: Object.freeze(['state', 'wake']), wake: 'producer' }),
+  Object.freeze({ type: 'issue.started', subject: 'issue', producers: Object.freeze(['queue']), consumers: Object.freeze(['state', 'wake']), wake: 'producer', optionalPayload: Object.freeze(['worktree']) }),
   Object.freeze({ type: 'issue.submitted', subject: 'issue', producers: Object.freeze(['agent']), consumers: Object.freeze(['state', 'wake', 'retire', 'notify']), wake: 'issue', wakeNote: 'submitter_not_woken' }),
   Object.freeze({ type: 'issue.reviewed', subject: 'issue', producers: Object.freeze(['panel', 'agent']), consumers: Object.freeze(['state', 'wake', 'retire', 'notify']), wake: 'producer', wakeNote: 'accept_silent' }),
   Object.freeze({ type: 'issue.blocked', subject: 'issue', producers: Object.freeze(['agent', 'queue', 'sweep']), consumers: Object.freeze(['state', 'wake', 'notify']), wake: 'issue', wakeNote: 'auto_silent' }),
@@ -123,6 +126,7 @@ export const EVENT_DEFINITIONS = Object.freeze([
   Object.freeze({ type: 'issue.unblocked', subject: 'issue', producers: Object.freeze(['panel', 'agent']), consumers: Object.freeze(['state', 'wake']), wake: 'issue' }),
   Object.freeze({ type: 'issue.recovery', subject: 'issue', producers: Object.freeze(['sweep']), consumers: Object.freeze(['wake', 'recovery']), wake: 'producer' }),
   Object.freeze({ type: 'issue.updated', subject: 'issue', producers: Object.freeze(['panel']), consumers: Object.freeze(['state', 'wake']), wake: 'none' }),
+  Object.freeze({ type: 'issue.progress', subject: 'issue', producers: Object.freeze(['agent']), consumers: Object.freeze(['state', 'wake']), wake: 'none' }),
   Object.freeze({ type: 'issue.relocated', subject: 'issue', producers: Object.freeze([]), consumers: Object.freeze(['state', 'wake']), wake: 'none' }),
   Object.freeze({ type: 'issue.phase', subject: 'issue', producers: Object.freeze([]), consumers: Object.freeze(['state', 'wake']), wake: 'issue' }),
   Object.freeze({ type: 'issue.state_changed', subject: 'issue', producers: Object.freeze([]), consumers: Object.freeze(['state', 'wake']), wake: 'issue' }),

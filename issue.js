@@ -7,6 +7,7 @@
  *
  * @module dsh-workbench/issue
  */
+import { foldProgress, rejectionProgress } from './progress.js'
 
 /**
  * Requirement lifecycle.
@@ -206,6 +207,17 @@ export function acceptanceGaps(criteria, evidence) {
   return gaps
 }
 
+/**
+ * `issue.started` worktree payload (`{ path, branch, base }`, path relative to
+ * the workspace), or undefined when absent or malformed.
+ */
+export function parseWorktree(value) {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const { path, branch, base } = value
+  if (![path, branch, base].every(item => typeof item === 'string' && item !== '')) return undefined
+  return { path, branch, base }
+}
+
 /** An issue with no comments and no tasks. */
 export function emptyIssue(id, { title, body, labels, assignee, mainSessionId, by, ts, workspaceId, workspaceTitle, workspacePath, leadSessionId, autoAssign }) {
   return {
@@ -363,6 +375,9 @@ export function foldIssue(issue, event) {
       leadSessionId: payload.sessionId ?? issue.leadSessionId,
       sessionOrigin: payload.sessionOrigin ?? (payload.sessionId && payload.sessionId !== issue.leadSessionId ? null : issue.sessionOrigin ?? null),
       assignee: payload.assignee ?? issue.assignee,
+      // Only present when the project runs `worktreeMode: 'per-issue'`; the key
+      // stays absent otherwise so existing records are unchanged.
+      ...(parseWorktree(payload.worktree) === undefined ? {} : { worktree: parseWorktree(payload.worktree) }),
       updatedAt: ts,
     }
   }
@@ -387,6 +402,8 @@ export function foldIssue(issue, event) {
       updatedAt: ts,
     }
   }
+  // Bookkeeping only: the progress record never moves state or `updatedAt`.
+  if (type === 'issue.progress') return foldProgress(issue, event)
   if (type === 'issue.relocated') {
     // A requirement's project is metadata, not a state step: relocating must not
     // change its state, and it must never wake anyone.
@@ -464,6 +481,8 @@ export function foldIssue(issue, event) {
       // clears the flag; `submittedBy` stays as history.
       acceptedIndependently: accept ? payload.independent === true : null,
       acceptanceOverride: accept ? payload.override === true : false,
+      // A rejection keeps its note on the progress record (latest one only).
+      ...(accept ? {} : { progress: rejectionProgress(issue, payload, ts) }),
       ...(payload.machine === true ? { machineReview: machineReviewOf(payload, ts) } : {}),
       updatedAt: ts,
     }

@@ -22,6 +22,7 @@ DSH 已经知道怎么在会话里跑一个 agent，但不知道**什么事件�
 | `wb_issue_comment` | 在 issue 下评论，可顺带改状态、标签、负责人。 |
 | `wb_issue_get` / `wb_issue_list` | 读单个 issue 及其评论尾部，或按项目、状态、标签列 issue。 |
 | `wb_issue_submit` / `wb_issue_review` / `wb_issue_block` | 提交验收（带证据）、通过或打回、报告阻塞。 |
+| `wb_progress_update` | 记录需求进度：试过什么、卡在哪、下一步（可附备注）；不唤醒、不改状态，`wb_issue_get` 读回。 |
 | `wb_task_dispatch` | 派任务：复用某个会话，或按宿主预设 / 机器人 id 开新会话（机器人 id 用默认预设，并套用它的提示词与工具策略）。 |
 | `wb_task_complete` | 结束任务；完成结果回到派发它的会话。 |
 | `wb_bus_emit` / `wb_bus_tail` | 往总线发任意事件 / 读最新事件。 |
@@ -102,6 +103,8 @@ node migrate-lean.mjs --project <项目绝对路径> --source <域目录> [--sou
 
 **中断后续跑。** 工作台会定期检查停滞的进行中需求和已派发子任务，尝试在原会话恢复，而不是另开会话；已经排队的消息会先被唤醒。恢复需要原会话及其预设仍可用。旧数据若没有可靠的会话关联，或恢复反复失败，需要人工处理；达到续跑上限后需求会被标为受阻并写明原因「自动续跑已达 N 次，需人工处理」，不再占用并发槽；会话修好后解除受阻即可重新获得续跑预算。静默时段内这套续跑整体暂停：不请求唤醒、也不消耗次数，不会因为根本没发生的唤醒把需求标成受阻。会话消息与工作台记录不能原子提交，异常退出时无法保证恰好执行一次；请检查原会话记录后再处理。
 
+**进度记录。** 每条需求有一份进度记录（试过什么、卡在哪、下一步，外加可选备注），存在需求状态文件里。agent 在关键节点调用 `wb_progress_update` 写入，`wb_issue_get` 读回；写进度不唤醒任何会话，也不改变需求状态。续跑、打回、解除阻塞和子任务续跑唤醒时，如果有记录，唤醒消息会附上「上次进度」一节；打回时验收批注单独记为「最近一次打回批注」，只保留最新一条。各字段有长度上限，超出截断。细节见 [docs/PROGRESS.md](docs/PROGRESS.md)。
+
 细节与工具清单见 [docs/workbench-user-journey.md](../docs/workbench-user-journey.md)。
 
 ### 验收标准与证据
@@ -139,6 +142,10 @@ node migrate-lean.mjs --project <项目绝对路径> --source <域目录> [--sou
 `notify.outbound` 每项是 `{ url, secret?, events?, format? }`。不写 `events` 只发 `task.completed`（与以前一致）；可订阅 `issue.blocked`、`issue.submitted`、`issue.machine_reviewed`（审查员结论）、`issue.review_skipped`（审查员未派出）、`task.failed`、`task.completed`。`format: dingtalk` 按钉钉自定义机器人发 markdown（需求标题、状态、原因、项目），配了 `secret` 按钉钉加签（`timestamp` + `sign`）；`secret` 支持 `env:变量名`。发送失败只记诊断，不重试、不阻塞。
 
 `wb_issue_block` 可带 `needs: 'agent'`，表示 agent 自己能解决的阻塞（例如在等子任务），不发通知；默认 `human` 会通知。自动停止（续跑或预算耗尽、启动失败、子任务失败）一律按 `human`。细节见 [docs/REVIEW-NOTIFY.md](docs/REVIEW-NOTIFY.md)。
+
+## 每条需求独立 worktree（可选）
+
+默认关闭；关闭时行为完全不变，也不会调用 git。给项目把 `worktreeMode` 设成 `per-issue`（设置页，或在 `.baton/settings.json` 写 `"worktreeMode": "per-issue"`）后，每条需求开工时会先建一个 git worktree：位置 `<workspace>/.baton/worktrees/<issueId>`，分支 `baton/<issueId>`，基于当前 HEAD（或 profile 的 `config.worktreeBase`）。`.baton/worktrees/` 会写进仓库的 `.git/info/exclude`，`git status` 保持干净，不改任何受版本管理的文件。会话仍在工作区目录里打开（侧栏归组不受影响），唤醒文案写明 worktree 路径和分支，要求 agent 只在那里改、在那个分支上提交，禁止直接改主干。需求验收通过或结束、会话退役后，worktree 干净才用 `git worktree remove`（不加 `--force`）删除，分支保留；不干净就留着。工作区不是 git 仓库时照常开工、不建 worktree；git 命令失败按启动失败处理（退避重试，用尽后 blocked）。设置页里这一项暂时是普通文本框（填 `off` / `per-issue`）。细节见 [`docs/WORKTREE.md`](docs/WORKTREE.md)。
 
 ## 机器人
 
@@ -243,7 +250,7 @@ npm test          # node --test，离线、无需安装
 npm pack --dry-run
 ```
 
-结构：`index.js`（宿主插件：装配、总线推进、dispatch、boot/dispose），其组成部分拆在 `emit-event.js`（单事件写入路径）、`projects.js`（`.baton/` 快照）、`settings-api.js`、`roles.js`、`queue.js`、`liveness.js`、`agent-sessions.js`、`wake.js` / `wake-message.js`、`queries.js`、`commands-api.js`、`ingress-http.js`、`plugin-config.js`、`restart.js`；`workspace-sync.js`（把会话挂回 cwd 所属工作区）、`bus.js`（信封、claim/lease、游标、死信）、`policy.js`（决策链与闸门）、`issue.js`（issue/task 状态机辅助函数）、`flows.js`（状态与事件模型定义：状态、事件、触发器、消费方、设计迁移）、`store.js`（storage-domain 表 + 同步影子）、`tools.js`（十六个工具）、`commands.js`（工具与面板共用的载荷构造）、`service.js` + `wire.js` + `typert.js`（Remote 面）、`client.js`（浏览器 bundle）。
+结构：`index.js`（宿主插件：装配、总线推进、dispatch、boot/dispose），其组成部分拆在 `emit-event.js`（单事件写入路径）、`projects.js`（`.baton/` 快照）、`settings-api.js`、`roles.js`、`queue.js`、`liveness.js`、`agent-sessions.js`、`wake.js` / `wake-message.js`、`queries.js`、`commands-api.js`、`ingress-http.js`、`plugin-config.js`、`restart.js`；`workspace-sync.js`（把会话挂回 cwd 所属工作区）、`bus.js`（信封、claim/lease、游标、死信）、`policy.js`（决策链与闸门）、`issue.js`（issue/task 状态机辅助函数）、`flows.js`（状态与事件模型定义：状态、事件、触发器、消费方、设计迁移）、`store.js`（storage-domain 表 + 同步影子）、`tools.js` + `tools-progress.js`（十七个工具）、`progress.js`（需求进度记录）、`commands.js`（工具与面板共用的载荷构造）、`service.js` + `wire.js` + `typert.js`（Remote 面）、`client.js`（浏览器 bundle）。
 
 `WB_DEBUG=1` 会把启动轨迹写到 `/tmp/wb-workbench-debug.log`。
 
