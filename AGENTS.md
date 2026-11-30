@@ -31,6 +31,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 | [`docs/FLOWS.md`](docs/FLOWS.md) | 状态与事件模型：状态含义、设计迁移、事件、触发器、消费方；面板「关系」tab 的权威定义 |
 | [`docs/VALIDATION.md`](docs/VALIDATION.md) | 验证状态与证据（真实宿主冒烟、真实模型端到端）；结论按日期看，未验证项在文末 |
 | [`docs/PROGRESS.md`](docs/PROGRESS.md) | 需求进度记录（试过/卡在/下一步）：存储决策、`issue.progress` 不唤醒不推进、打回批注、唤醒注入与冻结 |
+| [`docs/REVIEW-NOTIFY.md`](docs/REVIEW-NOTIFY.md) | 自动派审（`autoReviewer` / `humanFinalAcceptance` / `reviewerDifferentModel`、有效模型怎么取、幂等）、出站通知（事件订阅、钉钉 markdown 与加签、`env:` 密钥、失败隔离）、阻塞分级 `needs` |
 | [`docs/P0-SPEC.md`](docs/P0-SPEC.md) | P0 冻结契约：验收标准/证据/独立验收/任务预算的数据形状与门禁规则 |
 | [`docs/RELEASE.md`](docs/RELEASE.md) | 与设计文档的差异、发布前检查项 |
 | [`docs/WORKTREE.md`](docs/WORKTREE.md) | 可选的每需求 git worktree（`worktreeMode`，默认关）：开工建、失败语义、会话 cwd 取舍、验收/结束后清理 |
@@ -62,13 +63,14 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 | `projects.js` / `settings-api.js` | 项目归属与 `.baton/` 快照刷新、`projectAvailable` 闸门、`knob()`；设置两层与两个面板 RPC | 同上 |
 | `roles.js` / `queue.js` / `liveness.js` | 机器人（角色）与工具策略；自动认领与按并发启动；停滞续跑 | 同上 |
 | `agent-sessions.js` / `wake.js` / `wake-message.js` | 会话创建/续接与预设挂载；一次唤醒的投递；唤醒文案 | 同上 |
-| `queries.js` / `commands-api.js` / `ingress-http.js` | 面板只读查询；写命令（指派/建单/评论…）；HTTP 入口与出站通知 | 同上 |
+| `queries.js` / `commands-api.js` / `ingress-http.js` | 面板只读查询；写命令（指派/建单/评论…）；HTTP 入口 | 同上 |
+| `auto-review.js` / `notify.js` | 提交后自动派审（dispatch 侧生产者）；出站通知（dispatch 消费方，通用 JSON / 钉钉） | 是（`plugin-auto-review.test.js`、`notify.test.js`） |
 | `workspace-sync.js` / `session-retire.js` | 会话挂入工作区；需求收尾后退役会话 | 有专属测试 |
 | `worktree.js` | 可选的每需求 git worktree（默认关）：开工建、验收/结束后干净才删；git 经注入的 `exec` | 是（`worktree.test.js` 假 exec；`plugin-worktree.test.js` 真 git） |
 | `bus.js` | 信封归一化、去重、seq、claim/lease、游标、死信、级联深度 | 是（`bus.test.js`） |
 | `policy.js` | 决策链 L-target/L0/L1/L2/L3/L4 + 闸门顺序 | 是（`policy.test.js`） |
 | `issue.js` | issue/task 状态机与事件处理辅助函数；共享历史不得回放覆盖状态文件 | 是（`issue.test.js`） |
-| `flows.js` | 面板「关系」tab 的状态/事件模型定义：状态含义、13+3 条设计迁移、20 种事件、5 类触发器、5 类消费方。**不读事件日志、不统计历史**；迁移由 `flows.test.js` 逐条对 `foldIssue`/`foldTask` 验证。**未来按项目自定义的接缝在 `buildFlows()`**（合并项目定义并把 `source` 改为 `'project'`）。设计原文 [`docs/FLOWS.md`](docs/FLOWS.md) | 是（`flows.test.js`） |
+| `flows.js` | 面板「关系」tab 的状态/事件模型定义：状态含义、13+3 条设计迁移、23 种事件、6 类触发器、5 类消费方。**不读事件日志、不统计历史**；迁移由 `flows.test.js` 逐条对 `foldIssue`/`foldTask` 验证。**未来按项目自定义的接缝在 `buildFlows()`**（合并项目定义并把 `source` 改为 `'project'`）。设计原文 [`docs/FLOWS.md`](docs/FLOWS.md) | 是（`flows.test.js`） |
 | `store.js` | storage-domain 表封装 + 同步影子（未落盘的写立刻可读） | 是（plugin-*.test 用内存 stub） |
 | `tools.js` / `tools-progress.js` | 17 个 agent 工具（手写 ToolDefinition，不 import 宿主）；`wb_progress_update` 在后者 | 是 |
 | `progress.js` | 需求进度记录：截断、patch 校验、折叠、打回批注、唤醒节（见 [`docs/PROGRESS.md`](docs/PROGRESS.md)） | 是（`progress.test.js`） |
@@ -97,7 +99,8 @@ WB_DEBUG=1 dsh --profile <p> ...  # 启动轨迹写 /tmp/wb-workbench-debug.log
 
 完整记录（最新一条在最上面，含真实宿主冒烟、真实模型端到端、三态建需求、重启按钮）见 [`docs/VALIDATION.md`](docs/VALIDATION.md)。
 
-- **最新：2026-11-27 P0 + 关系模型**（隔离 `DSH_HOME` + 临时 web profile）`node scripts/host-smoke.mjs` PASS 20/20；`npm test` 488 通过。面板的验收标准区块、验收卡与关系视图只有单测，真实浏览器渲染未核对。
+- **最新：2026-11-30 自动派审 + 主动通知（分支 `feat/verify-notify`，已合并 master 的 worktree 与 progress）**：合并后 `npm test` 551 通过；`node scripts/host-smoke.mjs` PASS 21/21（关系视图 23 事件 / 6 触发器）。真实钉钉 webhook、真实 LLM 审查闭环、真实宿主上的模型取值路径未验证，见 [`docs/REVIEW-NOTIFY.md`](docs/REVIEW-NOTIFY.md) §5。
+- **2026-11-27 P0 + 关系模型**（隔离 `DSH_HOME` + 临时 web profile）`node scripts/host-smoke.mjs` PASS 20/20；`npm test` 488 通过。面板的验收标准区块、验收卡与关系视图只有单测，真实浏览器渲染未核对。
 - **2026-11-25 关系视图**冒烟 PASS 21/21（`workbench/flows` 返回 12 状态 / 19 事件 / 16 条设计迁移）。
 - **2026-11-22 真实宿主冒烟** PASS 20/20；当场修掉「空 `workspaceRegistry.list()` 不回退」与「descriptor 漂移误报」（硬约束 22）。
 - **尚未验证**：`desktop` profile、真实 GitHub webhook、真实 LLM turn 与验收闭环、整进程重启后的域持久性、多实例双写、面板渲染自动化、`config.strictStoragePath`。

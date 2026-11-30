@@ -75,6 +75,14 @@ export const DEFAULTS = Object.freeze({
   agentLoadDefault: 3,
   agentLoad: Object.freeze({}),
   /**
+   * Automatic review of submitted requirements (auto-review.js). `''` / `'none'`
+   * is off; a bot id opens a fresh session for that bot on every submission.
+   * With `humanFinalAcceptance` the bot's accept is only a machine pre-review.
+   */
+  autoReviewer: '',
+  humanFinalAcceptance: true,
+  reviewerDifferentModel: false,
+  /**
    * Optional per-requirement git worktree (docs/WORKTREE.md). `off` keeps the
    * old behaviour; `per-issue` is also a per-project settings field. Base ref
    * and git timeout are machine choices and stay profile-only.

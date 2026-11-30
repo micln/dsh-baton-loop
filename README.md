@@ -129,6 +129,20 @@ A submission is refused, naming the missing or failing criteria, when a command 
 
 Evidence is a **structured self-report**: the workbench records which command supposedly ran and with what exit code, but it cannot prove the command really ran. Treat it as a reviewer's checklist, not a trusted execution trace; the recorded command is what makes a re-run possible.
 
+### Automatic review
+
+With `autoReviewer: verifier` (global, or per project in `.baton/settings.json`; off by default), every time a requirement reaches awaiting acceptance the workbench opens a **fresh session** for that bot. Its wake message carries the criteria and the submitted evidence and asks it to re-check each one, re-run the commands, then call `wb_issue_review`. One submission is reviewed once.
+
+- `humanFinalAcceptance` (default `true`): the reviewer's accept is only recorded as a machine pre-review (`machineReview` on the requirement) and the requirement keeps waiting for a human; with `false` the reviewer's accept finishes it. A reviewer rejection reopens the work and wakes the follower, as before.
+- `reviewerDifferentModel` (default `false`): when on, a reviewer whose effective model equals the follower's — or when either side is unknown — is not sent; a diagnostic is recorded and (if subscribed) a human is notified. A bot with its own model runs the review session on that model.
+- Review sessions obey the concurrent-wake cap, the per-requirement wake budget and quiet hours, and end after their verdict. These three settings are not shown in the panel yet.
+
+### Notifications and block triage
+
+Each `notify.outbound` entry is `{ url, secret?, events?, format? }`. Without `events` only `task.completed` is sent (unchanged). Subscribable: `issue.blocked`, `issue.submitted`, `issue.machine_reviewed` (reviewer verdicts), `issue.review_skipped` (reviewer not sent), `task.failed`, `task.completed`. `format: dingtalk` posts a DingTalk custom-robot markdown message (title, state, reason, project) and signs it (`timestamp` + `sign`) when a `secret` is set; `secret` accepts `env:NAME`. A failed POST is a diagnostic only: no retry, the bus keeps moving.
+
+`wb_issue_block` takes `needs: 'agent'` for a block the agent resolves itself (waiting for a subtask) — no notification; the default `human` notifies. Automatic stops (relive or wake budget spent, failed starts, failed subtasks) count as `human`. Details: [docs/REVIEW-NOTIFY.md](docs/REVIEW-NOTIFY.md).
+
 ## Per-requirement worktree (optional)
 
 Off by default; with it off nothing changes and git is never called. Set `worktreeMode` to `per-issue` for a project (settings tab, or `"worktreeMode": "per-issue"` in `.baton/settings.json`) and every requirement that starts gets its own git worktree at `<workspace>/.baton/worktrees/<issueId>` on branch `baton/<issueId>`, cut from the current HEAD (or the profile's `config.worktreeBase`). `.baton/worktrees/` is added to the repository's `.git/info/exclude`, so `git status` stays clean and no tracked file changes. The session still opens in the workspace (so the sidebar groups it); its wake message names the worktree path and branch and tells the agent to work and commit only there, never on the main branch. Once the requirement is accepted or closed and its session retired, a clean worktree is removed with `git worktree remove` (no `--force`) and the branch is kept; a dirty one is left in place. A workspace that is not a git repository starts without a worktree; a git failure is a failed start (retried with backoff, then blocked). In the settings tab the field is a plain text box (`off` / `per-issue`) for now. Details: [`docs/WORKTREE.md`](docs/WORKTREE.md).
@@ -212,13 +226,20 @@ workbench:
     generic: { secret: 'env:WB_INGRESS_SECRET', maxBodyBytes: 1048576 }
     github: { secret: 'env:WB_GITHUB_SECRET' }
   notify:
-    outbound: []           # [{ url, secret? }] POSTed on task completion
+    outbound:              # each { url, secret?, events?, format? }; no events = task.completed only
+      - url: https://oapi.dingtalk.com/robot/send?access_token=…
+        secret: env:WB_DINGTALK_SECRET
+        format: dingtalk   # generic (default) | dingtalk
+        events: [issue.blocked, issue.submitted, issue.machine_reviewed, issue.review_skipped, task.failed]
+  autoReviewer: ''         # bot id = review every submission in a fresh session; '' / none = off
+  humanFinalAcceptance: true   # a reviewer accept is a machine pre-review; a human decides
+  reviewerDifferentModel: false # skip the review when reviewer and follower share a model
   agentDefaults: {}        # { provider, model, reasoningEffort } for fresh-session dispatch;
                            # defaults to the harness model selection when omitted
   rules: []                # seeded subscriptions, see below
 ```
 
-Everything except `quietHours`, `ingress`, `notify`, `rules`, the model defaults, the three `startRetry*` knobs and `maxTaskAttempts` can also be edited in the panel's Settings tab; stored values win over the profile. The retry knobs describe how this host handles a failed start, not a per-requirement preference, so they live in the profile config only. The project layer in `<workspace>/.baton/settings.json` overrides per-project knobs for that workspace only.
+Everything except `quietHours`, `ingress`, `notify`, `rules`, the model defaults, the three `startRetry*` knobs, `maxTaskAttempts` and the three auto-review switches (which a project's `.baton/settings.json` can set) can also be edited in the panel's Settings tab; stored values win over the profile. The retry knobs describe how this host handles a failed start, not a per-requirement preference, so they live in the profile config only. The project layer in `<workspace>/.baton/settings.json` overrides per-project knobs for that workspace only.
 
 A rule is data, not code:
 

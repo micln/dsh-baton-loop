@@ -18,6 +18,22 @@ export function signatureHeaderFor(source) {
 }
 
 /**
+ * Resolve a configured secret: `env:NAME` reads `process.env.NAME` at call
+ * time, anything else is the literal secret. The host does not expand `env:`
+ * in plugin config, so the plugin does it; a missing variable is `undefined`
+ * (callers treat that as "no usable secret", never as an empty key).
+ * @param value - configured secret.
+ * @param env - environment to read (tests pass their own).
+ * @returns the secret, or undefined when it cannot be resolved.
+ */
+export function resolveSecret(value, env = process.env) {
+  if (typeof value !== 'string' || value === '') return undefined
+  if (!value.startsWith('env:')) return value
+  const resolved = env[value.slice(4)]
+  return typeof resolved === 'string' && resolved !== '' ? resolved : undefined
+}
+
+/**
  * Compare a body's HMAC against the header a sender provided.
  *
  * Accepts the `sha256=` prefix GitHub uses, and compares in constant time so a

@@ -129,6 +129,20 @@ node migrate-lean.mjs --project <项目绝对路径> --source <域目录> [--sou
 
 证据是**结构化的自述**：工作台记下「声称跑了哪条命令、退出码是多少」，但无法证明命令真的跑过。把它当验收清单看，不要当可信执行记录；命令被记下来，才能复核时重跑。
 
+### 自动派审
+
+设置 `autoReviewer: verifier`（全局或项目的 `.baton/settings.json`；默认关）后，需求每进一次「待验收」，就为该机器人**新开一个会话**做审查：唤醒消息里带验收标准与提交的证据，要求逐条复核、有命令就重跑，然后调用 `wb_issue_review`。同一次提交只派一次。
+
+- `humanFinalAcceptance`（默认 `true`）：审查员通过只记「机器初审」（需求上的 `machineReview`），需求仍等人终审；设为 `false` 时审查员通过直接进入已验收。审查员打回照旧回到进行中并唤醒跟进会话。
+- `reviewerDifferentModel`（默认 `false`）：开启后，审查员与跟进会话的有效模型相同——或任一边取不到——就不派审，记一条诊断并（若订阅了）通知人。机器人填了模型时，审查会话会用那个模型。
+- 审查会话受并发唤醒上限、单需求唤醒预算、静默时段约束，给出结论后结束。这三个设置面板里暂时不显示。
+
+### 主动通知与阻塞分级
+
+`notify.outbound` 每项是 `{ url, secret?, events?, format? }`。不写 `events` 只发 `task.completed`（与以前一致）；可订阅 `issue.blocked`、`issue.submitted`、`issue.machine_reviewed`（审查员结论）、`issue.review_skipped`（审查员未派出）、`task.failed`、`task.completed`。`format: dingtalk` 按钉钉自定义机器人发 markdown（需求标题、状态、原因、项目），配了 `secret` 按钉钉加签（`timestamp` + `sign`）；`secret` 支持 `env:变量名`。发送失败只记诊断，不重试、不阻塞。
+
+`wb_issue_block` 可带 `needs: 'agent'`，表示 agent 自己能解决的阻塞（例如在等子任务），不发通知；默认 `human` 会通知。自动停止（续跑或预算耗尽、启动失败、子任务失败）一律按 `human`。细节见 [docs/REVIEW-NOTIFY.md](docs/REVIEW-NOTIFY.md)。
+
 ## 每条需求独立 worktree（可选）
 
 默认关闭；关闭时行为完全不变，也不会调用 git。给项目把 `worktreeMode` 设成 `per-issue`（设置页，或在 `.baton/settings.json` 写 `"worktreeMode": "per-issue"`）后，每条需求开工时会先建一个 git worktree：位置 `<workspace>/.baton/worktrees/<issueId>`，分支 `baton/<issueId>`，基于当前 HEAD（或 profile 的 `config.worktreeBase`）。`.baton/worktrees/` 会写进仓库的 `.git/info/exclude`，`git status` 保持干净，不改任何受版本管理的文件。会话仍在工作区目录里打开（侧栏归组不受影响），唤醒文案写明 worktree 路径和分支，要求 agent 只在那里改、在那个分支上提交，禁止直接改主干。需求验收通过或结束、会话退役后，worktree 干净才用 `git worktree remove`（不加 `--force`）删除，分支保留；不干净就留着。工作区不是 git 仓库时照常开工、不建 worktree；git 命令失败按启动失败处理（退避重试，用尽后 blocked）。设置页里这一项暂时是普通文本框（填 `off` / `per-issue`）。细节见 [`docs/WORKTREE.md`](docs/WORKTREE.md)。
@@ -205,13 +219,20 @@ workbench:
     generic: { secret: 'env:WB_INGRESS_SECRET', maxBodyBytes: 1048576 }
     github: { secret: 'env:WB_GITHUB_SECRET' }
   notify:
-    outbound: []           # [{ url, secret? }]，任务完成时 POST
+    outbound:              # 每项 { url, secret?, events?, format? }；不写 events 只发 task.completed
+      - url: https://oapi.dingtalk.com/robot/send?access_token=…
+        secret: env:WB_DINGTALK_SECRET
+        format: dingtalk   # generic（默认）| dingtalk
+        events: [issue.blocked, issue.submitted, issue.machine_reviewed, issue.review_skipped, task.failed]
+  autoReviewer: ''         # 机器人 id = 提交后自动派审；'' / none = 关
+  humanFinalAcceptance: true   # 审查员通过只记机器初审，人终审
+  reviewerDifferentModel: false # 审查员与跟进会话模型相同时不派审
   agentDefaults: {}        # fresh 派发用的 { provider, model, reasoningEffort }；
                            # 省略时取宿主默认模型选择
   rules: []                # 播种订阅规则，见下
 ```
 
-除 `quietHours`、`ingress`、`notify`、`rules`、模型默认值、三个 `startRetry*` 与 `maxTaskAttempts` 外，其余都能在面板「设置」页改；存储里的值优先于 profile。工作区里的项目层 `<workspace>/.baton/settings.json` 只覆盖那个项目的按项目旋钮。`startRetry*` 描述的是本机怎么处理一次失败的启动，不是单条需求的偏好，所以只认 profile 配置。
+除 `quietHours`、`ingress`、`notify`、`rules`、模型默认值、三个 `startRetry*`、`maxTaskAttempts` 以及自动派审的三个开关（可写在项目 `.baton/settings.json`）外，其余都能在面板「设置」页改；存储里的值优先于 profile。工作区里的项目层 `<workspace>/.baton/settings.json` 只覆盖那个项目的按项目旋钮。`startRetry*` 描述的是本机怎么处理一次失败的启动，不是单条需求的偏好，所以只认 profile 配置。
 
 规则是数据，不是代码：
 

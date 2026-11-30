@@ -46,6 +46,9 @@ export const TRIGGERS = Object.freeze([
   Object.freeze({ id: 'queue', kind: 'pump' }),
   Object.freeze({ id: 'sweep', kind: 'pump' }),
   Object.freeze({ id: 'ingress', kind: 'external' }),
+  // Auto-review (auto-review.js): reacts to a landed `issue.submitted` and
+  // writes `issue.review_requested` / `issue.review_skipped`, like the queue.
+  Object.freeze({ id: 'review', kind: 'pump' }),
 ])
 
 /** Who reads an event, beyond the generic dead-letter fallback. */
@@ -114,9 +117,12 @@ export const EVENT_DEFINITIONS = Object.freeze([
   Object.freeze({ type: 'issue.created', subject: 'issue', producers: Object.freeze(['panel', 'agent', 'ingress']), consumers: Object.freeze(['state', 'wake']), wake: 'issue', wakeNote: 'creator_excluded' }),
   Object.freeze({ type: 'issue.assigned', subject: 'issue', producers: Object.freeze(['panel', 'agent', 'queue']), consumers: Object.freeze(['state', 'wake']), wake: 'issue' }),
   Object.freeze({ type: 'issue.started', subject: 'issue', producers: Object.freeze(['queue']), consumers: Object.freeze(['state', 'wake']), wake: 'producer', optionalPayload: Object.freeze(['worktree']) }),
-  Object.freeze({ type: 'issue.submitted', subject: 'issue', producers: Object.freeze(['agent']), consumers: Object.freeze(['state', 'wake', 'retire']), wake: 'issue', wakeNote: 'submitter_not_woken' }),
-  Object.freeze({ type: 'issue.reviewed', subject: 'issue', producers: Object.freeze(['panel', 'agent']), consumers: Object.freeze(['state', 'wake', 'retire']), wake: 'producer', wakeNote: 'accept_silent' }),
-  Object.freeze({ type: 'issue.blocked', subject: 'issue', producers: Object.freeze(['agent', 'queue', 'sweep']), consumers: Object.freeze(['state', 'wake']), wake: 'issue', wakeNote: 'auto_silent' }),
+  Object.freeze({ type: 'issue.submitted', subject: 'issue', producers: Object.freeze(['agent']), consumers: Object.freeze(['state', 'wake', 'retire', 'notify']), wake: 'issue', wakeNote: 'submitter_not_woken' }),
+  Object.freeze({ type: 'issue.reviewed', subject: 'issue', producers: Object.freeze(['panel', 'agent']), consumers: Object.freeze(['state', 'wake', 'retire', 'notify']), wake: 'producer', wakeNote: 'accept_silent' }),
+  Object.freeze({ type: 'issue.blocked', subject: 'issue', producers: Object.freeze(['agent', 'queue', 'sweep']), consumers: Object.freeze(['state', 'wake', 'notify']), wake: 'issue', wakeNote: 'auto_silent' }),
+  Object.freeze({ type: 'issue.review_requested', subject: 'issue', producers: Object.freeze(['review']), consumers: Object.freeze(['state', 'wake']), wake: 'producer', wakeNote: 'fresh_reviewer' }),
+  Object.freeze({ type: 'issue.review_skipped', subject: 'issue', producers: Object.freeze(['review']), consumers: Object.freeze(['state', 'wake', 'notify']), wake: 'none' }),
+  Object.freeze({ type: 'issue.machine_reviewed', subject: 'issue', producers: Object.freeze(['agent']), consumers: Object.freeze(['state', 'wake', 'retire', 'notify']), wake: 'none', wakeNote: 'machine_silent' }),
   Object.freeze({ type: 'issue.unblocked', subject: 'issue', producers: Object.freeze(['panel', 'agent']), consumers: Object.freeze(['state', 'wake']), wake: 'issue' }),
   Object.freeze({ type: 'issue.recovery', subject: 'issue', producers: Object.freeze(['sweep']), consumers: Object.freeze(['wake', 'recovery']), wake: 'producer' }),
   Object.freeze({ type: 'issue.updated', subject: 'issue', producers: Object.freeze(['panel']), consumers: Object.freeze(['state', 'wake']), wake: 'none' }),
@@ -128,7 +134,7 @@ export const EVENT_DEFINITIONS = Object.freeze([
   Object.freeze({ type: 'issue.commented', subject: 'issue', producers: Object.freeze(['panel', 'agent']), consumers: Object.freeze(['state', 'wake']), wake: 'issue' }),
   Object.freeze({ type: 'task.dispatched', subject: 'task', producers: Object.freeze(['agent']), consumers: Object.freeze(['state', 'wake']), wake: 'producer' }),
   Object.freeze({ type: 'task.completed', subject: 'task', producers: Object.freeze(['agent']), consumers: Object.freeze(['state', 'wake', 'notify']), wake: 'initiator' }),
-  Object.freeze({ type: 'task.failed', subject: 'task', producers: Object.freeze(['agent']), consumers: Object.freeze(['state', 'wake']), wake: 'initiator' }),
+  Object.freeze({ type: 'task.failed', subject: 'task', producers: Object.freeze(['agent', 'sweep']), consumers: Object.freeze(['state', 'wake', 'notify']), wake: 'initiator' }),
   Object.freeze({ type: 'task.recovery', subject: 'task', producers: Object.freeze(['sweep']), consumers: Object.freeze(['wake', 'recovery']), wake: 'producer' }),
   Object.freeze({ type: 'external.received', subject: 'external', producers: Object.freeze(['ingress']), consumers: Object.freeze(['wake']), wake: 'rule' }),
 ])

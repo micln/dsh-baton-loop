@@ -10,6 +10,7 @@
 - 自验收拦截在 `commands-api.reviewIssue`：`bySessionId` 等于 `issue.leadSessionId` 或 `issue.submittedBy` 时拒绝 accept。`acceptedIndependently` / `acceptanceOverride` 由 `issue.reviewed` 折叠。
 - `issue.updated` 带 `criteria` 会清空 `evidence`；`awaiting_acceptance` 阶段禁止改断言。
 - 断言编辑走独立 RPC `setCriteria`，**不要**复用 `updateIssue`：`issueView` 把 body 截到 2000 字符，复用会把长正文写短。
+- 自动派审 / 机器初审 / 阻塞分级（`needs`）：见 [`REVIEW-NOTIFY.md`](REVIEW-NOTIFY.md)。`humanFinalAcceptance` 为 true 时审查员通过只写 `issue.machine_reviewed`，状态留在 `awaiting_acceptance`。
 - 任务侧预算：`config.maxTaskAttempts`（默认 3，1–20，**只在 profile**，不进设置页），达上限发 `task.failed` + 所属需求 `issue.blocked`；静默时段不消耗次数（`liveness.js` 的 `stopTask`）。
 
 ## 会话结束后的存活检测（liveness）

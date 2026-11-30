@@ -6,7 +6,7 @@
 - 事件、触发器、消费方、设计迁移：`flows.js`（`EVENT_DEFINITIONS` / `TRIGGERS` / `CONSUMERS` / `ISSUE_FLOW` / `TASK_FLOW`）
 - 唤醒分支：`policy.js` 的 `SUBSCRIPTION_CHAIN` / `NO_WAKE_CASES` / `decide`
 
-规模：**状态 12（需求 7 + 子任务 5）· 事件 20 · 触发器 5 · 消费方 5（另有死信兜底）· 设计迁移 16（需求 13 + 子任务 3）**。
+规模：**状态 12（需求 7 + 子任务 5）· 事件 23 · 触发器 6 · 消费方 5（另有死信兜底）· 设计迁移 16（需求 13 + 子任务 3）**。自动派审与通知的细节见 [`REVIEW-NOTIFY.md`](REVIEW-NOTIFY.md)。
 
 > 状态文件为容错还接受更多合法迁移（例如 `issue.started` 从 `accepted` 也能落到 `in_progress`），那是重放容错，不是设计流程；本文件与面板只列设计流程。完整合法表见 `ISSUE_TRANSITIONS`。
 
@@ -87,7 +87,7 @@ stateDiagram-v2
 | 2 | `task.completed` | `queued` | `done` | 完成回执 |
 | 3 | `task.failed` | `queued` | `failed` | 失败回执 |
 
-## 4. 触发器（5）
+## 4. 触发器（6）
 
 | id | 名称 | 说明 |
 |---|---|---|
@@ -96,6 +96,7 @@ stateDiagram-v2
 | `queue` | 队列泵 | 自动认领、按容量启动、启动重试耗尽后转受阻 |
 | `sweep` | 存活巡检 | 心跳巡检：停滞需求 / 子任务在原会话续跑，达上限自动停止 |
 | `ingress` | HTTP 入口 | 带签名的 webhook 或脚本；默认类型 `external.received` |
+| `review` | 自动派审 | `issue.submitted` 落地后，按 `autoReviewer` 为审查机器人新开会话（`issue.review_requested`）或记录没派出的原因（`issue.review_skipped`） |
 
 ## 5. 消费方（5 + 死信）
 
@@ -104,7 +105,7 @@ stateDiagram-v2
 | `state` | 状态投影 | **在写入阶段同步执行**：`foldIssue` / `foldTask` 更新 issue 与 task 状态文件 |
 | `wake` | 唤醒路由 | `L-target → L0 → L1 → L2 → L3 → L4` 先命中者生效；闸门决定是否真的唤醒 |
 | `retire` | 会话退役 | 提交、验收通过或关闭后，结束本插件创建的跟进会话 |
-| `notify` | 出站通知 | `task.completed` 且 `notify != false` 时 POST 到配置的通知地址 |
+| `notify` | 出站通知 | 按 `notify.outbound[].events` 订阅（缺省只发 `task.completed`）POST 通用 JSON 或钉钉 markdown；`needs: 'agent'` 的阻塞不发；失败只记诊断、不重试、不阻塞总线 |
 | `recovery` | 续跑记账 | 记录 `issue.recovery` / `task.recovery` 的尝试次数，供限次与自动停止使用 |
 | `dead` | 死信（兜底） | 任一消费连续失败 3 次进入死信，不阻塞后续事件；不算业务消费方 |
 
@@ -115,6 +116,7 @@ flowchart LR
   Q[队列泵] --> W
   S[存活巡检] --> W
   I[HTTP 入口] --> W
+  RV[自动派审] --> W
   W --> B[本地总线<br/>去重 · 排序 · 游标]
   B --> K[唤醒路由]
   B --> R[会话退役]
@@ -123,7 +125,7 @@ flowchart LR
   B -. 3 次失败 .-> D[死信]
 ```
 
-## 6. 事件（20）
+## 6. 事件（23）
 
 「直发」列只列会**主动**产生该类型的触发点；任何类型都可以由通用入口（`wb_bus_emit` / HTTP ingress）注入。
 
@@ -132,9 +134,9 @@ flowchart LR
 | `issue.created` | 建立需求卡，初始进需求池 | 面板 / 工具 / 入口 | 状态 / 唤醒 | 需求跟进会话（创建者不唤醒） | 新建 → `pool` |
 | `issue.assigned` | 指派负责人，需求进待开始 | 面板 / 工具 / 队列 | 状态 / 唤醒 | 需求跟进会话 | `pool` → `ready` |
 | `issue.started` | 队列为需求创建专属会话并开工 | 队列 | 状态 / 唤醒 | 生产者指定的会话 | `ready` → `in_progress` |
-| `issue.submitted` | 跟进人提交验收，跟进会话随后结束 | 工具 | 状态 / 唤醒 / 退役 | 需求跟进会话（提交者不唤醒） | `in_progress` → `awaiting_acceptance` |
-| `issue.reviewed` | 人对已提交需求给出验收结论 | 面板 / 工具 | 状态 / 唤醒 / 退役 | 生产者指定的会话（通过不唤醒） | 通过 → `accepted`；打回 → `in_progress`，批注记入 `progress.rejection` |
-| `issue.blocked` | 需求被暂停（人工或自动停止） | 工具 / 队列 / 巡检 | 状态 / 唤醒 | 需求跟进会话（自动停不唤醒） | `pool`/`ready`/`in_progress` → `blocked` |
+| `issue.submitted` | 跟进人提交验收，跟进会话随后结束 | 工具 | 状态 / 唤醒 / 退役 / 通知 | 需求跟进会话（提交者不唤醒） | `in_progress` → `awaiting_acceptance` |
+| `issue.reviewed` | 人对已提交需求给出验收结论 | 面板 / 工具 | 状态 / 唤醒 / 退役 / 通知（审查员结论） | 生产者指定的会话（通过不唤醒） | 通过 → `accepted`；打回 → `in_progress`，批注记入 `progress.rejection`（审查员结论另记 `machineReview`） |
+| `issue.blocked` | 需求被暂停（人工或自动停止）；`needs` = `human`（默认）/ `agent` | 工具 / 队列 / 巡检 | 状态 / 唤醒 / 通知（`needs: agent` 不发） | 需求跟进会话（自动停不唤醒） | `pool`/`ready`/`in_progress` → `blocked` |
 | `issue.unblocked` | 解除阻塞，回到阻塞前的位置 | 面板 / 工具 | 状态 / 唤醒 | 需求跟进会话 | `blocked` → `ready` 或 `in_progress` |
 | `issue.recovery` | 巡检发现需求停滞，在原会话继续 | 巡检 | 唤醒 / 续跑 | 生产者指定的会话 | 不改状态 |
 | `issue.updated` | 修改标题或正文 | 面板 | 状态 / 唤醒 | 不唤醒 | 不改状态 |
@@ -146,14 +148,17 @@ flowchart LR
 | `issue.commented` | 追加评论；验收后人工评论会重开需求 | 面板 / 工具 | 状态 / 唤醒 | 需求跟进会话 | `accepted` → `in_progress`（人工） |
 | `task.dispatched` | 把子任务派给会话 | 工具 | 状态 / 唤醒 | 生产者指定的会话 | 需求 `accepted`/`pool`/`ready` → `in_progress`；子任务 新建 → `queued` |
 | `task.completed` | 子任务完成回执 | 工具 | 状态 / 唤醒 / 通知 | 派发者会话 | 子任务 `queued` → `done` |
-| `task.failed` | 子任务失败回执 | 工具 | 状态 / 唤醒 | 派发者会话 | 子任务 `queued` → `failed` |
+| `task.failed` | 子任务失败回执 | 工具 / 巡检 | 状态 / 唤醒 / 通知 | 派发者会话 | 子任务 `queued` → `failed` |
 | `task.recovery` | 巡检唤醒停滞子任务的原会话 | 巡检 | 唤醒 / 续跑 | 生产者指定的会话 | 不改状态 |
+| `issue.review_requested` | 自动派审：为审查机器人新开会话 | 自动派审 | 状态 / 唤醒 | 新开的审查会话 | 不改状态（记 `reviewRequest`） |
+| `issue.review_skipped` | 审查员未派出（模型相同 / 取不到 / 机器人不存在） | 自动派审 | 状态 / 唤醒 / 通知 | 不唤醒 | 不改状态（记 `reviewRequest`） |
+| `issue.machine_reviewed` | 审查员通过，只记机器初审，等人终审 | 工具 | 状态 / 唤醒 / 退役 / 通知 | 不唤醒 | 不改状态（记 `machineReview`） |
 | `external.received` | 任意外部事件进入总线（默认类型） | 入口 | 唤醒 | 命中规则的会话（否则不唤醒） | 不改状态 |
 
 说明：
 
 - **协议事件**：`issue.relocated` / `issue.phase` / `issue.state_changed` 当前没有主动生产者，只由通用入口注入。阶段切换实际由 `issue.commented` 的 `phase` 字段完成。
-- **总线保留类型**：`agent.idle` / `wake.decided` / `wake.suppressed` 登记在 `bus.js`，当前没有生产者或消费者，不计入 20。
+- **总线保留类型**：`agent.idle` / `wake.decided` / `wake.suppressed` 登记在 `bus.js`，当前没有生产者或消费者，不计入 23。
 - **状态投影不是总线订阅**：`index.js` 的 `projection` 订阅是兼容占位；真正的投影在 `emit-event.js` 写入项目文件时同步完成。
 
 ## 7. 按项目自定义（未实现）

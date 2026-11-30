@@ -387,6 +387,10 @@ export function issueView(issue, wakeCount, withEvidence = false) {
     sessionOrigin: issue.sessionOrigin ?? null,
     // Why a human is needed: a block reason is only useful next to the state.
     blockedReason: issue.blockedReason ?? null,
+    // Who the block waits for, and the automatic review (panel wiring pending).
+    blockedNeeds: issue.blockedNeeds ?? null,
+    reviewRequest: issue.reviewRequest == null ? null : { ...issue.reviewRequest },
+    machineReview: issue.machineReview == null ? null : { ...issue.machineReview },
     // Where `issue.unblocked` sends it back to, so the panel can say so.
     resumeState: issue.resumeState ?? null,
     workspaceId: issue.workspaceId ?? null,

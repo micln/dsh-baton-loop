@@ -12,7 +12,9 @@ import {
   AUTO_ASSIGN_AUTO,
   AUTO_ASSIGN_NONE,
   SETTINGS_FIELDS,
+  keepUnlistedSettings,
   normalizeSettings,
+  panelFields,
   projectFields,
   settingsFilePath,
   writeProjectSettings,
@@ -146,7 +148,7 @@ async function presetOptions() {
         })),
         roles: listRoles().map(role => ({ id: role.id, name: role.name, avatar: role.avatar ?? '' })),
         presets: await presetOptions(),
-        fields: SETTINGS_FIELDS.map(field => ({ key: field.key, scope: field.scope, kind: field.kind, min: field.min ?? null, max: field.max ?? null })),
+        fields: panelFields().map(field => ({ key: field.key, scope: field.scope, kind: field.kind, min: field.min ?? null, max: field.max ?? null })),
       }
     },
     /**
@@ -156,8 +158,9 @@ async function presetOptions() {
      */
     async saveSettings({ scope, workspace, values, revision } = {}) {
       const parsed = typeof values === 'string' ? JSON.parse(values) : values
-      const incoming = normalizeSettings(parsed)
+      let incoming = normalizeSettings(parsed)
       if (scope === 'global') {
+        incoming = keepUnlistedSettings(incoming, parsed, normalizeSettings(runtime.store.get('meta', GLOBAL_SETTINGS_KEY)?.value))
         runtime.store.put('meta', GLOBAL_SETTINGS_KEY, { value: incoming })
         if (!await runtime.store.flush()) {
           throw new Error(`cannot save settings: ${runtime.store.lastWriteError?.message ?? 'storage error'}`)
@@ -172,6 +175,7 @@ async function presetOptions() {
       refreshProjects()
       const root = realpathSync(selected.path)
       const global = globalSettings()
+      incoming = keepUnlistedSettings(incoming, parsed, runtime.projects.get(root)?.settings?.values)
       const allowed = new Set(projectFields())
       const overrides = {}
       for (const [key, value] of Object.entries(incoming)) {

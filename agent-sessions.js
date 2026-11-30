@@ -7,6 +7,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
+import { sessionModelKey } from './auto-review.js'
 
 /**
  * @param {object} deps
@@ -48,7 +49,7 @@ async function reuseAgent(sessionId) {
     try {
       const handle = await ctx.agents.resume({
         resumeSessionId: sessionId,
-        agentOptions: agentOptionsFor(),
+        agentOptions: agentOptionsFor(sessionId),
         setup: async agentCtx => { await presets.mount(agentCtx, preset) },
       })
       runtime.ownedAgents.set(sessionId, handle.agent)
@@ -68,12 +69,15 @@ async function reuseAgent(sessionId) {
  * Model selection for a session this plugin opens: the harness default unless
  * `agentDefaults` overrides it. Without one the new session cannot run a turn
  * (`agent "…" has no provider/model`), so a missing selection is reported
- * rather than silently opening a dead session.
+ * rather than silently opening a dead session. A session opened for a bot with
+ * its own model (the auto-review session) carries a pin in `meta` that wins.
  */
-function agentOptionsFor() {
+function agentOptionsFor(sessionId) {
   const selection = ctx.get('agentDefaultModel')?.currentSelection?.()
   const fromHarness = selection === undefined ? {} : { provider: selection.provider, model: selection.model, reasoningEffort: selection.reasoningEffort ?? undefined }
-  const merged = { ...fromHarness, ...config.agentDefaults }
+  const pinned = typeof sessionId === 'string' ? runtime.store?.get('meta', sessionModelKey(sessionId))?.value : undefined
+  const pin = typeof pinned?.provider === 'string' && typeof pinned?.model === 'string' ? { provider: pinned.provider, model: pinned.model, reasoningEffort: undefined } : {}
+  const merged = { ...fromHarness, ...config.agentDefaults, ...pin }
   return merged.provider === undefined || merged.model === undefined ? undefined : merged
 }
 
@@ -94,7 +98,7 @@ async function createAgent(preset, issueId, sessionId = `session-wb-${randomUUID
   let lastError
   for (let attempt = 0; attempt < config.factoryRetry.attempts; attempt += 1) {
     try {
-      const agentOptions = agentOptionsFor()
+      const agentOptions = agentOptionsFor(sessionId)
       if (agentOptions === undefined) throw new Error('no provider/model: set agentDefaultModel or config.agentDefaults')
       const handle = await ctx.agents.create({
         sessionId,
