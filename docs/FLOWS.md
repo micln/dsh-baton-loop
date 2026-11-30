@@ -6,7 +6,7 @@
 - 事件、触发器、消费方、设计迁移：`flows.js`（`EVENT_DEFINITIONS` / `TRIGGERS` / `CONSUMERS` / `ISSUE_FLOW` / `TASK_FLOW`）
 - 唤醒分支：`policy.js` 的 `SUBSCRIPTION_CHAIN` / `NO_WAKE_CASES` / `decide`
 
-规模：**状态 12（需求 7 + 子任务 5）· 事件 25 · 触发器 7 · 消费方 5（另有死信兜底）· 设计迁移 16（需求 13 + 子任务 3）**。自动派审与通知的细节见 [`REVIEW-NOTIFY.md`](REVIEW-NOTIFY.md)；CI / PR 关联见 [`CI-LINK.md`](CI-LINK.md)。
+规模：**状态 12（需求 7 + 子任务 5）· 事件 28 · 触发器 7 · 消费方 5（另有死信兜底）· 设计迁移 16（需求 13 + 子任务 3）**。自动派审与通知的细节见 [`REVIEW-NOTIFY.md`](REVIEW-NOTIFY.md)；CI / PR 关联见 [`CI-LINK.md`](CI-LINK.md)。
 
 > 状态文件为容错还接受更多合法迁移（例如 `issue.started` 从 `accepted` 也能落到 `in_progress`），那是重放容错，不是设计流程；本文件与面板只列设计流程。完整合法表见 `ISSUE_TRANSITIONS`。
 
@@ -127,7 +127,7 @@ flowchart LR
   B -. 3 次失败 .-> D[死信]
 ```
 
-## 6. 事件（25）
+## 6. 事件（28）
 
 「直发」列只列会**主动**产生该类型的触发点；任何类型都可以由通用入口（`wb_bus_emit` / HTTP ingress）注入。
 
@@ -135,12 +135,12 @@ flowchart LR
 |---|---|---|---|---|---|
 | `issue.created` | 建立需求卡，初始进需求池 | 面板 / 工具 / 入口 | 状态 / 唤醒 | 需求跟进会话（创建者不唤醒） | 新建 → `pool` |
 | `issue.assigned` | 指派负责人，需求进待开始 | 面板 / 工具 / 队列 | 状态 / 唤醒 | 需求跟进会话 | `pool` → `ready` |
-| `issue.started` | 队列为需求创建专属会话并开工 | 队列 | 状态 / 唤醒 | 生产者指定的会话 | `ready` → `in_progress` |
+| `issue.started` | 队列为需求创建专属会话并开工（可选 `worktree`、`stage`） | 队列 | 状态 / 唤醒 | 生产者指定的会话 | `ready` → `in_progress`；有阶段时进入第一个阶段 |
 | `issue.submitted` | 跟进人提交验收，跟进会话随后结束 | 工具 | 状态 / 唤醒 / 退役 / 通知 | 需求跟进会话（提交者不唤醒） | `in_progress` → `awaiting_acceptance` |
 | `issue.reviewed` | 人对已提交需求给出验收结论 | 面板 / 工具 | 状态 / 唤醒 / 退役 / 通知（审查员结论） | 生产者指定的会话（通过不唤醒） | 通过 → `accepted`；打回 → `in_progress`，批注记入 `progress.rejection`（审查员结论另记 `machineReview`） |
 | `issue.blocked` | 需求被暂停（人工或自动停止）；`needs` = `human`（默认）/ `agent` | 工具 / 队列 / 巡检 | 状态 / 唤醒 / 通知（`needs: agent` 不发） | 需求跟进会话（自动停不唤醒） | `pool`/`ready`/`in_progress` → `blocked` |
 | `issue.unblocked` | 解除阻塞，回到阻塞前的位置 | 面板 / 工具 | 状态 / 唤醒 | 需求跟进会话 | `blocked` → `ready` 或 `in_progress` |
-| `issue.recovery` | 巡检发现需求停滞，在原会话继续 | 巡检 | 唤醒 / 续跑 | 生产者指定的会话 | 不改状态 |
+| `issue.recovery` | 巡检发现需求停滞，在原会话继续 | 巡检 | 状态 / 唤醒 / 续跑 | 生产者指定的会话 | 不改状态（有阶段时本阶段轮次 +1） |
 | `issue.updated` | 修改标题或正文 | 面板 | 状态 / 唤醒 | 不唤醒 | 不改状态 |
 | `issue.progress` | 更新进度记录（试过 / 卡在 / 下一步，见 [`PROGRESS.md`](PROGRESS.md)） | 工具 | 状态 / 唤醒 | 不唤醒 | 不改状态（也不改 `updatedAt`） |
 | `issue.relocated` | 迁移需求所属项目（协议事件） | 无 | 状态 / 唤醒 | 不唤醒 | 不改状态 |
@@ -155,6 +155,9 @@ flowchart LR
 | `issue.review_requested` | 自动派审：为审查机器人新开会话 | 自动派审 | 状态 / 唤醒 | 新开的审查会话 | 不改状态（记 `reviewRequest`） |
 | `issue.review_skipped` | 审查员未派出（模型相同 / 取不到 / 机器人不存在） | 自动派审 | 状态 / 唤醒 / 通知 | 不唤醒 | 不改状态（记 `reviewRequest`） |
 | `issue.machine_reviewed` | 审查员通过，只记机器初审，等人终审 | 工具 | 状态 / 唤醒 / 退役 / 通知 | 不唤醒 | 不改状态（记 `machineReview`） |
+| `issue.stage_gate` | 阶段做完，等审查员或人放行（见 [`STAGES.md`](STAGES.md)） | 工具 | 状态 / 唤醒 | 不唤醒 | `in_progress` → `awaiting_acceptance`（记 `stageGate`） |
+| `issue.stage_advanced` | 进入下一阶段，带上游产出；换机器人时交给队列 | 工具 / 面板 | 状态 / 唤醒 / 退役 | 放行时唤醒原会话；换机器人不唤醒 | 下一阶段；换机器人 → `ready` |
+| `issue.stage_rejected` | 阶段 gate 打回，本阶段计一轮 | 工具 / 面板 | 状态 / 唤醒 / 退役 | 原会话；超过轮次上限不唤醒 | `awaiting_acceptance` → `in_progress` |
 | `issue.linked` | 关联 PR（webhook 或 `wb_issue_link`），记 `links.prs` | CI 关联 / 工具 | 状态 / 唤醒 / 通知（`merged` 时发 `issue.pr_merged`） | 不唤醒 | 不改状态（也不改 `updatedAt`） |
 | `issue.ci` | 一条 CI 结果，按提交汇总进 `ci` | CI 关联 | 状态 / 唤醒 / 通知（仅 `alert`） | 需求跟进会话，**仅 `alert: true`**（进行中/待验收时某提交第一次失败）；其余不唤醒 | 不改状态（也不改 `updatedAt`） |
 | `external.received` | 任意外部事件进入总线（默认类型）；CI / PR 载荷再由 CI 关联转成上面两种 | 入口 | 唤醒 | 命中规则的会话（否则不唤醒） | 不改状态 |
@@ -162,9 +165,9 @@ flowchart LR
 说明：
 
 - **协议事件**：`issue.relocated` / `issue.phase` / `issue.state_changed` 当前没有主动生产者，只由通用入口注入。阶段切换实际由 `issue.commented` 的 `phase` 字段完成。
-- **总线保留类型**：`agent.idle` / `wake.decided` / `wake.suppressed` 登记在 `bus.js`，当前没有生产者或消费者，不计入 25。
+- **总线保留类型**：`agent.idle` / `wake.decided` / `wake.suppressed` 登记在 `bus.js`，当前没有生产者或消费者，不计入 28。
 - **状态投影不是总线订阅**：`index.js` 的 `projection` 订阅是兼容占位；真正的投影在 `emit-event.js` 写入项目文件时同步完成。
 
-## 7. 按项目自定义（未实现）
+## 7. 按项目自定义：阶段（2026-11-30）
 
-`flows.js` 的 `buildFlows({ workspace })` 是唯一接缝：后续读取项目定义、合并到内置模型后把 `source` 从 `'builtin'` 改为 `'project'`。面板已经按 `source` 显示「内置 / 项目覆盖」，并会随项目切换重新拉取；RPC `flows(workspace)` 与 `workspace` 参数都已就位。当前没有项目定义文件，也没有编辑入口。
+`flows.js` 的 `buildFlows({ workspace, stages })` 是唯一接缝。项目有 `.baton/stages.json`（见 [`STAGES.md`](STAGES.md)）时，`queries.flows` 把校验后的阶段传进来，返回 `source: 'project'`、`stages` 与 `stageFlow`（`STAGE_FLOW`：阶段在内置状态机上怎么走）；没有或非法时与原来一样 `source: 'builtin'`。阶段迁移不进 `ISSUE_FLOW`（不是所有项目都有），三个阶段事件因此在事件表里没有设计迁移编号。面板已按 `source` 显示「内置 / 项目覆盖」，`stages` / `stageFlow` 的渲染待 `client.js` 接入。仍然没有编辑入口。

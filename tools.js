@@ -13,6 +13,7 @@ import { randomUUID } from 'node:crypto'
 import { acceptanceGaps, parseCriteria, parseEvidence } from './issue.js'
 import { readProgress } from './progress.js'
 import { progressTool } from './tools-progress.js'
+import { stageSubmitGaps, stageTool, stageView } from './tools-stages.js'
 import { linkTool } from './tools-ci.js'
 
 /** Permissive output schema: the tool runtime validates values as lossless JSON. */
@@ -207,7 +208,7 @@ export function registerTools(ctx, api) {
       // behind. The reviewer would otherwise see a gate that was never checked.
       const issue = api.getIssue(issueId)
       const evidence = parseEvidence(args.evidence)
-      const gaps = [...acceptanceGaps(issue?.criteria ?? [], evidence), ...(api.ciGapsFor?.(issueId) ?? [])] // + CI gate (requireCiPass)
+      const gaps = [...acceptanceGaps(issue?.criteria ?? [], evidence), ...stageSubmitGaps(api, issue, args.evidence), ...(api.ciGapsFor?.(issueId) ?? [])] // + last stage criteria, CI gate (requireCiPass)
       if (gaps.length > 0) throw new Error(`cannot submit: ${gaps.join('; ')}`)
       const event = await api.emit({
         source: 'tool',
@@ -403,6 +404,7 @@ export function registerTools(ctx, api) {
           evidence: issue.evidence ?? [],
           submittedBy: issue.submittedBy ?? null,
           progress: readProgress(issue),
+          ...stageView(issue),
           tasks: issue.tasks,
           createdAt: issue.createdAt,
           updatedAt: issue.updatedAt,
@@ -663,6 +665,7 @@ export function registerTools(ctx, api) {
   ))
 
   register(progressTool(api, actorOf))
+  register(stageTool(api, actorOf))
   register(linkTool(api, actorOf))
 
   return registered

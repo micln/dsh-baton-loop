@@ -26,8 +26,9 @@ import { inQuietHours } from './policy.js'
  * @param {(sessionId: string) => Promise<object>} deps.reuseAgent the live handle of an existing session.
  * @param {(sessionId: string) => string} deps.applyRolePolicy re-apply a bound role's tool policy.
  * @param {Array<{start: number, end: number}>} [deps.quietRanges] parsed quiet hours (global, not a per-requirement knob).
+ * @param {(issue: object) => Promise<boolean>} [deps.beforeRecovery] stage round limit (stages.js); false = blocked instead.
  */
-export function createLiveness({ ctx, runtime, config, trace, emit, commandKey, isLocalOrigin, refreshProjects, projectAvailable, knob, reuseAgent, applyRolePolicy, quietRanges = [] }) {
+export function createLiveness({ ctx, runtime, config, trace, emit, commandKey, isLocalOrigin, refreshProjects, projectAvailable, knob, reuseAgent, applyRolePolicy, quietRanges = [], beforeRecovery }) {
 /** Session ids the host is actually running right now. */
 function liveSessionIds() {
   const live = new Set()
@@ -232,6 +233,8 @@ async function reconcileStalledIssues() {
         await stopIssue(issue, { ...mark, gaveUp: true, at }, reason)
         continue
       }
+      // A continuation is one more stage round: past `maxRounds` it escalates.
+      if (beforeRecovery !== undefined && !await beforeRecovery(issue)) continue
       try {
         const agent = await reuseAgent(lead)
         const stillValid = () => {
@@ -260,6 +263,7 @@ async function reconcileStalledIssues() {
           wake: { mode: 'reuse', sessionId: lead },
           assignee: issue.assignee ?? undefined,
           phase: issue.phase ?? 'dev',
+          ...(typeof issue.stage === 'string' ? { stage: issue.stage } : {}),
           by: 'workbench',
           bySessionId: 'workbench',
           summary: '在原跟进会话继续这条需求',

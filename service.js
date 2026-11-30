@@ -13,6 +13,7 @@
  * @module dsh-workbench/service
  */
 import { readProgress } from './progress.js'
+import { stageView } from './stage-model.js'
 
 /**
  * Build the Remote service class over one plugin api.
@@ -413,6 +414,8 @@ export function issueView(issue, wakeCount, withEvidence = false) {
     view.evidence = Array.isArray(issue.evidence) ? issue.evidence.map(row => ({ ...row })) : []
     view.progress = readProgress(issue)
   }
+  // Staged requirements only (docs/STAGES.md); panel wiring comes later.
+  Object.assign(view, stageView(issue))
   return view
 }
 

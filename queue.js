@@ -22,8 +22,9 @@
  * @param {(sessionId: string) => string} deps.applyRolePolicy re-apply a bound role's tool policy.
  * @param {Function} deps.createAgent open a fresh wake session.
  * @param {(issue: object) => Promise<object|undefined>} [deps.prepareWorktree] per-requirement worktree, see worktree.js.
+ * @param {(issue: object) => object} [deps.stageStart] extra `issue.started` payload for a project with stages (stages.js); `{}` otherwise.
  */
-export function createQueue({ runtime, config, trace, emit, commandKey, localSessionOrigin, refreshProjects, projectAvailable, knob, autoAssignTarget, getRole, bindRole, applyRolePolicy, createAgent, prepareWorktree }) {
+export function createQueue({ runtime, config, trace, emit, commandKey, localSessionOrigin, refreshProjects, projectAvailable, knob, autoAssignTarget, getRole, bindRole, applyRolePolicy, createAgent, prepareWorktree, stageStart }) {
 /**
  * Start the requirements this agent may work on now: a requirement in `ready`
  * waits here until the agent has a free slot, which is what makes the queue
@@ -68,6 +69,8 @@ async function startIssue(issue) {
       summary,
       wake: { mode: 'reuse', sessionId: agent.id },
       ...(worktree === undefined ? {} : { worktree }),
+      // First stage (or the stage a handoff opened this session for) and its brief.
+      ...(stageStart === undefined ? {} : stageStart(current)),
     },
   }, current)
   trace(`start ${issue.id} -> ${agent.id}`)

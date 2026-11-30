@@ -41,6 +41,11 @@ export const NO_WAKE_CASES = Object.freeze([
   // human, and a skipped review is a notice for a human, not work for a session.
   Object.freeze({ id: 'machine_review', type: 'issue.machine_reviewed', level: 'L2', when: Object.freeze({}), reason: 'machine pre-review waits for a human' }),
   Object.freeze({ id: 'review_skipped', type: 'issue.review_skipped', level: 'L2', when: Object.freeze({}), reason: 'review not sent; a human decides' }),
+  // Stages (stages.js): a handoff waits for the queue to open the next bot's
+  // session, and a rejection past maxRounds is followed by an automatic block.
+  Object.freeze({ id: 'stage_gate', type: 'issue.stage_gate', level: 'L2', when: Object.freeze({}), reason: 'stage waits for its gate' }),
+  Object.freeze({ id: 'stage_handoff', type: 'issue.stage_advanced', level: 'L2', when: Object.freeze({ handoff: true }), reason: 'the queue opens the next stage session' }),
+  Object.freeze({ id: 'stage_exhausted', type: 'issue.stage_rejected', level: 'L2', when: Object.freeze({ exhausted: true }), reason: 'stage rounds exhausted; a human decides' }),
   // CI linking (ci-link.js): a linked PR is bookkeeping, and a CI result wakes
   // the follower only when it is the first failure of a commit (`alert: true`,
   // computed by the producer); success, pending and repeats stay silent.

@@ -200,7 +200,7 @@ test('auto-review events record review state without moving the requirement', ()
 test('optional payload fields are declared and fold into the requirement', () => {
   const declared = EVENT_DEFINITIONS.filter(item => item.optionalPayload !== undefined)
     .map(item => `${item.type}:${item.optionalPayload.join(',')}`)
-  assert.deepEqual(declared, ['issue.started:worktree'])
+  assert.deepEqual(declared, ['issue.started:worktree,stage', 'issue.recovery:stage'])
   const worktree = { path: '.baton/worktrees/flow-issue', branch: 'baton/flow-issue', base: 'abc123' }
   const edge = ISSUE_FLOW.find(item => item.event === 'issue.started')
   const started = foldIssue(probeIssue('ready'), eventOf(edge, { ...ISSUE_CASES[3].payload, worktree }))

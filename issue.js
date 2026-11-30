@@ -8,6 +8,7 @@
  * @module dsh-workbench/issue
  */
 import { foldProgress, rejectionProgress } from './progress.js'
+import { foldStage } from './stage-model.js'
 import { foldCiLink } from './ci-link.js'
 
 /**
@@ -308,6 +309,11 @@ function machineReviewOf(payload, ts) {
  * @returns new snapshot (never mutates the input).
  */
 export function foldIssue(issue, event) {
+  // Stage bookkeeping (stage-model.js) is a no-op for requirements without a stage.
+  return foldStage(issue, foldIssueBase(issue, event), event)
+}
+
+function foldIssueBase(issue, event) {
   const { type, payload } = event
   const ts = event.ts
   if (type === 'issue.created') {

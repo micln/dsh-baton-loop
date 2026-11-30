@@ -119,7 +119,7 @@ export const TASK_FLOW = Object.freeze([
 export const EVENT_DEFINITIONS = Object.freeze([
   Object.freeze({ type: 'issue.created', subject: 'issue', producers: Object.freeze(['panel', 'agent', 'ingress']), consumers: Object.freeze(['state', 'wake']), wake: 'issue', wakeNote: 'creator_excluded' }),
   Object.freeze({ type: 'issue.assigned', subject: 'issue', producers: Object.freeze(['panel', 'agent', 'queue']), consumers: Object.freeze(['state', 'wake']), wake: 'issue' }),
-  Object.freeze({ type: 'issue.started', subject: 'issue', producers: Object.freeze(['queue']), consumers: Object.freeze(['state', 'wake']), wake: 'producer', optionalPayload: Object.freeze(['worktree']) }),
+  Object.freeze({ type: 'issue.started', subject: 'issue', producers: Object.freeze(['queue']), consumers: Object.freeze(['state', 'wake']), wake: 'producer', optionalPayload: Object.freeze(['worktree', 'stage']) }),
   Object.freeze({ type: 'issue.submitted', subject: 'issue', producers: Object.freeze(['agent']), consumers: Object.freeze(['state', 'wake', 'retire', 'notify']), wake: 'issue', wakeNote: 'submitter_not_woken' }),
   Object.freeze({ type: 'issue.reviewed', subject: 'issue', producers: Object.freeze(['panel', 'agent']), consumers: Object.freeze(['state', 'wake', 'retire', 'notify']), wake: 'producer', wakeNote: 'accept_silent' }),
   Object.freeze({ type: 'issue.blocked', subject: 'issue', producers: Object.freeze(['agent', 'queue', 'sweep']), consumers: Object.freeze(['state', 'wake', 'notify']), wake: 'issue', wakeNote: 'auto_silent' }),
@@ -127,7 +127,13 @@ export const EVENT_DEFINITIONS = Object.freeze([
   Object.freeze({ type: 'issue.review_skipped', subject: 'issue', producers: Object.freeze(['review']), consumers: Object.freeze(['state', 'wake', 'notify']), wake: 'none' }),
   Object.freeze({ type: 'issue.machine_reviewed', subject: 'issue', producers: Object.freeze(['agent']), consumers: Object.freeze(['state', 'wake', 'retire', 'notify']), wake: 'none', wakeNote: 'machine_silent' }),
   Object.freeze({ type: 'issue.unblocked', subject: 'issue', producers: Object.freeze(['panel', 'agent']), consumers: Object.freeze(['state', 'wake']), wake: 'issue' }),
-  Object.freeze({ type: 'issue.recovery', subject: 'issue', producers: Object.freeze(['sweep']), consumers: Object.freeze(['wake', 'recovery']), wake: 'producer' }),
+  // With stages, a continuation also counts one stage round (folded into the state file).
+  Object.freeze({ type: 'issue.recovery', subject: 'issue', producers: Object.freeze(['sweep']), consumers: Object.freeze(['state', 'wake', 'recovery']), wake: 'producer', optionalPayload: Object.freeze(['stage']) }),
+  // Stages (stages.js, docs/STAGES.md): per-project, no designed move in the
+  // built-in lifecycle; their moves are listed under `stageFlow`.
+  Object.freeze({ type: 'issue.stage_gate', subject: 'issue', producers: Object.freeze(['agent']), consumers: Object.freeze(['state', 'wake']), wake: 'none', wakeNote: 'stage_gate_waits' }),
+  Object.freeze({ type: 'issue.stage_advanced', subject: 'issue', producers: Object.freeze(['agent', 'panel']), consumers: Object.freeze(['state', 'wake', 'retire']), wake: 'producer', wakeNote: 'stage_handoff_queue' }),
+  Object.freeze({ type: 'issue.stage_rejected', subject: 'issue', producers: Object.freeze(['agent', 'panel']), consumers: Object.freeze(['state', 'wake', 'retire']), wake: 'producer', wakeNote: 'stage_exhausted_blocks' }),
   Object.freeze({ type: 'issue.updated', subject: 'issue', producers: Object.freeze(['panel']), consumers: Object.freeze(['state', 'wake']), wake: 'none' }),
   Object.freeze({ type: 'issue.progress', subject: 'issue', producers: Object.freeze(['agent']), consumers: Object.freeze(['state', 'wake']), wake: 'none' }),
   Object.freeze({ type: 'issue.relocated', subject: 'issue', producers: Object.freeze([]), consumers: Object.freeze(['state', 'wake']), wake: 'none' }),
@@ -158,16 +164,35 @@ function effectsFor(definitions, issueFlow, taskFlow) {
 const EVENTS = effectsFor(EVENT_DEFINITIONS, ISSUE_FLOW, TASK_FLOW)
 
 /**
- * One project's model definition. Today it is always the built-in one; a future
- * per-project override merges here and changes `source`.
+ * How a staged requirement moves (only reported when a project defines
+ * stages). Each entry names the event, the state before and after, and the
+ * stage effect; the folds are in stage-model.js.
+ */
+export const STAGE_FLOW = Object.freeze([
+  Object.freeze({ event: 'issue.started', from: 'ready', to: 'in_progress', stage: 'enter_first' }),
+  Object.freeze({ event: 'issue.stage_advanced', from: 'in_progress', to: 'in_progress', stage: 'next_same_session', condition: 'gate_none' }),
+  Object.freeze({ event: 'issue.stage_advanced', from: 'in_progress', to: 'ready', stage: 'next_other_bot', condition: 'gate_none_handoff' }),
+  Object.freeze({ event: 'issue.stage_gate', from: 'in_progress', to: 'awaiting_acceptance', stage: 'wait_gate', condition: 'gate_reviewer_or_human' }),
+  Object.freeze({ event: 'issue.stage_advanced', from: 'awaiting_acceptance', to: 'in_progress', stage: 'next_same_session', condition: 'gate_accept' }),
+  Object.freeze({ event: 'issue.stage_advanced', from: 'awaiting_acceptance', to: 'ready', stage: 'next_other_bot', condition: 'gate_accept_handoff' }),
+  Object.freeze({ event: 'issue.stage_rejected', from: 'awaiting_acceptance', to: 'in_progress', stage: 'round_plus_one', condition: 'gate_reject' }),
+  Object.freeze({ event: 'issue.blocked', from: 'in_progress', to: 'blocked', stage: 'escalate', condition: 'rounds_or_timeout' }),
+  Object.freeze({ event: 'issue.submitted', from: 'in_progress', to: 'awaiting_acceptance', stage: 'last_stage_submit' }),
+])
+
+/**
+ * One project's model definition: the built-in machine, plus the project's
+ * stages when `.baton/stages.json` defines some (then `source: 'project'`).
  *
- * @param options - `workspace` key (kept for the future override) and `now`.
+ * @param options - `workspace` key, `now`, and the project's validated `stages`.
  * @returns the payload the `flows` Remote method returns.
  */
-export function buildFlows({ workspace = '', now = Date.now() } = {}) {
+export function buildFlows({ workspace = '', now = Date.now(), stages } = {}) {
+  const staged = Array.isArray(stages) && stages.length > 0
   return {
     version: FLOW_VERSION,
-    source: 'builtin',
+    source: staged ? 'project' : 'builtin',
+    ...(staged ? { stages: stages.map(stage => ({ ...stage, criteria: [...(stage.criteria ?? [])] })), stageFlow: STAGE_FLOW } : {}),
     workspace,
     at: now,
     counts: {

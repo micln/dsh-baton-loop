@@ -26,8 +26,9 @@ import { clip, progressPatch, readProgress, PROGRESS_REJECTION_LIMIT } from './p
  * @param {(cwd: string) => object} deps.describeWorkspace which project a directory belongs to.
  * @param {() => object} deps.internal the plugin's own api (resolved lazily: it is built after this).
  * @param {(issue: object, key: string) => unknown} [deps.knob] one setting for one requirement (project layer first).
+ * @param {{gated: Function, decide: Function}} [deps.stageGate] stage gates (stages.js): a verdict on a requirement waiting at one goes there.
  */
-export function createCommands({ runtime, config, emit, commandKey, getRole, listRoles, listPresets, bindRole, resolveWorkspace, describeWorkspace, internal, knob = (_issue, key) => config[key] }) {
+export function createCommands({ runtime, config, emit, commandKey, getRole, listRoles, listPresets, bindRole, resolveWorkspace, describeWorkspace, internal, knob = (_issue, key) => config[key], stageGate }) {
   /**
    * A human restarting work (assign / unblock) hands out a fresh autonomous wake
    * budget. Without this a requirement that once spent `perIssueWakeBudget` can
@@ -162,6 +163,8 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
       const issue = runtime.store.get('issues', issueId)?.issue
       if (issue === undefined) throw new Error(`no such requirement: ${issueId}`)
       if (verdict !== 'accept' && verdict !== 'reject') throw new Error('verdict must be accept or reject')
+      // Waiting at a stage gate, not for final acceptance: accept advances the stage.
+      if (stageGate?.gated(issue)) return stageGate.decide({ issue, verdict, by, bySessionId, note })
       // A session cannot sign off its own work. Both identities matter: the
       // session the requirement ran in, and the session that submitted it (a
       // follower may submit from another session). Both checks run before the

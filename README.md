@@ -143,6 +143,20 @@ Each `notify.outbound` entry is `{ url, secret?, events?, format? }`. Without `e
 
 `wb_issue_block` takes `needs: 'agent'` for a block the agent resolves itself (waiting for a subtask) — no notification; the default `human` notifies. Automatic stops (relive or wake budget spent, failed starts, failed subtasks) count as `human`. Details: [docs/REVIEW-NOTIFY.md](docs/REVIEW-NOTIFY.md).
 
+## Multi-stage requirements (optional, per project)
+
+Without `.baton/stages.json` nothing changes. With it, a project splits every requirement into stages, e.g. review → design → dev → QA:
+
+```json
+{ "version": 1, "stages": [
+  { "id": "review", "label": "Requirement review", "gate": "reviewer", "reviewer": "verifier", "maxRounds": 3 },
+  { "id": "design", "label": "Technical design", "gate": "human", "maxRounds": 2, "timeoutMs": 86400000 },
+  { "id": "dev", "label": "Development", "bot": "coder", "maxRounds": 5, "criteria": [{ "text": "tests pass", "command": "npm test" }] }
+] }
+```
+
+A requirement enters the first stage when it starts (the dev/test `phase` is then unused). The agent finishes a stage with `wb_stage_advance({ issueId, output, evidence? })`: stage criteria are checked then, and the output is handed to every later stage. Gate `none` moves on at once; `reviewer` opens a fresh reviewer session (the auto-review path) whose accept moves on and whose reject keeps the stage and costs a round; `human` waits in awaiting acceptance until someone accepts or rejects it in the panel. A next stage with another `bot` goes back to the queue, which opens that bot's session with the stage brief and the upstream outputs; the previous session retires. The last stage finishes with `wb_issue_submit` (requirement criteria plus the last stage's criteria) and the normal acceptance follows. Going past `maxRounds` (gate rejections, automatic continuations) or staying longer than `timeoutMs` blocks the requirement for a human (notified as usual; quiet hours neither count nor escalate). An invalid file is reported and the project runs without stages. Details: [`docs/STAGES.md`](docs/STAGES.md).
+
 ## CI / PR linking and the CI gate (optional gate)
 
 GitHub (`pull_request`, `check_suite`, `check_run`, `workflow_run`, `status`) and generic CI deliveries (`{ "kind": "ci", "conclusion": "failure", "branch": "…", "sha": "…", "url": "…", "name": "…" }` or `{ "kind": "pr", "url": "…", "state": "merged" }`) arriving at the HTTP ingress are linked to a requirement by, in order: an explicit `issueId`, a branch named `baton/<issueId>`, a branch / commit / PR already linked to one requirement, or the requirement id written in the PR title, body or branch. Unmatched deliveries only leave a diagnostic. The requirement records `links.prs` and a per-commit `ci` roll-up (any failure fails, all success passes); the state never changes. The first failure of a commit while the requirement is in progress or awaiting acceptance wakes the follow-up session once, naming the failing check and its link; success never wakes. `wb_issue_link` lets an agent register the PR it opened. With `requireCiPass: true` (project or global, off by default, not in the panel yet) submitting and accepting need a green latest CI result; the panel's override still passes. `issue.ci` (failures) and `issue.pr_merged` are subscribable notices. Webhook events to tick, payload shapes and gate wording: [`docs/CI-LINK.md`](docs/CI-LINK.md).
