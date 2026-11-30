@@ -91,8 +91,9 @@ function eventRow(entry, decision, roleOf) {
  * @param {(cwd: string) => object} deps.describeWorkspace which project a directory belongs to.
  * @param {(sessionId: string) => (string|null)} deps.roleOf role bound to a session.
  * @param {(issueId: string) => (object|null)} [deps.startStatus] failed-start state for one requirement.
+ * @param {(workspace: string) => (Array|null)} [deps.stagesForWorkspace] a project's stage definitions (stages.js).
  */
-export function createQueries({ ctx, runtime, refreshProjects, listRegistryWorkspaces, describeWorkspace, roleOf, startStatus }) {
+export function createQueries({ ctx, runtime, refreshProjects, listRegistryWorkspaces, describeWorkspace, roleOf, startStatus, stagesForWorkspace }) {
   const methods = {
     listIssues({ state, label, limit, workspace } = {}) {
       refreshProjects()
@@ -217,11 +218,14 @@ export function createQueries({ ctx, runtime, refreshProjects, listRegistryWorks
     /**
      * The state and event model definitions. This is not a look at the event log
      * or at project counts: it returns the designed states, events, triggers,
-     * consumers and transitions. `workspace` stays on the call so a future
-     * per-project override can merge its model here.
+     * consumers and transitions. A project with `.baton/stages.json` adds its
+     * stages and reports `source: 'project'`; the definition file is read, the
+     * event log never is.
      */
     flows({ workspace } = {}) {
-      return buildFlows({ workspace: typeof workspace === 'string' ? workspace : '' })
+      const key = typeof workspace === 'string' ? workspace : ''
+      const stages = typeof stagesForWorkspace === 'function' ? stagesForWorkspace(key) : null
+      return buildFlows({ workspace: key, ...(stages === null ? {} : { stages }) })
     },
     /** Live agents (one per running session), with the project and team each belongs to. */
     agents() {

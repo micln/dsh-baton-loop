@@ -29,6 +29,8 @@ const leadSettled = (issue, sessionId) => issue.leadSessionId === sessionId && S
 /** A reviewer session (auto-review.js) ends once it gave its verdict. */
 const reviewerDone = (issue, sessionId) => issue.reviewRequest?.sessionId === sessionId
 
+/** A previous stage's session ends once the requirement moved to another session. */
+const handedOff = (issue, sessionId) => issue.leadSessionId !== sessionId
 /** Unref'd sleep: a pending retirement must never hold the process open. */
 function sleep(ms) {
   return new Promise(resolve => {
@@ -104,10 +106,14 @@ export function createRetirement({ readIssue, onRetire = () => {}, onError = () 
       if (typeof issueId !== 'string') return
       // A reviewer bot's verdict (pre-review, accept or reject) ends the review
       // session it was opened for; the follower is handled below as before.
-      if (type === 'issue.machine_reviewed' || type === 'issue.reviewed') {
+      if (type === 'issue.machine_reviewed' || type === 'issue.reviewed' || type === 'issue.stage_advanced' || type === 'issue.stage_rejected') {
         const reviewer = readIssue(issueId)?.reviewRequest?.sessionId
         if (typeof reviewer === 'string' && reviewer === event.payload?.bySessionId) request(reviewer, issueId, reviewerDone)
       }
+      // A stage handoff (stages.js): the next bot gets its own session, the
+      // previous stage's session ends once the requirement no longer points at it.
+      const previous = event.payload?.previousSessionId
+      if (type === 'issue.stage_advanced' && event.payload?.handoff === true && typeof previous === 'string' && previous !== '') request(previous, issueId, handedOff)
       const settles = type === 'issue.submitted' || type === 'issue.closed'
         || (type === 'issue.reviewed' && event.payload?.verdict === 'accept')
       if (!settles) return

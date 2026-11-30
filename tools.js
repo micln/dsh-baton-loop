@@ -13,6 +13,7 @@ import { randomUUID } from 'node:crypto'
 import { acceptanceGaps, parseCriteria, parseEvidence } from './issue.js'
 import { readProgress } from './progress.js'
 import { progressTool } from './tools-progress.js'
+import { stageSubmitGaps, stageTool } from './tools-stages.js'
 
 /** Permissive output schema: the tool runtime validates values as lossless JSON. */
 const ANY_OBJECT = Object.freeze({ type: 'object', additionalProperties: true })
@@ -206,7 +207,7 @@ export function registerTools(ctx, api) {
       // behind. The reviewer would otherwise see a gate that was never checked.
       const issue = api.getIssue(issueId)
       const evidence = parseEvidence(args.evidence)
-      const gaps = acceptanceGaps(issue?.criteria ?? [], evidence)
+      const gaps = [...acceptanceGaps(issue?.criteria ?? [], evidence), ...stageSubmitGaps(api, issue, args.evidence)]
       if (gaps.length > 0) throw new Error(`cannot submit: ${gaps.join('; ')}`)
       const event = await api.emit({
         source: 'tool',
@@ -662,6 +663,7 @@ export function registerTools(ctx, api) {
   ))
 
   register(progressTool(api, actorOf))
+  register(stageTool(api, actorOf))
 
   return registered
 }

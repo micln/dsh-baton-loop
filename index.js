@@ -41,6 +41,7 @@ import { DEFAULTS, normalizeConfig } from './plugin-config.js'
 import { restartHost } from './restart.js'
 import { createRetirement } from './session-retire.js'
 import { createWorktrees } from './worktree.js'
+import { createStages } from './stages.js'
 import { appendFileSync } from 'node:fs'
 import { loadWorkbenchService } from './service.js'
 import { registerTools } from './tools.js'
@@ -213,7 +214,7 @@ export function apply(ctx, rawConfig, testBackend) {
       if (!runtime.disposed && runtime.suppressPromotions === 0) {
         await pumpAssignments()
         if (!runtime.disposed) await pumpQueues(attempted)
-        if (!runtime.disposed) await reconcileStalledIssues()
+        if (!runtime.disposed) { await reconcileStalledIssues(); await stages.sweep() }
         if (!runtime.disposed) await reconcileStalledTasks()
       }
       if (runtime.disposed || !hasUnprocessedEvents()) return
@@ -331,7 +332,7 @@ export function apply(ctx, rawConfig, testBackend) {
     if (event.type === 'issue.started' && (issue?.state !== 'in_progress' || issue.leadSessionId !== event.payload?.sessionId || !isLocalOrigin(issue.sessionOrigin))) return 'done'
     if (event.type === 'task.dispatched' && (!task || task.state !== 'queued' || task.issueId !== event.payload?.issueId || task.mode !== event.payload?.mode || task.sessionId !== event.payload?.sessionId || task.prompt !== event.payload?.prompt)) return 'done'
     if (event.type === 'issue.recovery' && (issue?.state !== 'in_progress' || issue.leadSessionId !== event.payload?.sessionId)) return 'done'
-    if (event.type === 'issue.review_requested' && !reviewStillWanted(issue, event)) return 'done'
+    if ((event.type === 'issue.review_requested' && !reviewStillWanted(issue, event)) || stages.stale(event, issue)) return 'done'
     const decision = decide(event, {
       rules: loadRules(),
       tasks: id => (id === undefined ? undefined : runtime.store.get('tasks', id)?.task),
@@ -441,12 +442,14 @@ export function apply(ctx, rawConfig, testBackend) {
     return runtime.workspaceRegistry
   }
 
+  // Per-project multi-stage requirements (.baton/stages.json): stages.js, docs/STAGES.md.
+  const stages = runtime.stages = createStages({ runtime, trace, emit, knob, getRole, bindRole, projectAvailable, refreshProjects, quietRanges, internal: () => internalApi })
   const { pumpAssignments, pumpQueues, startStatus } = createQueue({
     runtime, config, trace, emit, commandKey, localSessionOrigin, refreshProjects, projectAvailable, knob,
-    autoAssignTarget, getRole, bindRole, applyRolePolicy, createAgent, prepareWorktree: worktrees.prepare,
+    autoAssignTarget, getRole, bindRole, applyRolePolicy, createAgent, prepareWorktree: worktrees.prepare, stageStart: stages.startPayload,
   })
   const { wakePending, reconcileStalledIssues, reconcileStalledTasks } = createLiveness({
-    ctx, runtime, config, trace, emit, commandKey, isLocalOrigin, refreshProjects, projectAvailable, knob, reuseAgent, applyRolePolicy, quietRanges,
+    ctx, runtime, config, trace, emit, commandKey, isLocalOrigin, refreshProjects, projectAvailable, knob, reuseAgent, applyRolePolicy, quietRanges, beforeRecovery: stages.beforeRecovery,
   })
   const { wake } = createWake({
     ctx, runtime, config, retirement, refreshProjects, projectAvailable, isLocalOrigin,
@@ -457,7 +460,7 @@ export function apply(ctx, rawConfig, testBackend) {
   const notify = runtime.notify = createNotify({ runtime, config, trace })
   const autoReview = runtime.autoReview = createAutoReview({ ctx, runtime, trace, emit, knob, getRole, bindRole, agentOptionsFor })
 
-  const queries = createQueries({ ctx, runtime, refreshProjects, listRegistryWorkspaces, describeWorkspace, roleOf, startStatus })
+  const queries = createQueries({ ctx, runtime, refreshProjects, listRegistryWorkspaces, describeWorkspace, roleOf, startStatus, stagesForWorkspace: stages.stagesForWorkspace })
   const settingsApi = createSettingsApi({
     ctx, runtime, config, trace, schedulePump, pumpNow: () => api.pumpNow(),
     refreshProjects, refreshProjectSettings, settingsWorkspace, projectDirectoryExists, prepareProjectWrite,
@@ -487,7 +490,7 @@ export function apply(ctx, rawConfig, testBackend) {
 
   const commands = createCommands({
     runtime, config, emit, commandKey, getRole, listRoles, listPresets: hostPresetIds, bindRole,
-    resolveWorkspace, describeWorkspace, internal: () => internalApi, knob,
+    resolveWorkspace, describeWorkspace, internal: () => internalApi, knob, stageGate: stages,
   })
 
   const api = {
@@ -559,6 +562,7 @@ export function apply(ctx, rawConfig, testBackend) {
     saveSettings: settingsApi.saveSettings,
     ...queries,
     ...commands,
+    ...stages.api,
     describeWorkspace,
     describeWorkspaceById,
     status() {
