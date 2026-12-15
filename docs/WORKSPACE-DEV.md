@@ -233,10 +233,14 @@ git tag vX.Y.Z && git push origin vX.Y.Z
 4. **契约双写**：host 的 wire/descriptor 与 `client.js` 里的镜像手工同步，改一边必须改另一边（`dsh-mcp-autoload` 有 `wire.test.js` 钉死；`dsh-quick-reply` 目前只能人工核对）。
 5. **发布白名单**：新增运行时文件 → 立刻加进 `files` → `npm pack --dry-run` 核对。
 6. **凭据**：不本地 `npm publish`，不做需要 OTP 的 registry 写操作。
-7. **DSH 版本范围统一为 `>=0.2.0 <0.4.0`**（`engines.dsh` 与 peer 都用它）：上限 = 当前官方稳定版次版本 + 2，当前 0.2.x 即 `<0.4.0`；升级 DSH 后若插件不兼容，再收窄或放开。**peerDependencies 只声明真正用到的宿主包**，用户安装报 `ERESOLVE` 通常是 peer 范围与宿主版本不匹配。
+7. **DSH 版本范围**：上限 = 当前官方稳定版次版本 + 2（当前 0.3.x 即 `<0.4.0`）；升级 DSH 后若插件不兼容，再收窄或放开。`engines.dsh` 与 `peerDependencies` 由**两套规则**判定，照抄同一个范围会踩坑：
+   - `engines.dsh`：DSH 用 `includePrerelease: true` 判定（宿主 `@deepseek-ai/dsh-app-boot` 的 `satisfies()`），简单上限就能覆盖 `0.3.0-rc.2`。
+   - `peerDependencies`：npm 按**严格**预发布规则判定，同样的范围对 `0.3.0-rc.2` 判 `false`，安装报 `ERESOLVE`；必须在匹配的元组上带显式预发布分支。
    ```jsonc
-   "@deepseek-ai/dsh-mcp-client": ">=0.2.0 <0.4.0"
+   "engines": { "dsh": ">=0.2.1-0 <0.4.0" }                                // DSH 规则
+   "@deepseek-ai/dsh-mcp-client": ">=0.2.1-0 <0.3.0 || >=0.3.0-0 <0.4.0"   // npm 规则
    ```
+   已知取舍：`includePrerelease` 下 `<0.4.0` 也会接受 `0.4.0-rc.N`，需要严格排除 0.4.x 预发布时写 `<0.4.0-0`。**peerDependencies 只声明真正用到的宿主包**，用户安装报 `ERESOLVE` 通常是 peer 范围与宿主版本不匹配。
 
    **反例：纯 client 插件不要声明 `peerDependencies`。** client 半只能 `require` 宿主冻结模块表里的包（`react` / `react-dom` / `@deepseek-ai/dsh-client-ui-primitives`），这些包由宿主在浏览器里提供、**不在 profile 的 `node_modules` 里**，不是 npm 依赖；声明了只会让 npm 去 registry 解析并可能报 `ERESOLVE`。只有 host 半真正 `require` 的官方包才进 `peerDependencies`。见 §8。
 8. **写用户文件必须可恢复**：加锁 → 备份 → 原子替换 → 写后校验；任何失败路径都不允许留下「文件声称的状态 ≠ 会话实际能做到的状态」。
@@ -287,6 +291,7 @@ git tag vX.Y.Z && git push origin vX.Y.Z
 | 2026-11-22 | 无头浏览器里探针看到「滚动按钮不消失 / 点了没滚动」，像是产品 bug | 后台标签的 `requestAnimationFrame` 被节流，靠 rAF 合帧的自测测量不跑；探针读到的是上一帧。**先 `Page.bringToFront`，再轮询到 DOM 连续两次不变才判定**，不要固定 sleep 后直接读（本次因此误判过两轮） | `dsh-workbench/client.js` 的 `DetailScroll`（rAF 合帧 `measure`）；2026-11-22 无头 Chrome 实测：固定 400ms sleep 读到旧状态，`bringToFront` + 稳定轮询后结果与预期一致 |
 | 2026-11-22 | 「人工解除受阻后重置预算」总是失效：单测里一直是旧预算 | 同一毫秒内的两次写入，`updatedAt` 与 `at` **相等**；用 `updatedAt > at` 判「之后」永远为假。时间戳比较要按「不早于」写 `>=`（或给 `at` 减 1），并且必须在固定时钟下写回归测试而不是靠真实 `Date.now()` 的抖动 | `dsh-workbench/liveness.js` 的 `issue.updatedAt >= (stored.at ?? 0)`；`plugin-recovery.test.js`「unblocking a requirement that spent its relive budget gives it a fresh budget」先红后绿 |
 | 2026-11-22 | 点「结束需求」后列表行、状态胶囊、chip 都不变，手动刷新才消失（同一刻 `getIssue`/磁盘已是 closed） | Remote 方法返回的**对象里**不许放未 await 的 Promise：网关只解顶层，内层 Promise 被序列化成 `{}` 并立刻回包，真正的 emit/落盘/`refreshProjects()` 在响应之后才跑，面板紧接着的重扫只能读到旧快照。写成 `async` + `await`，照 `unblockIssue` 的形状 | `dsh-workbench/service.js` 的 `closeIssue`（全文件唯一漏 await 的方法，响应比自己的落盘早约 109ms、value 为 `{issue:{}}`）；`service.test.js`「closeIssue answers only after the close has been written」先红后绿 |
+| 2026-12-15 | DSH 升到 0.3.0-rc.2 后自查插件兼容性，`engines.dsh` 与 peer 写的是同一个范围，却一个放行一个会在安装时报 `ERESOLVE` | `engines.dsh` 与 `peerDependencies` **两套判定规则**：DSH 判 engines 带 `includePrerelease`，npm 判 peer 严格；peer 必须带显式预发布分支（`... \|\| >=0.3.0-0 <0.4.0`），否则 `0.3.0-rc.N` 宿主装不上 | semver 7.8.6 实测：`>=0.2.1-0 <0.4.0` 对 `0.3.0-rc.2` 在 DSH 规则 `true` / npm 规则 `false`；`dsh-mcp-autoload` 0.6.2 改后两者皆 `true`；宿主源码 `@deepseek-ai/dsh-app-boot/lib/index.js` 的 `satisfies()` |
 
 ### 插件按钮缺失：排查教训（2026-10-31）
 
