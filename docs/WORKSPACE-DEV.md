@@ -243,7 +243,7 @@ git tag vX.Y.Z && git push origin vX.Y.Z
    已知取舍：`includePrerelease` 下 `<0.4.0` 也会接受 `0.4.0-rc.N`，需要严格排除 0.4.x 预发布时写 `<0.4.0-0`。**peerDependencies 只声明真正用到的宿主包**，用户安装报 `ERESOLVE` 通常是 peer 范围与宿主版本不匹配。
 
    **反例：纯 client 插件不要声明 `peerDependencies`。** client 半只能 `require` 宿主冻结模块表里的包（`react` / `react-dom` / `@deepseek-ai/dsh-client-ui-primitives`），这些包由宿主在浏览器里提供、**不在 profile 的 `node_modules` 里**，不是 npm 依赖；声明了只会让 npm 去 registry 解析并可能报 `ERESOLVE`。只有 host 半真正 `require` 的官方包才进 `peerDependencies`。见 §8。
-8. **写用户文件必须可恢复**：加锁 → 备份 → 原子替换 → 写后校验；任何失败路径都不允许留下「文件声称的状态 ≠ 会话实际能做到的状态」。
+8. **写用户文件必须可恢复**：加锁 → 备份 → 原子替换 → 写后校验；任何失败路径都不允许留下「文件声称的状态 ≠ 会话实际能做到的状态」。**例外**：`dsh-mcp-autoload` 的启停面板按用户要求**不写备份副本**（开关本身可逆），只保留加锁 + 原子替换 + 写后校验；其余插件仍要备份。
 9. **代码风格**：全 ESM、**无构建步骤**（源码即发布产物）、2 空格缩进、单引号。
 10. **改行为必须同步改文档**：README 的**两个语言版本**（§2.8）、该插件 `AGENTS.md`（结构/命令/硬约束）、本文件坑库。
 11. **不编造**：API、命令、验证结果都标明是否实测；不确定就说不确定。
@@ -293,6 +293,7 @@ git tag vX.Y.Z && git push origin vX.Y.Z
 | 2026-11-22 | 点「结束需求」后列表行、状态胶囊、chip 都不变，手动刷新才消失（同一刻 `getIssue`/磁盘已是 closed） | Remote 方法返回的**对象里**不许放未 await 的 Promise：网关只解顶层，内层 Promise 被序列化成 `{}` 并立刻回包，真正的 emit/落盘/`refreshProjects()` 在响应之后才跑，面板紧接着的重扫只能读到旧快照。写成 `async` + `await`，照 `unblockIssue` 的形状 | `dsh-workbench/service.js` 的 `closeIssue`（全文件唯一漏 await 的方法，响应比自己的落盘早约 109ms、value 为 `{issue:{}}`）；`service.test.js`「closeIssue answers only after the close has been written」先红后绿 |
 | 2026-12-15 | DSH 升到 0.3.0-rc.2 后自查插件兼容性，`engines.dsh` 与 peer 写的是同一个范围，却一个放行一个会在安装时报 `ERESOLVE` | `engines.dsh` 与 `peerDependencies` **两套判定规则**：DSH 判 engines 带 `includePrerelease`，npm 判 peer 严格；peer 必须带显式预发布分支（`... \|\| >=0.3.0-0 <0.4.0`），否则 `0.3.0-rc.N` 宿主装不上 | semver 7.8.6 实测：`>=0.2.1-0 <0.4.0` 对 `0.3.0-rc.2` 在 DSH 规则 `true` / npm 规则 `false`；`dsh-mcp-autoload` 0.6.2 改后两者皆 `true`；宿主源码 `@deepseek-ai/dsh-app-boot/lib/index.js` 的 `satisfies()` |
 | 2026-12-16 | `dsh-mcp-autoload` 0.6.2 在 DSH 0.3.0-rc.2 上打开面板即报「加载 MCP 清单失败: gateway/internal: ctx.tools?.schemas is not a function」，server 一行都列不出来 | 0.3 把 `ctx.tools.schemas(scope)` 换成了 `ctx.tools.getAll(scope)`（返回整份 `ToolDefinition`，`name`/`description`/`parameters` 仍在）。读工具清单的 host 代码要**两代 API 兼容**（`typeof tools.schemas === 'function'` 优先，再退 `getAll`），并 try/catch 降级成「只有 server、没有工具」，别让一次读表失败把整块清单干掉 | 0.3.0-rc.2 asar 内 `@deepseek-ai/dsh-tools/src/index.ts:387` 的 `getAll(scope)`、`src/registry.ts` 的 `ToolRegistry`；0.2.2-rc.3 只有 `schemas()`（`packages/core/tools/src/index.ts:316`）。隔离 `DSH_HOME` + `dsh --profile web` 实测：旧代码报上述错，新代码列出 `time`（项目级 3 工具）与三个用户级 server，「已连接 4/4」，禁用/启用往返后 manifest 与工具同步 |
+| 2026-12-16 | `dsh-mcp-autoload` 的启停会在 `.agents/mcp.json` 旁堆 `.bak-<时间戳>-<uuid>`，用户明确说不要备份 | 面板开关**不再写备份副本**：加锁 + 同级 temp + 原子 rename + 写后校验足够（读者看不到半截文件，开关本身可逆）。同理不要顺手清理目录里的 `.bak-*`——那是用户文件。删备份逻辑时要把 `setEnabled` 结果里的 `backupPath`、`wire.js`/`client.js` 的镜像 schema、locale 文案、测试一起删干净，否则 wire 契约漂移 | `wire.test.js` 对两侧 descriptor 做 `deepEqual` 会立刻报错；`manifest.test.js` 改成断言「一次开关只产生 manifest 一个文件、用户自建的 `mcp.json.bak-*` 原样保留」，23 用例全绿 |
 
 ### 插件按钮缺失：排查教训（2026-10-31）
 
