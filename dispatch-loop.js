@@ -17,6 +17,13 @@ const SUBSCRIPTION_PROJECTION = 'projection'
 const SUBSCRIPTION_DISPATCH = 'dispatch'
 
 /**
+ * Local producers whose events may carry a human actor. External ingress fixes
+ * its source to `github`/`generic` (or something unknown), so a payload that
+ * merely says `by: 'human'` can never claim the budget exemption.
+ */
+const HUMAN_WAKE_SOURCES = new Set(['comment', 'workbench', 'panel', 'tool', 'dispatch'])
+
+/**
  * @param {object} deps
  * @param {object} deps.runtime plugin runtime.
  * @param {object} deps.config normalized config.
@@ -56,8 +63,13 @@ export function createDispatchLoop({
   let failurePending = false
   /** Ask for one more pump when the current one is already on its way out. */
   let pumpAgain = false
+  /** Set by cancelWaiters() during teardown so no drain waits on a hung wake. */
+  let cancelled = false
+  let resolveCancelSignal
+  const cancelSignal = new Promise(resolve => { resolveCancelSignal = resolve })
 
   function humanWakeOf(event) {
+    if (!HUMAN_WAKE_SOURCES.has(event.source)) return false
     const externalWake = typeof event.payload?.bySessionId === 'string' && event.payload.bySessionId.startsWith('external:')
     return !externalWake && (event.payload?.by === 'human'
       || event.payload?.bySessionId === 'human'
@@ -83,8 +95,28 @@ export function createDispatchLoop({
 
   /** Resolve once at least one wake slot is free (or the plugin is disposed). */
   function waitForSlot() {
-    if (runtime.disposed || runtime.activeWakes < config.maxConcurrentWakes) return Promise.resolve()
+    if (cancelled || runtime.disposed || runtime.activeWakes < config.maxConcurrentWakes) return Promise.resolve()
     return new Promise(resolve => { slotWaiters.push(resolve) })
+  }
+
+  /**
+   * Release every pump waiting for a wake slot and stop waiting on hung settle
+   * flushes. Called from stop() before teardown drains the pump.
+   */
+  function cancelWaiters() {
+    if (cancelled) return
+    cancelled = true
+    const waiters = slotWaiters
+    slotWaiters = []
+    for (const resolve of waiters) resolve()
+    resolveCancelSignal()
+  }
+
+  /** Wait for active settles, but never block teardown after cancellation. */
+  async function settleInflight() {
+    while (inflight.size > 0 && !cancelled && !runtime.disposed) {
+      await Promise.race([Promise.allSettled([...inflight]), cancelSignal])
+    }
   }
 
   /** Coalesce pump requests: one microtask per burst, but never lose a request. */
@@ -424,24 +456,24 @@ export function createDispatchLoop({
         schedulePump()
         const inFlightPump = runtime.pumpPromise
         if (inFlightPump === undefined) {
-          if (inflight.size > 0) { await Promise.allSettled([...inflight]); continue }
+          if (inflight.size > 0) { await settleInflight(); continue }
           break
         }
         await inFlightPump
-        if (inflight.size > 0) await Promise.allSettled([...inflight])
+        if (inflight.size > 0) await settleInflight()
       }
       // Beyond the fixed idle passes, wait for any remaining wake settles and
       // events they might have unblocked, but only while there is real work.
       for (let guard = 0; guard < 80; guard += 1) {
         if (runtime.disposed || runtime.timer !== undefined) break
         if (runtime.pumpPromise !== undefined) { await runtime.pumpPromise; continue }
-        if (inflight.size > 0) { await Promise.allSettled([...inflight]); continue }
+        if (inflight.size > 0) { await settleInflight(); continue }
         if (!hasUnprocessedEvents()) break
         schedulePump()
       }
-      // Whatever path left the loop, an in-flight wake is never abandoned by a
-      // drain: its event must be acked or failed before `pumpNow` returns.
-      if (inflight.size > 0) await Promise.allSettled([...inflight])
+      // A normal drain waits every in-flight wake before returning; teardown
+      // cancellation stops this wait so a hung settle flush cannot wedge stop.
+      await settleInflight()
       if (!quiet && !runtime.disposed && runtime.timer === undefined && !hasUnprocessedEvents()) await pumpQueues()
       const flushed = await runtime.store.flush()
       trace(`flush ok=${flushed} err=${runtime.store.lastWriteError?.message ?? 'none'}`)
@@ -452,7 +484,7 @@ export function createDispatchLoop({
 
   /** Wait until no wake settle is running; used by plugin teardown. */
   async function whenIdle() {
-    while (inflight.size > 0) await Promise.allSettled([...inflight])
+    await settleInflight()
   }
 
   return {
@@ -462,5 +494,6 @@ export function createDispatchLoop({
     dispatch,
     hasUnprocessedEvents,
     whenIdle,
+    cancelWaiters,
   }
 }

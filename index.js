@@ -398,6 +398,7 @@ export function apply(ctx, rawConfig, testBackend) {
 
   function stop() {
     runtime.disposed = true
+    pumpLoop?.cancelWaiters?.()
     runtime.status.ready = false
     if (runtime.timer !== undefined) clearTimeout(runtime.timer)
     if (runtime.sweep !== undefined) clearInterval(runtime.sweep)

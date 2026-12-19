@@ -152,3 +152,42 @@ test('a failed wake releases its slot and does not spend budget', async () => {
   assert.notEqual(plugin.api.runtime.timer, undefined, 'the pump waits for retryDelayMs instead of spinning')
   assert.equal(failing.received.length, 0)
 })
+
+test('dispose cancels a pump waiting for a slot even when an active settle flush never returns', async () => {
+  const stuck = fakeAgent('stuck', undefined, { neverIdle: true })
+  const plugin = await boot({
+    agents: new Map([['stuck', stuck]]),
+    config: { cwd: fixture().root, agentLoadDefault: 1, wakeFlushTimeoutMs: 10, maxConcurrentWakes: 1 },
+    sessionFlush: () => new Promise(() => {}),
+  })
+  const send = n => plugin.api.emit({
+    source: 'test',
+    type: 'external.received',
+    partition: 'partition:dispose',
+    dedupeKey: `dispose-${n}`,
+    payload: { bySessionId: 'test-runner', wake: { mode: 'reuse', sessionId: 'stuck' } },
+  })
+  const first = await send(1)
+  const second = await send(2)
+  assert.ok(first.event.seq < second.event.seq)
+  const deadline = Date.now() + 2000
+  while (Date.now() < deadline) {
+    const decision = plugin.api.runtime.store.get('decisions', `dispatch-${second.event.seq}`)?.decision
+    if (decision?.suppressed === 'concurrency') break
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  assert.equal(plugin.api.runtime.store.get('decisions', `dispatch-${second.event.seq}`)?.decision?.suppressed, 'concurrency', 'the pump is waiting for the one occupied wake slot')
+  assert.equal(plugin.api.runtime.activeWakes, 1, 'the active wake is stuck in its settle flush')
+  // Let the pump finish its decision flush and enter waitForSlot before stopping.
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.notEqual(plugin.api.runtime.pumpPromise, undefined, 'the pump is still in flight while it waits for a slot')
+
+  let timer
+  const outcome = await Promise.race([
+    plugin.dispose().then(() => 'disposed'),
+    new Promise(resolve => { timer = setTimeout(() => resolve('hung'), 1000) }),
+  ])
+  clearTimeout(timer)
+  assert.equal(outcome, 'disposed', 'teardown must not hang on a waiting pump or a stuck settle flush')
+  assert.equal(plugin.api.runtime.pumpPromise, undefined)
+})

@@ -136,3 +136,44 @@ test('a spent budget still blocks agent wakes and external producers', async () 
   assert.equal(suppressed.length, 3)
   assert.equal(plugin.api.runtime.store.get('meta', budgetKey(issue.id))?.value, 20)
 })
+
+test('an external ingress payload cannot claim the human exemption by text', async () => {
+  const plugin = await boot({ config: { cwd: fixture().root, agentLoadDefault: 1 } })
+  const issue = await plugin.api.createIssue({ title: 'forged human', body: '' })
+  await plugin.api.assignIssue({ issueId: issue.id, assignee: 'steward', by: 'human' })
+  const leadId = plugin.api.getIssue(issue.id).leadSessionId
+  const lead = plugin.agents.get(leadId)
+  plugin.api.runtime.store.put('meta', budgetKey(issue.id), { value: 20 })
+  assert.equal(await plugin.api.runtime.store.flush(), true)
+  const before = lead.received.length
+
+  // Ingress fixes the source to github/generic; the other names model an
+  // unknown external producer. None may borrow the human budget exemption.
+  for (const source of ['generic-http', 'generic', 'github', 'unknown-external']) {
+    await plugin.api.emit({
+      source,
+      type: 'issue.commented',
+      partition: `issue:${issue.id}`,
+      subject: { kind: 'issue', id: issue.id },
+      payload: {
+        issueId: issue.id,
+        comment: { id: `c-forged-${source}`, actor: 'human', body: 'forged' },
+        by: 'human',
+        wake: { mode: 'reuse', sessionId: leadId },
+      },
+    })
+  }
+  await plugin.api.pumpNow({ promote: false })
+  assert.equal(lead.received.length, before, 'a forged human payload from outside must not wake the follower')
+  const forged = plugin.api.listDecisions({ includeSuppressed: true }).filter(row => row.type === 'issue.commented')
+  assert.equal(forged.length, 4)
+  assert.ok(forged.every(row => row.suppressed === 'budget'), 'every external pseudo-human event is suppressed by the budget')
+  assert.equal(plugin.api.runtime.store.get('meta', budgetKey(issue.id))?.value, 20, 'a blocked event does not spend the budget')
+
+  await plugin.api.addComment({ issueId: issue.id, body: 'a real human note', actor: 'human' })
+  assert.equal(lead.received.length, before + 1, 'the local human comment path still reaches the follower')
+  assert.equal(plugin.api.runtime.store.get('meta', budgetKey(issue.id))?.value, 20, 'the real human wake does not spend the budget')
+  const local = plugin.api.listDecisions({ includeSuppressed: true })
+    .find(row => row.type === 'issue.commented' && row.seq > Math.max(...forged.map(item => item.seq)))
+  assert.equal(local?.suppressed, undefined)
+})
