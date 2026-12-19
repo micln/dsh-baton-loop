@@ -218,7 +218,13 @@ export function createWorktrees({
   }
 
   async function prepare(issue) {
-    if (knob(issue, 'worktreeMode') !== 'per-issue') return undefined
+    // The requirement's own choice wins over the project/global default. It is
+    // only recorded when the human/caller picked explicitly; without it the
+    // historical `worktreeMode: 'per-issue'` behaviour is unchanged.
+    const wanted = typeof issue?.useWorktree === 'boolean'
+      ? issue.useWorktree
+      : knob(issue, 'worktreeMode') === 'per-issue'
+    if (!wanted) return undefined
     const result = await ensureWorktree({
       exec: run, workspace: issue.workspacePath, issueId: issue.id, base: config.worktreeBase, timeoutMs: timeoutMs(),
     })

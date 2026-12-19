@@ -16,6 +16,24 @@
 
 **UI（2026-11-30 接入）**：设置页是下拉（关闭 / 每需求），带中英文标签与说明；选项来自 `settings()` RPC 字段上的 `options`，旧宿主不带时退回文本框。
 
+## 逐需求开关（2026-12-19）
+
+新建需求抽屉在工作区选择下多一个「创建 worktree」复选框，默认值取所选工作区当前生效的 `worktreeMode`（项目层覆盖全局）。勾选 / 取消会覆盖这一条需求的默认行为：
+
+- 勾选：`issue.created` 带 `useWorktree: true`，`foldIssue` 把 `useWorktree` 存进需求量（`project-files.js` 接受该可选布尔字段）。即便项目设置是 `off`，开工也建 worktree。
+- 不勾：`useWorktree: false`。`worktree.prepare` 直接返回 `undefined`，不调用任何 git 命令，不写 `issue.worktree`，唤醒文案也不带 worktree 段落——会话就在工作区目录、当前分支上干活。
+- 不带 `useWorktree`（旧记录、旧工具调用、未传该参数的 HTTP/面板调用）：仍按 `knob(issue, 'worktreeMode') === 'per-issue'` 决定，行为与之前完全一致。
+
+`worktree.prepare()` 的判定顺序因此是：`typeof issue.useWorktree === 'boolean'` → 用它；否则 → `worktreeMode === 'per-issue'`。失败语义、回收、合入等后续流程不变，仍只认 `issue.worktree` 是否存在。
+
+**入口**：
+
+- 面板：`workspaceOptions` 的每一项带有效 `worktreeMode`（`queries.js` 通过注入的 `worktreeModeForWorkspace(path)` 读 `knob`），`client.js` 的 `composeWorktreeDefault` / `composeWorktreeChoice` 算默认值与最终取值；切换工作区会清掉显式勾选、跟随新工作区默认；草稿把显式布尔值存进 `COMPOSE_KEY` 的 `worktree` 字段（缺省不写）。
+- `createIssue` RPC：第 7 个参数 `useWorktree`（boolean），`wire.js` 与 `client.js` 镜像一致，`service.js` 透传给 `commands-api.createIssue`。**旧宿主降级**：客户端在 `workspaceOptions` 没有 `worktreeMode` 时（旧 host 半）隐藏复选框、继续用 6 参调用；如果 7 参被 `arguments-invalid ... useWorktree` 拒绝，只有选择等于当前工作区默认值时才退回旧的 6 参调用（旧宿主本来就按项目设置走），显式偏离默认时保持抽屉打开并提示 `composeHeldNeedsRestart`，不静默丢选择。
+- `baton_issue_create`：可选布尔参数 `worktree`，写入 `issue.created.payload.useWorktree`；MCP 的 `issue_create` 共用同一份 schema。`baton_issue_get` 回显 `useWorktree`（未记录为 `null`）。
+
+未验证边界：只做了离线单测 + 真实 git 的插件级测试，没有在真实宿主面板里手动点复选框；旧宿主（未重启）降级路径是客户端模拟（stub `arguments-invalid`），没有在真实旧宿主上跑过。
+
 ## 开工（`startIssue`）
 
 开启后，`startIssue()` 在 `createAgent()` **之前**调用 `prepare(issue)`：

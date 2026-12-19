@@ -18,7 +18,7 @@ DSH 已经知道怎么在会话里跑一个 agent，但不知道**什么事件�
 
 | 面 | 作用 |
 |---|---|
-| `baton_issue_create` | 建 issue：标题、正文、标签、**验收标准**、可选主会话、可选所属项目、可选 `assignee`。trim 后非空的 assignee 会在创建后追加 `issue.assigned`，让需求离开需求池、进入队列并按该机器人/预设唤醒；空白或缺省保持旧的留池行为。 |
+| `baton_issue_create` | 建 issue：标题、正文、标签、**验收标准**、可选主会话、可选所属项目、可选 `assignee`、可选布尔 `worktree`。trim 后非空的 assignee 会在创建后追加 `issue.assigned`，让需求离开需求池、进入队列并按该机器人/预设唤醒；空白或缺省保持旧的留池行为。`worktree: true` 开工时建独立 worktree，`worktree: false` 在当前分支工作，缺省则跟随项目 `worktreeMode` 设置。 |
 | `baton_issue_comment` | 在 issue 下评论，可顺带改状态、标签、负责人。 |
 | `baton_issue_get` / `baton_issue_list` | 读单个 issue（含 worktree、负责会话、工作区、阶段定义与可游标翻页的评论流），或按项目、状态、标签列 issue。 |
 | `baton_issue_submit` / `baton_issue_review` / `baton_issue_block` | 提交验收（带证据）、通过或打回、报告阻塞。 |
@@ -96,7 +96,7 @@ node migrate-lean.mjs --project <项目绝对路径> --source <域目录> [--sou
 
 - **评论就是唤醒的手柄，但它不会新建会话。** issue 绑了会话，评论会唤醒那个会话；没绑，评论照样记录，总线同时落一条 *未路由* 决策——在同一条活动流里能看到，不会有东西悄悄消失。写评论也不会顺带推进别的需求：不会认领需求池里的单、不会启动排队的单、不会复活停滞的会话。
 - **需求正文可以直接改。** 点正文就进入编辑；`⌘/Ctrl+Enter` 保存、`Esc` 取消，正文里的链接仍然照常打开而不是开始编辑。保存写的是一条 `issue.updated` 事件：活动流里看得到，不改工作流状态，也不唤醒任何人。正文可以改成空；标题不在这里改。
-- **建单有两个入口：人用右上「＋ 新建需求」，agent 调 `baton_issue_create`。** 面板会打开右侧抽屉，要填标题、正文和**所属工作区**（必填），再选「指定智能体跟进」：默认「自动分配」交给可用的智能体；选「不分配（留在需求池）」就只进池，等你以后手动指派；也可以直接点名机器人，在有并发容量时开始工作。空面板上的卡片写了三步操作，并提供一键复制的话术，新装完就有明确下一步。
+- **建单有两个入口：人用右上「＋ 新建需求」，agent 调 `baton_issue_create`。** 面板会打开右侧抽屉，要填标题、正文和**所属工作区**（必填），再选「指定智能体跟进」：默认「自动分配」交给可用的智能体；选「不分配（留在需求池）」就只进池，等你以后手动指派；也可以直接点名机器人，在有并发容量时开始工作。「创建 worktree」复选框默认跟随所选工作区的有效 `worktreeMode`：不勾选时这条需求直接在工作区当前分支工作，勾选时即使项目默认关闭也会新建独立 worktree 和分支。空面板上的卡片写了三步操作，并提供一键复制的话术，新装完就有明确下一步。
 
 投递成功的决策读作 `#seq 事件类型 层级 → 去向`：层级是「生产者指定会话 / 任务完成回执 / 需求绑定会话 / 规则命中 / 未路由」这样的中文短语，事件类型说明是哪一步（需求创建、指派、开局、提交……），去向是会话标题（没绑会话时写「未知会话」，不留空壳）。被拦截的显示 `#seq 事件类型` 和「已拦截: 闸门」，写明是哪道闸门拦下的（级联深度、静默时段、预算、并发名额、自己唤醒自己，或没有命中），能解释结果的再补一句，例如「→ 无处可唤醒：当时还没有跟进会话，也没有命中的规则」。这些序号属于本机；唤醒次数及其展示须在存储集成后验证。
 
@@ -179,7 +179,7 @@ GitHub webhook 的 `issue_comment`（仅 PR 评论）、`pull_request_review_com
 
 ## 每条需求独立 worktree（可选）
 
-默认关闭；关闭时行为完全不变，也不会调用 git。给项目把 `worktreeMode` 设成 `per-issue`（设置页，或在 `.baton/settings.json` 写 `"worktreeMode": "per-issue"`）后，每条需求开工时会先建一个 git worktree：位置 `<workspace>/.baton/worktrees/<issueId>`，分支 `baton/<issueId>`，基于当前 HEAD（或 profile 的 `config.worktreeBase`）。`.baton/worktrees/` 会写进仓库的 `.git/info/exclude`，`git status` 保持干净，不改任何受版本管理的文件。会话仍在工作区目录里打开（侧栏归组不受影响），唤醒文案写明 worktree 路径和分支，要求 agent 只在那里改、在那个分支上提交，禁止直接改主干。需求验收通过或结束、会话退役后，worktree 干净才用 `git worktree remove`（不加 `--force`）删除，分支保留；不干净就留着。工作区不是 git 仓库时照常开工、不建 worktree；git 命令失败按启动失败处理（退避重试，用尽后 blocked）。设置页里这一项是下拉（关闭 / 每需求）。
+默认关闭；关闭时行为完全不变，也不会调用 git。给项目把 `worktreeMode` 设成 `per-issue`（设置页，或在 `.baton/settings.json` 写 `"worktreeMode": "per-issue"`）后，新需求默认在开工时先建一个 git worktree：位置 `<workspace>/.baton/worktrees/<issueId>`，分支 `baton/<issueId>`，基于当前 HEAD（或 profile 的 `config.worktreeBase`）。新建需求抽屉的「创建 worktree」复选框（以及 `baton_issue_create` 的可选布尔参数 `worktree`）可按需求覆盖这个默认：不勾 / `false` 直接在工作区当前分支工作，勾选 / `true` 即使项目设置关闭也建 worktree。`.baton/worktrees/` 会写进仓库的 `.git/info/exclude`，`git status` 保持干净，不改任何受版本管理的文件。会话仍在工作区目录里打开（侧栏归组不受影响），唤醒文案写明 worktree 路径和分支，要求 agent 只在那里改、在那个分支上提交，禁止直接改主干。需求验收通过或结束、会话退役后，worktree 干净才用 `git worktree remove`（不加 `--force`）删除，分支保留；不干净就留着。工作区不是 git 仓库时照常开工、不建 worktree；git 命令失败按启动失败处理（退避重试，用尽后 blocked）。设置页里这一项是下拉（关闭 / 每需求），继续作为新需求的默认值。
 
 验收通过**不会自动合并**。带 worktree 的需求在详情页多一个「代码合入」区域，两个按钮都要验收通过后才可用：**合并到 `<目标分支>`** 在本地把需求分支合入主工作区（默认 squash，仓库不允许时用 merge commit；有冲突、主工作区或 worktree 有未提交改动、主工作区不在目标分支、找不到分支时按钮变红禁用并写明原因）；**创建 / 合并 PR**（GitLab / Gitea 显示 **MR**）在没有 PR/MR 时 push 分支并创建，已有且平台确认可合并时合并；冲突、CI/评审未满足、草稿或落后主分支会红色禁用并显示平台原因和「查看」链接。合并保留 `baton/<issueId>` 分支，只更新现有 PR 关联，不唤醒会话、不改需求状态。细节见 [`docs/WORKTREE.md`](docs/WORKTREE.md)。
 

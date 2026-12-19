@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { test, boot, callTool, fixture, fakeAgent } from './plugin-fixture.js'
+import { test, boot, callTool, fixture, fakeAgent, fakeWorkspaceRegistry } from './plugin-fixture.js'
 import { execGit } from './worktree.js'
 
 /**
@@ -52,10 +52,12 @@ async function waitFor(check, label) {
 
 /** Create, assign and start one requirement; returns it with its session. */
 async function startOne(options = {}) {
-  const plugin = await boot({ config: { cwd: fixture().root, agentLoadDefault: 1 }, ...options })
+  const { worktree, ...bootOptions } = options
+  const plugin = await boot({ config: { cwd: fixture().root, agentLoadDefault: 1 }, ...bootOptions })
   const author = fakeAgent('session-author')
   plugin.agents.set('session-author', author)
-  const created = await callTool(plugin.tools, 'baton_issue_create', { title: 'isolate me' }, author)
+  const input = typeof worktree === 'boolean' ? { title: 'isolate me', worktree } : { title: 'isolate me' }
+  const created = await callTool(plugin.tools, 'baton_issue_create', input, author)
   await plugin.api.assignIssue({ issueId: created.issueId, assignee: 'steward', by: 'human' })
   const issue = plugin.api.getIssue(created.issueId)
   assert.equal(issue.state, 'in_progress')
@@ -73,6 +75,62 @@ test('worktree mode off (the default) never calls git and leaves the record unch
   assert.equal(Object.hasOwn(issue, 'worktree'), false)
   assert.equal(existsSync(join(fixture().root, '.baton', 'worktrees')), false)
   assert.doesNotMatch(wakeText(worker), /worktree/)
+})
+
+test('worktree: true on the issue tool creates a worktree even when the project setting is off', async () => {
+  const root = fixture().root
+  initRepo(root)
+  const spy = spyExec()
+  const { issue, worker } = await startOne({ exec: spy.exec, worktree: true })
+  assert.equal(issue.useWorktree, true)
+  assert.equal(issue.worktree.branch, `baton/${issue.id}`)
+  assert.equal(issue.state, 'in_progress')
+  assert.ok(wakeText(worker).includes(`baton/${issue.id}`))
+})
+
+test('worktree: false on the issue tool works on the current branch even when the setting is per-issue', async () => {
+  const root = fixture().root
+  initRepo(root)
+  perIssueProject(root)
+  const branch = git(root, 'rev-parse', '--abbrev-ref', 'HEAD').trim()
+  const spy = spyExec()
+  const { issue, worker } = await startOne({ exec: spy.exec, worktree: false })
+  assert.equal(issue.useWorktree, false)
+  assert.equal(Object.hasOwn(issue, 'worktree'), false)
+  assert.equal(git(root, 'rev-parse', '--abbrev-ref', 'HEAD').trim(), branch, 'the workspace stays on its current branch')
+  assert.equal(existsSync(join(root, '.baton', 'worktrees')), false)
+  assert.deepEqual(spy.calls, [], 'working on the current branch runs no git worktree command')
+  assert.doesNotMatch(wakeText(worker), /worktree/)
+})
+
+test('the panel createIssue choice is persisted and workspaceOptions reports the effective default', async () => {
+  const root = fixture().root
+  initRepo(root)
+  perIssueProject(root)
+  const registry = fakeWorkspaceRegistry(root)
+  const spy = spyExec()
+  const plugin = await boot({
+    config: { cwd: root, agentLoadDefault: 1 },
+    workspaceRegistry: registry.registry,
+    exec: spy.exec,
+  })
+  const options = plugin.api.workspaceOptions().items
+  assert.equal(options.find(item => item.path === root)?.worktreeMode, 'per-issue')
+
+  const off = await plugin.api.createIssue({ title: 'panel opt-out', useWorktree: false })
+  assert.equal(off.useWorktree, false)
+  await plugin.api.assignIssue({ issueId: off.id, assignee: 'steward', by: 'human' })
+  const startedOff = plugin.api.getIssue(off.id)
+  assert.equal(startedOff.state, 'in_progress')
+  assert.equal(Object.hasOwn(startedOff, 'worktree'), false)
+  assert.deepEqual(spy.calls, [])
+
+  const on = await plugin.api.createIssue({ title: 'panel opt-in', useWorktree: true })
+  assert.equal(on.useWorktree, true)
+  await plugin.api.assignIssue({ issueId: on.id, assignee: 'steward', by: 'human' })
+  const startedOn = plugin.api.getIssue(on.id)
+  assert.equal(startedOn.state, 'in_progress')
+  assert.equal(startedOn.worktree.branch, `baton/${on.id}`)
 })
 
 test('per-issue creates a hidden worktree, persists it and names it in the wake', async () => {

@@ -48,7 +48,9 @@ const LEGACY = {
   // 7244 (2026-12-19) moves that button under the bot list, shows the id as a
   // compact line, and adds the global/project scope picker, the disabled toggle,
   // scope/disabled badges and the 13-argument save with its old-host fallbacks.
-  'client.js': 7244,
+  // 7328 (2026-12-19) adds the per-requirement worktree checkbox to the compose
+  // drawer, its workspace-default lookup and the old-host argument fallback.
+  'client.js': 7328,
 }
 
 const dir = new URL('.', import.meta.url)

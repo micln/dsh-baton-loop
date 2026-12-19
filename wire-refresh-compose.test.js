@@ -152,6 +152,99 @@ test('the compose picker maps its three choices onto assignee plus autoAssign', 
   assert.equal(client.core.panel.get().notice.replace('{role}', 'Steward'), 'createdAssigned')
 })
 
+test('the compose worktree checkbox follows the selected workspace and honours an explicit toggle', () => {
+  const { composeWorktreeDefault, composeWorktreeChoice } = client.core
+  const workspaceOptions = [
+    { id: 'w1', path: '/a', worktreeMode: 'per-issue' },
+    { id: 'w2', path: '/b', worktreeMode: 'off' },
+    { id: 'w3', path: '/c' },
+  ]
+  assert.equal(composeWorktreeDefault({ workspaceOptions, newWorkspace: 'w1' }), true)
+  assert.equal(composeWorktreeDefault({ workspaceOptions, newWorkspace: 'w2' }), false)
+  assert.equal(composeWorktreeDefault({ workspaceOptions, newWorkspace: 'w3' }), undefined)
+  assert.equal(composeWorktreeDefault({ workspaceOptions, newWorkspace: '' }), undefined)
+  assert.equal(composeWorktreeChoice({ workspaceOptions, newWorkspace: 'w1' }), true)
+  assert.equal(composeWorktreeChoice({ workspaceOptions, newWorkspace: 'w1', newWorktree: false }), false)
+  assert.equal(composeWorktreeChoice({ workspaceOptions, newWorkspace: 'w2', newWorktree: true }), true)
+  // An old host (no worktreeMode reported) has no choice to send: its setting decides.
+  assert.equal(composeWorktreeChoice({ workspaceOptions: [], newWorkspace: '', newWorktree: true }), undefined)
+  assert.equal(composeWorktreeChoice({ workspaceOptions: [workspaceOptions[2]], newWorkspace: 'w3', newWorktree: true }), undefined)
+})
+
+test('an explicit worktree choice travels as the seventh createIssue argument', async () => {
+  const { panel, submitCompose } = client.core
+  const calls = []
+  const workspaceOptions = [
+    { id: 'w1', path: '/a', worktreeMode: 'per-issue' },
+    { id: 'w2', path: '/b', worktreeMode: 'off' },
+  ]
+  const remote = {
+    createIssue: async (...args) => { calls.push(args); return { ok: true, value: { issue: { id: 'created' } } } },
+    listIssues: async () => ({ items: [] }), workspaces: async () => ({ items: [] }),
+    workspaceOptions: async () => ({ items: workspaceOptions }), agents: async () => ({ items: [] }),
+    status: async () => ({}), roles: async () => ({ items: [] }), roleSave: async () => ({}),
+    tools: async () => ({ items: [] }), models: async () => ({ items: [] }),
+    getIssue: async () => ({ issue: { id: 'created' }, comments: [], decisions: [] }),
+  }
+  const t = value => value
+  const form = (overrides = {}) => ({
+    newTitle: 'x', newBody: '', newWorkspace: 'w1', newAssignee: '', roles: [], workspaceOptions, ...overrides,
+  })
+  panel.set({ project: '', issueId: null, error: undefined, notice: undefined })
+  await submitCompose(remote, t, form(), false)
+  assert.deepEqual(calls[0], ['x', '', 'w1', '', true, '', true])
+  await submitCompose(remote, t, form({ newWorktree: false }), false)
+  assert.deepEqual(calls[1], ['x', '', 'w1', '', true, '', false], 'the explicit toggle beats the workspace default')
+  await submitCompose(remote, t, form({ newWorkspace: 'w2' }), false)
+  assert.deepEqual(calls[2], ['x', '', 'w2', '', true, '', false], 'following the default still sends the resolved boolean')
+})
+
+test('an old host without useWorktree degrades on the default and holds an explicit deviation', async () => {
+  const { panel, submitCompose, staleWorktreeSignature } = client.core
+  const refusal = new Error('gateway/arguments-invalid: typert gateway: workbench/createIssue: args fields do not match the descriptor: unexpected "useWorktree"')
+  assert.equal(staleWorktreeSignature(refusal), true)
+  assert.equal(staleWorktreeSignature(new Error('gateway/arguments-invalid: unexpected "criteria"')), false)
+  assert.equal(staleWorktreeSignature(new Error('oops')), false)
+
+  const workspaceOptions = [{ id: 'w1', path: '/a', worktreeMode: 'per-issue' }]
+  const calls = []
+  const old = {
+    createIssue: async (...args) => {
+      calls.push(args)
+      if (args.length > 6) throw refusal
+      return { ok: true, value: { issue: { id: 'created' } } }
+    },
+    listIssues: async () => ({ items: [] }), workspaces: async () => ({ items: [] }),
+    workspaceOptions: async () => ({ items: workspaceOptions }), agents: async () => ({ items: [] }),
+    status: async () => ({}), roles: async () => ({ items: [] }), roleSave: async () => ({}),
+    tools: async () => ({ items: [] }), models: async () => ({ items: [] }),
+    getIssue: async () => ({ issue: { id: 'created' }, comments: [], decisions: [] }),
+  }
+  const t = value => value
+  const form = (overrides = {}) => ({
+    newTitle: 'x', newBody: '', newWorkspace: 'w1', newAssignee: '', roles: [], workspaceOptions, ...overrides,
+  })
+  panel.set({ project: '', issueId: null, error: undefined, notice: undefined })
+
+  // Staying on the workspace default means the old host applies the same
+  // project setting anyway, so retrying with six arguments is faithful.
+  await submitCompose(old, t, form(), false)
+  assert.deepEqual(calls[0], ['x', '', 'w1', '', true, '', true])
+  assert.deepEqual(calls[1], ['x', '', 'w1', '', true, ''])
+  assert.equal(panel.get().error, undefined)
+
+  // Turning worktrees off against a per-issue default has no old spelling:
+  // hold the drawer instead of silently creating a requirement on a new branch.
+  calls.length = 0
+  panel.set({ composing: true, error: undefined })
+  await submitCompose(old, t, form({ newWorktree: false }), false)
+  assert.equal(calls.length, 1, 'only the refused seven-argument call ran')
+  assert.deepEqual(calls[0], ['x', '', 'w1', '', true, '', false])
+  assert.equal(panel.get().error, 'composeHeldNeedsRestart')
+  assert.equal(panel.get().busy, false)
+  assert.equal(panel.get().composing, true, 'the held drawer stays open')
+})
+
 test('a client newer than the host still creates requirements', async () => {
   const { staleCreateSignature, NO_ASSIGNEE, panel } = client.core
   // The gateway's own wording, as the browser sees it: `callRpc` rethrows
