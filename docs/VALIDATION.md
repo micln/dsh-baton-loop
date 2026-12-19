@@ -3,6 +3,14 @@
 从 `AGENTS.md` 拆出（2026-11-22，AGENTS.md 已顶到宿主 65536 字节注入预算）。内容与拆分前逐字一致；
 结论的时效性以小节标题里的日期为准，最新一条在最上面。**未验证项不要当成已完成。**
 
+**最新一条（优先看）：Bot 能力说明与跨机器人名册（2026-12-19，分支 `feat/bot-roster`）**
+
+| 项目 | 结果 |
+|---|---|
+| 单测 | 全量 `npm test` **923 tests / 915 pass / 8 skipped / 0 fail**（基线 917/909/8，新增 6）；新增 `bot-roster.test.js`（4：名册纯函数/摘要回退/description 往返/list 的 mcp+skills+running）；`role-system-prompt.test.js` 新增跨机器人名册刷新用例并改 5 处 section 断言；`wire-contract.test.js` 第 11 参 + helper；`service.test.js` description 透传；`npm pack --dry-run` 65 files（无新增运行时文件）；`size-limit.test.js` 通过（client.js 7142） |
+| 行为 | ① `role.description`（trim，≤200 字；旧机器人为 ''）；面板基本信息新增单行输入；② 每个机器人的 `workbench:bot-role` section = 自己的 prompt + 其他机器人名册（`id（名称）：说明`，空说明回退 prompt 第一行并截 80 字，按 id 排序，不含自己），签名含整段文本；③ `baton_bot_list` 返回 `description/mcp/skills/load/running`（running 只在 `in_progress` 计数）；④ `baton_bot_save`、`botSave`/`roleSave` 第 11 参 `description`，旧宿主 11→10→8 参降级且改过就报重启；⑤ steward/verifier 种子带说明，steward prompt 点名先 `baton_bot_list` 再按能力和余量派单 |
+| 未验证 | 真实 DSH 宿主浏览器里的输入框渲染/保存；真实旧宿主网关对 `description` 的错误文案（按 `arguments-invalid: unexpected "..."` 模式）；真实 LLM 读名册后的分工效果；`host-smoke` 仍是已知 `/plugins/events` 404 基线 |
+
 **最新一条（优先看）：上下文简报与提示词注入优化（2026-12-19，已合并 master）**
 
 | 项目 | 结果 |

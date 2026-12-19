@@ -66,7 +66,17 @@ test('binding a bot registers its prompt as an agent-scoped system prompt sectio
   await callTool(tools, 'baton_bot_save', { id: 'dev', name: 'Dev', prompt: '  你是开发机器人  ' }, main)
   const bound = await callTool(tools, 'baton_bot_bind', { sessionId: 'session-target', botId: 'dev' }, main)
   assert.notEqual(bound.applied, 'failed')
-  assert.deepEqual(prompts.sectionsOf(target), [{ name: SECTION, order: 450, text: '你是开发机器人' }])
+  const sections = prompts.sectionsOf(target)
+  assert.equal(sections.length, 1)
+  assert.equal(sections[0].name, SECTION)
+  assert.equal(sections[0].order, 450)
+  // The section is the bot's own prompt followed by the compact roster of the
+  // other bots, so every bot knows who it can hand work to.
+  assert.match(sections[0].text, /^你是开发机器人\n\n工作台里的其他机器人/)
+  assert.match(sections[0].text, /- steward（大总管）：/)
+  assert.match(sections[0].text, /- verifier（审查员）：/)
+  assert.doesNotMatch(sections[0].text, /- dev（Dev）/, 'the roster lists the other bots, not the bot itself')
+  assert.match(sections[0].text, /baton_bot_list/)
   assert.deepEqual(prompts.sectionsOf(main), [], 'another session keeps its own scope')
 })
 
@@ -80,19 +90,21 @@ test('saving a new prompt replaces the section on already bound sessions without
   })
   await callTool(tools, 'baton_bot_save', { id: 'dev', name: 'Dev', prompt: '旧版提示词' }, main)
   await callTool(tools, 'baton_bot_bind', { sessionId: 'session-target', botId: 'dev' }, main)
-  assert.deepEqual(prompts.sectionsOf(target).map(section => section.text), ['旧版提示词'])
+  assert.match(prompts.sectionsOf(target)[0].text, /^旧版提示词\n\n工作台里的其他机器人/)
 
   await callTool(tools, 'baton_bot_save', { id: 'dev', name: 'Dev', prompt: '新版提示词' }, main)
-  assert.deepEqual(prompts.sectionsOf(target).map(section => section.text), ['新版提示词'])
+  assert.match(prompts.sectionsOf(target)[0].text, /^新版提示词\n\n工作台里的其他机器人/)
   assert.ok(prompts.disposed.length >= 1, 'the old section was released before the replacement')
   assert.equal(prompts.sectionsOf(target).length, 1)
 
-  // Saving a blank prompt removes the section instead of registering empty text.
+  // Saving a blank prompt drops the bot's own text but keeps the roster section.
   await callTool(tools, 'baton_bot_save', { id: 'dev', name: 'Dev', prompt: '   ' }, main)
-  assert.deepEqual(prompts.sectionsOf(target), [])
+  assert.equal(prompts.sectionsOf(target).length, 1)
+  assert.match(prompts.sectionsOf(target)[0].text, /^工作台里的其他机器人/)
+  assert.doesNotMatch(prompts.sectionsOf(target)[0].text, /新版提示词/)
 
   await callTool(tools, 'baton_bot_save', { id: 'dev', name: 'Dev', prompt: '再次生效' }, main)
-  assert.deepEqual(prompts.sectionsOf(target).map(section => section.text), ['再次生效'])
+  assert.match(prompts.sectionsOf(target)[0].text, /^再次生效\n\n工作台里的其他机器人/)
 })
 
 test('unbinding the session or deleting the bot removes its prompt section', async () => {
@@ -115,6 +127,31 @@ test('unbinding the session or deleting the bot removes its prompt section', asy
   assert.equal(prompts.sectionsOf(target).length, 1)
   api.deleteRole('dev')
   assert.deepEqual(prompts.sectionsOf(target), [])
+})
+
+test('another bot\'s description refreshes the roster on the next policy apply', async () => {
+  const prompts = fakeSystemPrompts()
+  const main = fakeAgent(MAIN)
+  const target = agentWithSystemPrompt(prompts, 'session-target')
+  const { tools, api } = await boot({
+    agents: new Map([[MAIN, main], ['session-target', target]]),
+    systemPromptService: prompts.service,
+  })
+  await callTool(tools, 'baton_bot_save', { id: 'dev', name: 'Dev', prompt: '开发', description: '写代码' }, main)
+  await callTool(tools, 'baton_bot_bind', { sessionId: 'session-target', botId: 'dev' }, main)
+  assert.match(prompts.sectionsOf(target)[0].text, /- verifier（审查员）：/)
+  assert.doesNotMatch(prompts.sectionsOf(target)[0].text, /- dev（Dev）/)
+
+  await callTool(tools, 'baton_bot_save', { id: 'qa', name: 'QA', prompt: '测试', description: '专门写测试' }, main)
+  // dev's session is not bound to qa, so its section waits for the next apply
+  // (every wake and queue start runs one).
+  assert.doesNotMatch(prompts.sectionsOf(target)[0].text, /- qa（QA）/)
+  assert.notEqual(api.applyRolePolicy('session-target'), 'failed')
+  assert.match(prompts.sectionsOf(target)[0].text, /- qa（QA）：专门写测试/)
+
+  // A new description for the bot itself refreshes its own bound sessions immediately.
+  await callTool(tools, 'baton_bot_save', { id: 'dev', name: 'Dev', prompt: '开发', description: '只写后端' }, main)
+  assert.match(prompts.sectionsOf(target)[0].text, /^开发\n\n/)
 })
 
 test('a host without systemPrompt keeps working and the first-wake prefix fallback is used', async () => {
@@ -153,7 +190,7 @@ test('a host with agent-scoped system prompt keeps the prompt out of the wake me
   const text = target.received[0].content[0].text
   assert.match(text, /^\[wb:/, 'the wake starts with its event line, not the bot prompt')
   assert.doesNotMatch(text, /你是开发机器人/, 'the prompt lives in the scoped system prompt, not the message')
-  assert.deepEqual(prompts.sectionsOf(target).map(section => section.text), ['你是开发机器人'])
+  assert.match(prompts.sectionsOf(target)[0].text, /^你是开发机器人\n\n工作台里的其他机器人/)
   assert.equal(api.getStore().get('meta', 'rolePrompt_session-target'), undefined, 'the legacy prefix marker is not written')
 })
 

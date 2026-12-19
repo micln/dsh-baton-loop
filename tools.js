@@ -570,26 +570,42 @@ export function buildTools(api) {
 
   register(tool(
     'baton_bot_list',
-    'List the named bots this workbench knows: id, name, prompt, model, and the tool policy each one carries.',
+    'List the named bots this workbench knows: id, name, one-line description (what it is good at), prompt, model, '
+      + 'tool policy, MCP/skills whitelists, concurrency limit (load) and how many requirements it runs now (running). '
+      + 'Use it before assigning work, to pick by capability and spare capacity.',
     { type: 'object', additionalProperties: false, properties: {} },
-    async () => ({
-      bots: api.listRoles().map(role => ({
-        id: role.id,
-        name: role.name,
-        avatar: role.avatar ?? '',
-        model: role.model,
-        prompt: role.prompt,
-        allow: role.allow,
-        deny: role.deny,
-        load: role.load,
-      })),
-    }),
+    async () => {
+      // The query caps its own page with `limit`; a huge one means "all", so
+      // the per-bot running count is not silently cut at the default 20.
+      const running = new Map()
+      for (const issue of api.listIssues({ state: 'in_progress', limit: 100000 })) {
+        if (typeof issue.assignee === 'string' && issue.assignee !== '') {
+          running.set(issue.assignee, (running.get(issue.assignee) ?? 0) + 1)
+        }
+      }
+      return {
+        bots: api.listRoles().map(role => ({
+          id: role.id,
+          name: role.name,
+          avatar: role.avatar ?? '',
+          description: role.description ?? '',
+          model: role.model,
+          prompt: role.prompt,
+          allow: role.allow,
+          deny: role.deny,
+          mcp: role.mcp ?? null,
+          skills: role.skills ?? null,
+          load: role.load,
+          running: running.get(role.id) ?? 0,
+        })),
+      }
+    },
     { isConcurrencySafe: () => true, presentCall: () => ({ card: 'generic', title: 'Bots', kind: 'read' }) },
   ))
 
   register(tool(
     'baton_bot_save',
-    'Create or replace a named bot. `allow` keeps only those tools, `deny` removes them; use one or the other. `mcp` and `skills` are complete whitelists for this bot (an empty array allows none; omit either to allow every server/skill).',
+    'Create or replace a named bot. `description` is a one-line summary of what this bot is good at (shown to the other bots in their roster; empty falls back to the prompt first line). `allow` keeps only those tools, `deny` removes them; use one or the other. `mcp` and `skills` are complete whitelists for this bot (an empty array allows none; omit either to allow every server/skill).',
     {
       type: 'object',
       additionalProperties: false,
@@ -597,6 +613,7 @@ export function buildTools(api) {
         id: { type: 'string', description: 'Bot id, e.g. dev / test / lead.' },
         name: { type: 'string', description: 'Display name; defaults to the id.' },
         avatar: { type: 'string', description: 'One emoji or one character shown in compact places; empty uses the first character of the name.' },
+        description: { type: 'string', description: 'One-line capability summary (what it is good at), at most 200 characters; empty derives the roster line from the prompt.' },
         prompt: { type: 'string', description: 'Bot prompt; an agent-scoped system prompt section (takes effect on bound sessions at their next turn). Legacy hosts prepend it to the first wake only.' },
         model: { type: 'string', description: 'Optional provider/model for sessions created for this bot.' },
         allow: { type: 'array', items: { type: 'string' }, description: 'Keep only these global tools.' },
@@ -612,6 +629,7 @@ export function buildTools(api) {
         id: requireString(args, 'id'),
         name: args.name,
         avatar: args.avatar,
+        description: args.description,
         prompt: args.prompt,
         model: args.model,
         allow: args.allow,
@@ -621,7 +639,7 @@ export function buildTools(api) {
         load: args.load,
       })
       await api.pumpNow()
-      return { botId: role.id, name: role.name, avatar: role.avatar, allow: role.allow, deny: role.deny, mcp: role.mcp, skills: role.skills, load: role.load }
+      return { botId: role.id, name: role.name, avatar: role.avatar, description: role.description, allow: role.allow, deny: role.deny, mcp: role.mcp, skills: role.skills, load: role.load }
     },
     { presentCall: args => ({ card: 'generic', title: 'Save bot', kind: 'write', rawInput: args.id }) },
   ))
