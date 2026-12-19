@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
+import { chunk, DICTS } from './client-chunks.mjs'
 
 /**
  * Session header: "back to the requirement".
@@ -87,7 +88,8 @@ function fakeLayout() {
 }
 
 /** Mount the plugin the way Cordis does, capturing slots and registrations. */
-async function mount(client, { remote, layout } = {}) {
+async function mount(client, { remote, layout, dict } = {}) {
+  const t = key => (dict !== undefined && Object.hasOwn(dict, key) ? dict[key] : key)
   const registrations = []
   const seats = []
   const disposers = []
@@ -112,12 +114,12 @@ async function mount(client, { remote, layout } = {}) {
       if (!names.includes('layout')) return
       if (layout !== undefined) callback({ layout, effect })
     },
-    locale: { bind: () => key => key },
+    locale: { bind: () => t },
     effect,
   }
   const ctx = {
     effect,
-    locale: { register() {}, bind: () => key => key },
+    locale: { register() {}, bind: () => t },
     remote: { $mount: async () => {} },
     inject(names, callback) {
       if (names.includes('uiSession')) {
@@ -193,10 +195,12 @@ test('the header action registers compactly and hides for an unbound session', a
 test('the chip jumps to the bound requirement and opens the whole page', async () => {
   const client = loadClient()
   const page = fakeLayout()
-  const { action } = await mount(client, { remote: fakeRemote(), layout: page })
+  const { action } = await mount(client, { remote: fakeRemote(), layout: page, dict: DICTS.zh })
   const issue = { id: 'issue-abcdef0', title: 'Fix the header', leadSessionId: 'sess-1' }
   const remote = fakeRemote({ listIssues: async () => ({ items: [issue] }) })
   const props = { ...action.options.inject(), remote, sessionId: 'sess-1' }
+  const code = `#${client.factory.core.issueCode(issue.id)}`
+  const label = DICTS.zh.backToIssue.replace('{code}', code)
 
   assert.equal(client.render(action.component, props), null)
   client.effects[0]()
@@ -204,16 +208,53 @@ test('the chip jumps to the bound requirement and opens the whole page', async (
   const chip = client.render(action.component, props)
   assert.equal(chip.type, 'button')
   assert.equal(chip.props.className, 'wb-jump')
-  assert.equal(chip.props['aria-label'], 'backToIssue', 'the label comes from the dictionary (keys here)')
-  assert.equal(chip.props.title, 'backToIssue · Fix the header', 'the tooltip names the requirement')
+  assert.equal(chip.props['aria-label'], label, 'the label comes from the dictionary with the code filled in')
+  assert.equal(chip.props.title, `${label} · Fix the header`, 'the tooltip still names the requirement')
   assert.equal(chip.props.type, 'button')
-  const [, code] = chip.children
-  assert.match(code.children[0], /^#\d{5}$/, 'the chip prints the five-digit requirement code')
+  const [, text] = chip.children
+  assert.equal(text.props.className, 'wb-jump-label')
+  assert.equal(text.children[0], label, 'the visible text says "back to requirement" plus the code, not just the code')
+  assert.match(text.children[0], /^回到需求 #\d{5}$/, 'the label explains the code instead of showing a bare id')
+  assert.ok(!text.children[0].includes('…'), 'the visible label is never ellipsized')
+  assert.ok(!text.children[0].includes(issue.title), 'the requirement title stays out of the header label')
 
   chip.props.onClick()
   assert.deepEqual(page.selected, [PANEL_ID], 'the click selects the workbench page')
   assert.deepEqual(JSON.parse(client.storage.getItem(SELECTION_KEY)), { issueId: issue.id, tab: 'req' },
     'the selection persists, so a fresh mount lands on the same requirement')
+})
+
+test('the header chip speaks each dictionary language and stays visually prominent', async () => {
+  const css = chunk('client.styles.js').stylesheet(Object.fromEntries(
+    ['BORDER', 'SURFACE', 'RAISED', 'HOVER', 'SELECTED', 'MUTED', 'TEXT', 'ACCENT'].map(name => [name, name]),
+  ))
+  const jump = css.slice(css.indexOf('.wb-jump{'), css.indexOf('.wb-jump svg{'))
+  assert.ok(jump.includes('border:1px solid VAR') || jump.includes('border:1px solid ACCENT'),
+    'the chip has an accent border')
+  assert.ok(jump.includes('background:${SELECTED}') || jump.includes('background:SELECTED'),
+    'the chip has a tinted accent fill')
+  assert.ok(jump.includes('font-weight:600'), 'the chip reads heavier than body text')
+  assert.ok(jump.includes('min-height:30px') && jump.includes('white-space:nowrap'),
+    'the chip is tall enough to notice and never wraps')
+  assert.ok(css.includes('.wb-jump:hover{background:') && css.includes('.wb-jump:focus-visible{outline:2px solid'),
+    'hover and focus-visible are clearly marked')
+
+  for (const [lang, dict] of Object.entries(DICTS)) {
+    assert.ok(dict.backToIssue.includes('{code}'), `${lang} backToIssue must keep the {code} placeholder`)
+    const client = loadClient()
+    const { action } = await mount(client, { remote: fakeRemote(), layout: fakeLayout(), dict })
+    const issue = { id: 'issue-abcdef0', title: 'Fix the header', leadSessionId: 'sess-1' }
+    const remote = fakeRemote({ listIssues: async () => ({ items: [issue] }) })
+    const props = { ...action.options.inject(), remote, sessionId: 'sess-1' }
+    client.render(action.component, props)
+    client.effects[0]()
+    await flush()
+    const chip = client.render(action.component, props)
+    const visible = chip.children[1].children[0]
+    const code = `#${client.factory.core.issueCode(issue.id)}`
+    assert.equal(visible, dict.backToIssue.replace('{code}', code))
+    assert.ok(visible.includes(code) && !visible.includes(issue.title))
+  }
 })
 
 test('without the optional layout service the click still records the jump', async () => {

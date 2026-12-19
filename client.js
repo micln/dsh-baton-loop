@@ -2972,11 +2972,12 @@ window.__ModuleLoader__.load({
      * on.
      *
      * The seat is one clipped row before the session utilities, so the trigger
-     * is a single compact chip: a return arrow plus the requirement's five-digit
-     * code. The binding comes from the issue snapshot (`leadSessionId` first,
-     * then `mainSessionId`); the host exposes no query "issue by session", and
-     * a session bound to nothing renders nothing. A failing snapshot degrades to
-     * "unbound" instead of breaking the header.
+     * is a compact accent chip that says what it does: a return arrow plus the
+     * localized "back to requirement" label with the five-digit code. The title
+     * tooltip keeps the full requirement name. The binding comes from the issue
+     * snapshot (`leadSessionId` first, then `mainSessionId`); the host exposes no
+     * query "issue by session", and a session bound to nothing renders nothing.
+     * A failing snapshot degrades to "unbound" instead of breaking the header.
      */
     function IssueBackAction(props) {
       const { t, remote, sessionId, open } = props
@@ -3018,7 +3019,7 @@ window.__ModuleLoader__.load({
         },
           h('path', { d: 'M9.5 3.8 5.3 8l4.2 4.2' }),
           h('path', { d: 'M5.7 8H13' })),
-        h('span', null, code))
+        h('span', { className: 'wb-jump-label' }, label))
     }
 
     async function reopenSelection(remote, t) {
