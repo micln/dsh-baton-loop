@@ -381,12 +381,14 @@ details.wb-loop>summary.wb-section-title{font-size:var(--wb-meta);line-height:va
 .wb-btn[data-tone=success]:hover{background:rgba(63,185,80,.08)}
 .wb-btn:disabled{opacity:.5;cursor:default}
 /* Session-header jump chip. It sits in the conversation header, outside
-   .wb-panel, so it carries its own metrics; the seat clips on overflow, which is
-   why the trigger is one compact chip (arrow + requirement code) and not a label. */
-.wb-jump{display:inline-flex;align-items:center;gap:4px;min-height:28px;padding:3px 4px;border:0;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:${MUTED};font:inherit;font-size:12px;line-height:18px;font-variant-numeric:tabular-nums;cursor:pointer;white-space:nowrap}
-.wb-jump:hover{background:${HOVER};color:${TEXT}}
-.wb-jump:focus-visible{outline:2px solid ${ACCENT};outline-offset:1px}
+   .wb-panel, so it carries its own metrics: an accent outline and tinted fill
+   make the way back obvious beside the header's plain icon actions, while the
+   label stays short (no requirement title) so the clipped seat does not overflow. */
+.wb-jump{display:inline-flex;align-items:center;gap:5px;min-height:30px;max-width:100%;min-width:0;box-sizing:border-box;padding:3px 11px;border:1px solid ${ACCENT};border-radius:999px;background:${SELECTED};color:${ACCENT};font:inherit;font-size:12px;line-height:18px;font-weight:600;font-variant-numeric:tabular-nums;cursor:pointer;white-space:nowrap}
+.wb-jump:hover{background:${ACCENT};border-color:${ACCENT};color:#fff}
+.wb-jump:focus-visible{outline:2px solid ${ACCENT};outline-offset:2px}
 .wb-jump svg{flex:none;display:block}
+.wb-jump-label{min-width:0;white-space:nowrap}
 .wb-btn:disabled[data-tone=danger],.wb-btn:disabled[data-tone=success]{opacity:1;cursor:default}
 .wb-merge{margin:0 0 14px;max-width:820px}
 .wb-merge-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0 0 8px;min-width:0}
