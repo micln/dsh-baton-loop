@@ -176,7 +176,7 @@ window.__ModuleLoader__.load({
         settingsHelpDevMode: 'Shows "Restart DSH" in the panel header so host-half edits load. Only for an instance you started from a terminal.',
 
         roleTitle: 'Bots',
-        roleHint: 'A bot is a global named definition with an avatar, prompt, concurrency budget, optional model and tool policy. Requirements assigned to it start a dedicated session; its prompt is an agent-scoped system prompt section, so edits apply to bound sessions on their next turn (legacy hosts prepend it to the first wake only). The first line of the prompt and the names of every bot are shown to other bots in their roster — write the one-line "what I am good at" there — so they can pick the right one. Bots can only narrow the global tool set; adding tools needs a preset. Hover an avatar to see its identity.',
+        roleHint: 'A bot defines an avatar, prompt, concurrency budget, model and tool access. Assigning a requirement starts a dedicated session, and the prompt is injected as the session system prompt. The first line is the summary other bots read in the roster to pick the right teammate.',
         roleId: 'id', roleName: 'display name',
         roleIdHint: 'Generated automatically and read-only: requirements and dispatch refer to this bot by this id.',
         roleScope: 'Scope', roleScopeGlobal: 'Global (all projects)', roleScopeProject: 'Project',
@@ -551,7 +551,7 @@ window.__ModuleLoader__.load({
         settingsHelpDevMode: '面板头部显示「重启 DSH」，让改过的 host 半代码生效。只对你自己在终端起的实例打开。',
 
         roleTitle: '机器人',
-        roleHint: '机器人是全局共享的具名定义，包含头像、提示词、并发容量、可选模型和工具策略。需求指派给它时会启动专属会话，提示词作为 agent 作用域的 system prompt 段生效：改提示词对已绑定会话的下一回合就生效；旧宿主没有该能力时回退为首唤消息前缀、只注入一次。提示词第一行和所有机器人的名字会进入其他机器人的名册——把「擅长什么」写在第一行——方便它们挑对角色。工具只能收窄全局工具集，加工具要靠预设。鼠标悬停在头像上可以查看身份信息。',
+        roleHint: '机器人定义头像、提示词、并发容量、模型与工具权限。把需求指派给它会启动专属会话，提示词注入该会话的 system prompt；提示词第一行是能力摘要，其他机器人会在名册里看到它，用来挑对角色。',
         roleId: 'id', roleName: '显示名',
         roleIdHint: '自动生成、不可修改：需求和派单用这个 id 指代这个机器人。',
         roleScope: '归属', roleScopeGlobal: '系统全局（所有项目）', roleScopeProject: '项目级',

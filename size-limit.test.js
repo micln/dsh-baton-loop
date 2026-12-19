@@ -50,7 +50,9 @@ const LEGACY = {
   // scope/disabled badges and the 13-argument save with its old-host fallbacks.
   // 7328 (2026-12-19) adds the per-requirement worktree checkbox to the compose
   // drawer, its workspace-default lookup and the old-host argument fallback.
-  'client.js': 7328,
+  // 7336 (same day) is the UI refresh pass: a shared roleDraftOf builder and
+  // the first-bot auto-selection that replaces the blank editor on a fresh tab.
+  'client.js': 7336,
 }
 
 const dir = new URL('.', import.meta.url)
