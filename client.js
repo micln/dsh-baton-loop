@@ -141,7 +141,6 @@ window.__ModuleLoader__.load({
           arg('avatar', STRING, 'One emoji or character for compact places; empty uses the name\'s first character.'),
           arg('mcp', STRING, 'JSON array of MCP server names this bot may use; empty means every server.'),
           arg('skills', STRING, 'JSON array of skill names this bot may use; empty means every skill.'),
-          arg('description', STRING, 'One-line capability summary shown to other bots; empty derives it from the prompt first line.'),
         ],
         result: {
           type: 'object',
@@ -200,7 +199,6 @@ window.__ModuleLoader__.load({
           arg('avatar', STRING, 'One emoji or character for compact places; empty uses the name\'s first character.'),
           arg('mcp', STRING, 'JSON array of MCP server names this bot may use; empty means every server.'),
           arg('skills', STRING, 'JSON array of skill names this bot may use; empty means every skill.'),
-          arg('description', STRING, 'One-line capability summary shown to other bots; empty derives it from the prompt first line.'),
         ],
         result: {
           type: 'object',
@@ -639,10 +637,6 @@ window.__ModuleLoader__.load({
       return {
         allow: selectedTools(role, tools),
         deny: Array.isArray(role?.deny) ? [...role.deny] : [],
-        description: textOf(role?.description),
-        // Kept so an old host that rejects the new description argument can
-        // tell "unchanged, safe to drop" from "the user edited it, ask to restart".
-        originalDescription: textOf(role?.description),
         originalPolicy: {
           id: textOf(role?.id),
           allow: Array.isArray(role?.allow) ? [...role.allow] : [],
@@ -698,17 +692,6 @@ window.__ModuleLoader__.load({
     function staleAccessSignature(error) {
       const text = messageOf(error)
       return text.includes('arguments-invalid') && (text.includes('mcp') || text.includes('skills'))
-    }
-
-    /** The running host predates the bot's description argument. */
-    function staleDescriptionSignature(error) {
-      const text = messageOf(error)
-      return text.includes('arguments-invalid') && text.includes('description')
-    }
-
-    /** The user edited the capability summary relative to what was loaded. */
-    function roleDescriptionChanged(draft) {
-      return textOf(draft?.description) !== textOf(draft?.originalDescription)
     }
 
     function changeRoleTools(draft, selected, tools) {
@@ -1236,8 +1219,6 @@ window.__ModuleLoader__.load({
           id: textOf(parsed.id),
           name: textOf(parsed.name),
           avatar: textOf(parsed.avatar),
-          description: textOf(parsed.description),
-          originalDescription: textOf(parsed.originalDescription),
           prompt: textOf(parsed.prompt),
           allow: Array.isArray(parsed.allow) ? parsed.allow.filter(name => typeof name === 'string').slice(0, 400) : [],
           deny: Array.isArray(parsed.deny) ? parsed.deny.filter(name => typeof name === 'string').slice(0, 400) : [],
@@ -1279,8 +1260,6 @@ window.__ModuleLoader__.load({
         storage.setItem(ROLE_DRAFT_KEY, JSON.stringify({
           id, name,
           avatar: textOf(draft.avatar),
-          description: textOf(draft.description),
-          originalDescription: textOf(draft.originalDescription),
           prompt,
           allow: Array.isArray(draft.allow) ? draft.allow.filter(value => typeof value === 'string').slice(0, 400) : [],
           deny: Array.isArray(draft.deny) ? draft.deny.filter(value => typeof value === 'string').slice(0, 400) : [],
@@ -1318,7 +1297,7 @@ window.__ModuleLoader__.load({
           try {
             if (storage?.getItem(ROLE_DRAFT_KEY) === storedBefore) persistRoleDraft(storage, null, true)
           } catch {}
-          panel.set({ roleDraft: { id: '', name: '', avatar: '', description: '', prompt: '', ...roleDraftPolicy(null, panel.get().tools ?? []), model: '', load: '' }, roleId: '', notice: t('roleDeleted') })
+          panel.set({ roleDraft: { id: '', name: '', avatar: '', prompt: '', ...roleDraftPolicy(null, panel.get().tools ?? []), model: '', load: '' }, roleId: '', notice: t('roleDeleted') })
         }
         await refresh(remote, t)
       } catch (error) {
@@ -1626,7 +1605,7 @@ window.__ModuleLoader__.load({
       tab: restoreSelection.tab,
       roles: [],
       roleId: restoreRoleDraft === null ? '' : restoreRoleDraft.id,
-      roleDraft: restoreRoleDraft ?? { id: '', name: '', avatar: '', description: '', prompt: '', ...roleDraftPolicy(null, []), model: '', load: '' },
+      roleDraft: restoreRoleDraft ?? { id: '', name: '', avatar: '', prompt: '', ...roleDraftPolicy(null, []), model: '', load: '' },
       tools: [],
       models: [],
       mcpServers: [],
@@ -1861,8 +1840,7 @@ window.__ModuleLoader__.load({
       {
         id: 'steward',
         name: '大总管',
-        description: '接需求、判断优先级，按机器人能力与余量派单、跟踪进度并推动验收后收尾',
-        prompt: '你是大总管：负责接住所有需求、判断优先级、指派给合适的角色、跟踪进度并在需求验收后推动收尾。先读需求再动手；需要别人干活时先用 baton_bot_list 看各机器人的能力、工具/技能与占用（running/load），再按能力和余量用 baton_issue_assign 或 baton_task_dispatch 派给最合适的机器人，不要自己闷头改代码。',
+        prompt: '接需求、判断优先级，按机器人能力与余量派单、跟踪进度并推动验收后收尾\n你是大总管：负责接住所有需求、判断优先级、指派给合适的角色、跟踪进度并在需求验收后推动收尾。先读需求再动手；需要别人干活时先用 baton_bot_list 看各机器人的能力、工具/技能与占用（running/load），再按能力和余量用 baton_issue_assign 或 baton_task_dispatch 派给最合适的机器人，不要自己闷头改代码。',
       },
     ]
     let seeded = false
@@ -5698,7 +5676,6 @@ window.__ModuleLoader__.load({
                         id: role.id,
                         name: role.name,
                         avatar: role.avatar ?? '',
-                        description: role.description ?? '',
                         prompt: role.prompt,
                         ...roleDraftPolicy(role, state.tools ?? []),
                         model: role.model ?? '',
@@ -6317,7 +6294,7 @@ window.__ModuleLoader__.load({
 
     function RoleBody(props) {
       const { t, state, remote } = props
-      const empty = { id: '', name: '', avatar: '', description: '', prompt: '', ...roleDraftPolicy(null, []), model: '', load: '' }
+      const empty = { id: '', name: '', avatar: '', prompt: '', ...roleDraftPolicy(null, []), model: '', load: '' }
       const draft = state.roleDraft ?? empty
       const set = (key, value) => panel.set({ roleDraft: { ...draft, [key]: value }, roleError: undefined })
       // The picker is a small fixed popover, not a field: anchored under the
@@ -6369,40 +6346,21 @@ window.__ModuleLoader__.load({
             (draft.avatar ?? '').trim(),
             draft.mcp === null || draft.mcp === undefined ? '' : JSON.stringify(draft.mcp),
             draft.skills === null || draft.skills === undefined ? '' : JSON.stringify(draft.skills),
-            textOf(draft.description),
           ]
           let result
           try {
             result = await botRpc(remote, 'botSave', 'roleSave', ...args)
           } catch (error) {
-            // A hot-swapped client can meet an older host descriptor: ten
-            // arguments without description (the previous release) or eight
-            // without the MCP/skills pair. Drop only arguments the user did
-            // not edit; say so instead of losing an edit.
-            let failure = error
-            if (staleDescriptionSignature(failure)) {
-              if (roleDescriptionChanged(draft)) {
-                panel.set({ busy: false, roleError: t('roleDescriptionNeedsRestart') })
-                return
-              }
-              try {
-                result = await botRpc(remote, 'botSave', 'roleSave', ...args.slice(0, 10))
-              } catch (next) {
-                failure = next
-              }
+            // A hot-swapped client can meet a host whose descriptor still has
+            // eight arguments. If the user did not change the MCP/skills
+            // selection the old call loses nothing; otherwise say so in the
+            // drawer instead of silently dropping a selection.
+            if (!staleAccessSignature(error)) throw error
+            if (roleAccessChanged(draft)) {
+              panel.set({ busy: false, roleError: t('roleAccessNeedsRestart') })
+              return
             }
-            if (result === undefined) {
-              if (!staleAccessSignature(failure)) throw failure
-              if (roleDescriptionChanged(draft)) {
-                panel.set({ busy: false, roleError: t('roleDescriptionNeedsRestart') })
-                return
-              }
-              if (roleAccessChanged(draft)) {
-                panel.set({ busy: false, roleError: t('roleAccessNeedsRestart') })
-                return
-              }
-              result = await botRpc(remote, 'botSave', 'roleSave', ...args.slice(0, 8))
-            }
+            result = await botRpc(remote, 'botSave', 'roleSave', ...args.slice(0, 8))
           }
           const saved = result.bot ?? result.role
           if (panel.get().roleDraft === draft) {
@@ -6599,15 +6557,6 @@ window.__ModuleLoader__.load({
                 h('span', null, t('roleId')),
                 h('input', { type: 'text', value: draft.id ?? '', onChange: event => set('id', event.target.value), spellCheck: false, autoComplete: 'off' })))),
           h('p', { className: 'wb-hint wb-role-avatar-hint' }, t('roleAvatarHint')),
-          h('label', { className: 'wb-field wb-role-description' },
-            h('span', null, t('roleDescription')),
-            h('input', {
-              type: 'text',
-              value: draft.description ?? '',
-              maxLength: 200,
-              placeholder: t('roleDescriptionPlaceholder'),
-              onChange: event => set('description', event.target.value),
-            })),
           h('label', { className: 'wb-field wb-role-prompt' },
             h('span', null, t('rolePrompt')),
             h('textarea', { rows: 4, value: draft.prompt ?? '', onChange: event => set('prompt', event.target.value) }))),
@@ -6925,8 +6874,6 @@ window.__ModuleLoader__.load({
       roleAccessChanged,
       sameAccess,
       staleAccessSignature,
-      staleDescriptionSignature,
-      roleDescriptionChanged,
       /** Role identity: avatar fallback, select label, and the hover-card facts. */
       roleAvatarText,
       avatarPresets: AVATAR_PRESETS,

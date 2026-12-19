@@ -129,7 +129,7 @@ test('unbinding the session or deleting the bot removes its prompt section', asy
   assert.deepEqual(prompts.sectionsOf(target), [])
 })
 
-test('another bot\'s description refreshes the roster on the next policy apply', async () => {
+test('another bot\'s prompt refreshes the roster on the next policy apply', async () => {
   const prompts = fakeSystemPrompts()
   const main = fakeAgent(MAIN)
   const target = agentWithSystemPrompt(prompts, 'session-target')
@@ -137,21 +137,21 @@ test('another bot\'s description refreshes the roster on the next policy apply',
     agents: new Map([[MAIN, main], ['session-target', target]]),
     systemPromptService: prompts.service,
   })
-  await callTool(tools, 'baton_bot_save', { id: 'dev', name: 'Dev', prompt: '开发', description: '写代码' }, main)
+  await callTool(tools, 'baton_bot_save', { id: 'dev', name: 'Dev', prompt: '写代码\n你是开发' }, main)
   await callTool(tools, 'baton_bot_bind', { sessionId: 'session-target', botId: 'dev' }, main)
   assert.match(prompts.sectionsOf(target)[0].text, /- verifier（审查员）：/)
   assert.doesNotMatch(prompts.sectionsOf(target)[0].text, /- dev（Dev）/)
 
-  await callTool(tools, 'baton_bot_save', { id: 'qa', name: 'QA', prompt: '测试', description: '专门写测试' }, main)
+  await callTool(tools, 'baton_bot_save', { id: 'qa', name: 'QA', prompt: '专门写测试\n你是测试' }, main)
   // dev's session is not bound to qa, so its section waits for the next apply
   // (every wake and queue start runs one).
   assert.doesNotMatch(prompts.sectionsOf(target)[0].text, /- qa（QA）/)
   assert.notEqual(api.applyRolePolicy('session-target'), 'failed')
   assert.match(prompts.sectionsOf(target)[0].text, /- qa（QA）：专门写测试/)
 
-  // A new description for the bot itself refreshes its own bound sessions immediately.
-  await callTool(tools, 'baton_bot_save', { id: 'dev', name: 'Dev', prompt: '开发', description: '只写后端' }, main)
-  assert.match(prompts.sectionsOf(target)[0].text, /^开发\n\n/)
+  // A new prompt first line for the bot itself refreshes its own bound sessions immediately.
+  await callTool(tools, 'baton_bot_save', { id: 'dev', name: 'Dev', prompt: '只写后端\n你是开发' }, main)
+  assert.match(prompts.sectionsOf(target)[0].text, /^只写后端\n你是开发\n\n/)
 })
 
 test('a host without systemPrompt keeps working and the first-wake prefix fallback is used', async () => {

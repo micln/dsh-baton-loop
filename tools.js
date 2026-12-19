@@ -15,6 +15,7 @@ import { progressTool } from './tools-progress.js'
 import { stageSubmitGaps, stageTool } from './tools-stages.js'
 import { issueGetTool } from './tools-issue.js'
 import { linkTool } from './tools-ci.js'
+import { roleSummary } from './roles.js'
 
 /** Permissive output schema: the tool runtime validates values as lossless JSON. */
 const ANY_OBJECT = Object.freeze({ type: 'object', additionalProperties: true })
@@ -570,7 +571,7 @@ export function buildTools(api) {
 
   register(tool(
     'baton_bot_list',
-    'List the named bots this workbench knows: id, name, one-line description (what it is good at), prompt, model, '
+    'List the named bots this workbench knows: id, name, summary (the prompt\'s first line, what it is good at), prompt, model, '
       + 'tool policy, MCP/skills whitelists, concurrency limit (load) and how many requirements it runs now (running). '
       + 'Use it before assigning work, to pick by capability and spare capacity.',
     { type: 'object', additionalProperties: false, properties: {} },
@@ -588,7 +589,7 @@ export function buildTools(api) {
           id: role.id,
           name: role.name,
           avatar: role.avatar ?? '',
-          description: role.description ?? '',
+          summary: roleSummary(role),
           model: role.model,
           prompt: role.prompt,
           allow: role.allow,
@@ -605,7 +606,7 @@ export function buildTools(api) {
 
   register(tool(
     'baton_bot_save',
-    'Create or replace a named bot. `description` is a one-line summary of what this bot is good at (shown to the other bots in their roster; empty falls back to the prompt first line). `allow` keeps only those tools, `deny` removes them; use one or the other. `mcp` and `skills` are complete whitelists for this bot (an empty array allows none; omit either to allow every server/skill).',
+    'Create or replace a named bot. The prompt\'s first line is the roster summary other bots see (write what it is good at there), followed by the full instructions. `allow` keeps only those tools, `deny` removes them; use one or the other. `mcp` and `skills` are complete whitelists for this bot (an empty array allows none; omit either to allow every server/skill).',
     {
       type: 'object',
       additionalProperties: false,
@@ -613,8 +614,7 @@ export function buildTools(api) {
         id: { type: 'string', description: 'Bot id, e.g. dev / test / lead.' },
         name: { type: 'string', description: 'Display name; defaults to the id.' },
         avatar: { type: 'string', description: 'One emoji or one character shown in compact places; empty uses the first character of the name.' },
-        description: { type: 'string', description: 'One-line capability summary (what it is good at), at most 200 characters; empty derives the roster line from the prompt.' },
-        prompt: { type: 'string', description: 'Bot prompt; an agent-scoped system prompt section (takes effect on bound sessions at their next turn). Legacy hosts prepend it to the first wake only.' },
+        prompt: { type: 'string', description: 'Bot prompt; its first line is the one-line capability summary shown in other bots\' rosters. An agent-scoped system prompt section (takes effect on bound sessions at their next turn); legacy hosts prepend it to the first wake only.' },
         model: { type: 'string', description: 'Optional provider/model for sessions created for this bot.' },
         allow: { type: 'array', items: { type: 'string' }, description: 'Keep only these global tools.' },
         deny: { type: 'array', items: { type: 'string' }, description: 'Remove these global tools.' },
@@ -629,7 +629,6 @@ export function buildTools(api) {
         id: requireString(args, 'id'),
         name: args.name,
         avatar: args.avatar,
-        description: args.description,
         prompt: args.prompt,
         model: args.model,
         allow: args.allow,
@@ -639,7 +638,7 @@ export function buildTools(api) {
         load: args.load,
       })
       await api.pumpNow()
-      return { botId: role.id, name: role.name, avatar: role.avatar, description: role.description, allow: role.allow, deny: role.deny, mcp: role.mcp, skills: role.skills, load: role.load }
+      return { botId: role.id, name: role.name, avatar: role.avatar, allow: role.allow, deny: role.deny, mcp: role.mcp, skills: role.skills, load: role.load }
     },
     { presentCall: args => ({ card: 'generic', title: 'Save bot', kind: 'write', rawInput: args.id }) },
   ))

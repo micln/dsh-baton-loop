@@ -4,7 +4,7 @@
 
 ## 全局机器人（bot）
 
-机器人是全局共享的具名定义，不是 DSH 会话；本次集成暂不支持项目级机器人，未来可能考虑支持。机器人含头像 `avatar`、一句能力说明 `description`、提示词、并发容量 `load`、可选 model 和工具策略。历史内部字段、键与函数仍可保留 `role` 命名，不能擅自改掉兼容字段。
+机器人是全局共享的具名定义，不是 DSH 会话；本次集成暂不支持项目级机器人，未来可能考虑支持。机器人含头像 `avatar`、提示词（第一行即一句话能力摘要）、并发容量 `load`、可选 model 和工具策略。历史内部字段、键与函数仍可保留 `role` 命名，不能擅自改掉兼容字段。
 
 机器人页（面板「机器人」tab）的表单控件全部来自宿主实况，不要手输：
 
@@ -22,7 +22,7 @@
 - 工具限制失败时须报告错误，Baton 自己不唤醒该会话；`agent/created` hook 的失败不能证明外部独立调用会话也被阻止，不能宣称全局权限 fail-closed。
 - **提示词是 agent 作用域的 system prompt section**（2026-12-19 起，取代旧的首唤醒前缀）：`applyRolePolicy(sessionId)` 在同一次调用里与工具策略一起注册 `workbench:bot-role`（order 450，位于部署 persona prefix 0 与 `PLAN_POLICY` 500 之间），文本为 `role.prompt.trim()` 后面再接一份**其他机器人的精简名册**（见下节），只注册在该会话自己的 agent scope（不影响其他会话）。`bindRole`、`saveRole`（对**所有**已绑定会话）、`deleteRole`、`agent/created`、每次 wake/queue/liveness 前的 `applyRolePolicy` 都会重算；签名包含提示词+名册文本，所以保存新提示词后无需唤醒即对已绑定会话的下一回合生效（旧 section 先释放、再注册新文本）；解绑或删机器人会 dispose 旧 section，提示词清空但名册非空时 section 仍保留（只有名册）。注册/释放失败写入 `runtime.status.lastRoleError` 并返回 `failed`（wake fail-closed），释放失败留 sticky `uncertain`。宿主没有 agent 作用域 system prompt 服务时（旧宿主/缺失能力）`systemPromptAvailable()` 为 false，策略跳过 section 且不失败，回退到旧机制：提示词只在**一条会话的第一次唤醒**以 user 消息前缀注入——新会话（`decision.mode === 'fresh'` 的派单，或 `startIssue()` 建好后用 `wake:{mode:'reuse'}` 发的 `issue.started`），以及会话改绑到另一个机器人（`baton_bot_bind`）后的下一次唤醒；此时前缀**只有自己的提示词，不含名册**（名册只能靠 `baton_bot_list`）。之后只发 `wakeMessageText()` 的「为什么唤醒 / 接下来做什么」。是否注入必须在写 `wake:<messageId>` 意图时算好并记进意图（`{ phase:'intent', rolePrompt, role, rolePromptText }`）；提示词文本随意图一起冻结，重放一律用意图里的决定与文本，**不再读绑定或当前 role**（旧意图没有 `rolePromptText` 时回退现读），否则崩溃重投时正文会变、撞上「wake identity collision」。宿主级能力检测 `agentRuntime.supportsScopedSystemPrompt()` 为真时 `freshPromptRole()` 直接返回 `null`（不注入消息前缀、不写 rolePrompt 意图）。标记 `meta/rolePrompt_<sessionId> = { role, at }` 在 `agent.followup()` 之后立即写入（不再等 settle）：同一批 pump 里紧随其后的第二条唤醒（`issue.assigned` → `issue.started`，或第一次启动期间的评论）之前会在 2s settle 窗口里看不到 marker 而把整段提示词再拼一次；未落盘就崩溃由意图的冻结文本兜底重放。旧记录没有 `rolePrompt` 字段按 false（已投递过）。会话未绑定：行为不变。`wake-prompt-once.test.js` 钉死回退路径的首次注入、改绑、空提示词与崩溃重放；`role-system-prompt.test.js` 钉死 section 注册/替换/解绑/删除与降级。
 - 派单：`baton_task_dispatch` 的 `preset` 可直接填机器人 id——新会话按默认预设（`wakePreset`）打开，机器人的提示词与工具策略绑定到这条会话；填既不是机器人、也不是宿主预设的名字会在写事件前报错（见硬约束 24）。
-- 工具：`baton_bot_list` / `baton_bot_save` / `baton_bot_bind`（工具总数 19）。`baton_bot_save` 的 `load` 缺省取**当前设置里的** `agentLoadDefault`（保存时读 `config.agentLoadDefault`；传 0 或留空同样走默认），`avatar` 可选（空 = 名字首字），`description` 可选（能力说明，trim 后最多 200 字）。面板新建机器人时并发数留空 = 跟随默认。`baton_bot_save` 新增可选 `mcp`/`skills` 字符串数组（完整白名单；省略 = 全部，`[]` = 全不允许）。`baton_bot_list` 返回每个机器人的 `description`、`mcp`/`skills`（`null|string[]`）、`load` 和 `running`（当前 `in_progress` 需求数，不含排队）。
+- 工具：`baton_bot_list` / `baton_bot_save` / `baton_bot_bind`（工具总数 19）。`baton_bot_save` 的 `load` 缺省取**当前设置里的** `agentLoadDefault`（保存时读 `config.agentLoadDefault`；传 0 或留空同样走默认），`avatar` 可选（空 = 名字首字）。面板新建机器人时并发数留空 = 跟随默认。`baton_bot_save` 新增可选 `mcp`/`skills` 字符串数组（完整白名单；省略 = 全部，`[]` = 全不允许）。`baton_bot_list` 返回每个机器人的派生 `summary`（提示词第一行）、`mcp`/`skills`（`null|string[]`）、`load` 和 `running`（当前 `in_progress` 需求数，不含排队）。没有 `description` 参数/字段。
 - 自动派审（[`REVIEW-NOTIFY.md`](REVIEW-NOTIFY.md)）：`autoReviewer` 填机器人 id 时，每次提交为该机器人新开一个审查会话（预先 `bindRole`，按当前宿主能力套用提示词 section 或旧的首唤醒前缀、套工具策略）。机器人的 `model` **只在审查会话上生效**：在 `llm` 的 provider 里解析成 `{provider, model}`，钉到 `meta/sessionModel_<sessionId>`，`agentOptionsFor(sessionId)` 建会话时覆盖默认模型；其余会话仍不读机器人的 `model`。审查会话不计入机器人的并发 `load`，在它自己的结论之后退役。
 - 局限：MCP 现在按机器人收窄的是**宿主全局挂载**的服务器；项目级 `dsh-mcp-autoload` 的会话作用域注册仍不受机器人控制（见上方 MCP 条目）。Skills 已按机器人白名单控制（运行时遮蔽条目，不改技能文件本身）；用户直接手打 `/skill` 也被同一条目拦截。
 
@@ -49,12 +49,12 @@
 - 未修改工具勾选时，`rolePolicyForSave()` 原样保留原 `allow` 和 `deny`，不能把历史非空 allow 转成 deny，否则可能放权。修改勾选时，原 allow 非空则仍以 allow 保存，保留目录中不可见的历史项及原 deny；若可见项全不选则拒绝保存，因为空 allow 被宿主解释为不限制。
 - 原 allow 为空时，修改勾选以 deny 保存，保留目录中不可见的历史 deny；全不选仅禁止当前目录中的工具，未来新工具默认可用。空目录或勾选后工具目录变化时不能安全保存策略更改；未改工具时保留原策略，不因空目录推导出更宽权限。原策略丢失、机器人 ID 与草稿不符或策略已被并发修改时须重新读取，不静默覆盖。
 
-### 能力说明与跨机器人名册（2026-12-19）
+### 提示词第一行即名册摘要（2026-12-19）
 
-- `role.description`：一句话能力说明，`normalizeDescription()` trim 后截到 200 字（`DESCRIPTION_MAX`），缺省 `''`；`normalizeRole` 给旧数据补 `''`。面板「基本信息」在头像提示和提示词之间放一个单行输入（`.wb-role-description`，maxLength 200）。草稿有 `description` 和 `originalDescription`（来自 `roleDraftPolicy`）。
-- 名册是纯函数 `botRosterText(roles, selfId)`（`roles.js` 导出）：按 id 排序、**排除自己**，每行 `- id（name）：摘要`；摘要 = `description`，为空时回退 prompt 第一行（`…`，超过 80 字截断）。末尾一行指引：调用 `baton_bot_list` 看完整提示词/工具/技能/占用，用 `baton_issue_assign`（assignee=bot id）或 `baton_task_dispatch`（preset=bot id, mode=fresh）派活。没有任何其他机器人时返回 `''`。
-- `applyRolePolicy` 把 `role.prompt.trim()` 与名册以 `\n\n` 拼成**同一个** `workbench:bot-role` section 文本，并把它放进 `signature`：任何一个机器人改名/改说明/增删，都会让下一次对某个已绑定会话的 `applyRolePolicy` 重新注册 section。`saveRole` 本身只重放**绑定该角色**的会话，所以别的机器人的名册要到下一次唤醒/入队/巡检（每次都会 apply）才刷新——不是实时。
+- 没有独立的能力说明字段：机器人的提示词承担两件事——**第一行是给其他机器人看的简介**（`roleSummary` 取第一个非空行、trim、超过 80 字截断加 `…`），其余是给本会话的完整指令。`baton_bot_list` 里的 `summary` 也从这个第一行派生（不是存储字段，也不接受 `description` 参数）。写提示词时按「第一行简介 + 换行 + 详细指令」来写；否则名册会取到提示词开头（长的话截 80 字）。
+- 名册是纯函数 `botRosterText(roles, selfId)`（`roles.js` 导出）：按 id 排序、**排除自己**，每行 `- id（name）：摘要`；末尾一行指引：调用 `baton_bot_list` 看完整提示词/工具/技能/占用，用 `baton_issue_assign`（assignee=bot id）或 `baton_task_dispatch`（preset=bot id, mode=fresh）派活。没有任何其他机器人时返回 `''`。
+- `applyRolePolicy` 把 `role.prompt.trim()` 与名册以 `\n\n` 拼成**同一个** `workbench:bot-role` section 文本，并把它放进 `signature`：任何一个机器人改提示词第一行/名字/增删，都会让下一次对某个已绑定会话的 `applyRolePolicy` 重新注册 section。`saveRole` 本身只重放**绑定该角色**的会话，所以别的机器人的名册要到下一次唤醒/入队/巡检（每次都会 apply）才刷新——不是实时。
 - 旧宿主（`systemPromptAvailable()` 为 false）只走 `wake.js` 首唤前缀，`rolePromptText()` 仍只有自己的 prompt；名册只能靠 `baton_bot_list`。这是已知降级。
-- 种子：`steward` / `verifier` 有 `description`；`steward` 的 prompt 点名先 `baton_bot_list` 看能力与 `running/load` 再派单。`seedRoles` 不会覆盖已存在机器人的 prompt/description（旧机器人 description 为空 → 名册回退到 prompt 第一行）。`client.js` 的 `ROLE_SEEDS` 兜底同步。
-- 旧宿主 RPC 降级：`roleSave`/`botSave` 第 11 参是 `description`。错误含 `arguments-invalid` + `description` 时：描述没改过 → 用 10 参重试（上一版宿主）；10 参还被拒（8 参宿主）或直接报 mcp/skills 时：access 没改过 → 用 8 参重试；改过就显示 `roleDescriptionNeedsRestart` / `roleAccessNeedsRestart`，不静默丢。`staleDescriptionSignature` / `roleDescriptionChanged` 挂在 client `core` 上供测试。
+- 种子：`steward` / `verifier` 的 prompt 第一行是能力摘要，第二行起才是角色指令；`steward` 的 prompt 点名先 `baton_bot_list` 看能力与 `running/load` 再派单。`seedRoles` 不会覆盖已存在机器人的 prompt。`client.js` 的 `ROLE_SEEDS` 兜底同步。
+- RPC 保持 10 参（末尾 `mcp`,`skills`）；旧宿主只认 8 参时沿用既有 `staleAccessSignature` / `roleAccessNeedsRestart` 降级，没有第 11 参描述参数。
 - `baton_bot_list` 的 `running` 用 `api.listIssues({ state: 'in_progress', limit: 100000 })` 统计（queries 的默认 limit 20 会截断，不能省略）；按 `issue.assignee === role.id` 计数。`mcp`/`skills` 直接回 `null | string[]`。

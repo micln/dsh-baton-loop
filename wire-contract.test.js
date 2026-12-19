@@ -23,7 +23,7 @@ test('bot RPCs retain legacy descriptors for hot-reloaded clients', () => {
   assert.deepEqual(methods.get('botBind').parameters.map(item => item.name), ['sessionId', 'botId'])
   assert.deepEqual(methods.get('roleBind').parameters.map(item => item.name), ['sessionId', 'roleId'])
   for (const name of ['botSave', 'roleSave']) {
-    assert.deepEqual(methods.get(name).parameters.map(item => item.name).slice(-3), ['mcp', 'skills', 'description'])
+    assert.deepEqual(methods.get(name).parameters.map(item => item.name).slice(-2), ['mcp', 'skills'])
   }
   assert.deepEqual(methods.get('mcpServers').parameters.map(item => item.name), [])
 })
@@ -233,22 +233,4 @@ test('bot MCP and skills selections use null for all and an array for a whitelis
   assert.equal(restored.skills, null)
   assert.deepEqual(restored.originalAccess, { mcp: ['alpha'], skills: null })
   assert.equal(roleAccessChanged(restored), false)
-})
-
-test('bot capability summary change detection and stale-host signature', () => {
-  const { roleDraftPolicy, roleDescriptionChanged, staleDescriptionSignature, persistRoleDraft, readRoleDraft } = client.core
-  const draft = { id: 'dev', ...roleDraftPolicy({ id: 'dev', description: '擅长测试' }, []) }
-  assert.equal(roleDescriptionChanged(draft), false)
-  assert.equal(roleDescriptionChanged({ ...draft, description: '擅长审查' }), true)
-  assert.equal(roleDescriptionChanged({ id: 'new', description: '' }), false, 'a draft from before the field existed is unchanged')
-  assert.equal(staleDescriptionSignature(new Error('gateway/arguments-invalid: unexpected "description"')), true)
-  assert.equal(staleDescriptionSignature(new Error('gateway/arguments-invalid: unexpected "mcp"')), false)
-  assert.equal(staleDescriptionSignature(new Error('network failure')), false)
-
-  const storage = memoryStorage()
-  persistRoleDraft(storage, { ...draft, description: '擅长审查' })
-  const restored = readRoleDraft(storage)
-  assert.equal(restored.description, '擅长审查')
-  assert.equal(restored.originalDescription, '擅长测试')
-  assert.equal(roleDescriptionChanged(restored), true)
 })
