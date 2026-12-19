@@ -173,3 +173,11 @@
 - **种子 prompt 第一行是摘要**：`steward`/`verifier` 的 prompt 第一行是能力摘要、第二行起是角色指令；`steward` prompt 点名先 `baton_bot_list`。`seedRoles` 只插入缺失角色、**不覆盖已有机器人的 prompt**，所以既有机器人的名册摘要就是它现有 prompt 的第一行（长则截 80）。`client.js` 的 `ROLE_SEEDS` 兜底同步。
 - **RPC 仍是 10 参**：`wire.js`/`client.js` 的 `WORKBENCH_SPEC` 第 9、10 参是 `mcp`,`skills`（`wire-contract.test.js` 钉住 `slice(-2)`）；旧宿主只认 8 参时沿用 `staleAccessSignature` / `roleAccessNeedsRestart` 降级。不要再加 `description` 参数。
 - **UI**：`RoleBody` 没有能力说明输入框；提示词 textarea 仍是第一个 textarea（rows=4），别在它前面加别的 textarea。`client.js` 行数回到 7089（与改动前一致），`size-limit.test.js` LEGACY 保持 7089。
+
+## 2026-12-19 Bot 新建入口与自动 ID
+
+- **ID 自动生成且只读**：`newRoleId(roles, random = Math.random)`（client.js）生成 `bot-` + 8 位随机 base36，循环重掷直到不在当前 `roles` 名单里（`random` 参数供测试注入）；`newRoleDraft(roles, tools)` = 空 name/avatar/prompt + 生成 id + `roleDraftPolicy(null, tools)`。`RoleBody` 的 id 输入是 `readOnly: true` + `aria-readonly`，没有 `onChange`；`title` 用 `roleIdHint`。别把 id 改回可编辑——需求/派单/stage 都按这个 id 引用机器人，改名会留下悬挂引用。
+- **所有「空白草稿」都必须带生成 id**：初始 state（无存档草稿时）、`removeRoleDraft` 删除后的重置、`RoleBody` 的 `empty` 兜底都用 `newRoleDraft`；`readRoleDraft` 读到的旧草稿 id 为空时，state 初始化补一个。`save()` 假定 draft.id 非空；`baton_bot_save`/`roleSave` RPC 的签名没变（仍要显式 id，面板传草稿里的生成值）。
+- **草稿持久化闸门**：`persistRoleDraft` 原来在 `id/name/prompt` 全空时跳过——现在空草稿有生成 id 了，必须改成「`name === '' && prompt === '' && textOf(draft.originalPolicy?.id) === ''` 才跳过」，否则删除后/首次的空草稿会覆盖存档，`wire-contract.test.js` 的 delayed bot deletion 用例会挂。选中的已有机器人有 `originalPolicy.id`，照常持久化。
+- **新建入口位置**：`RoleBody` 底部 `.wb-actions.wb-role-actions` 最前的 `.wb-btn.wb-role-new` 按钮（`t('roleNew')`），`onClick` 设 `roleId: ''`、`roleDraft: newRoleDraft(...)`、清 `roleError/notice`，`disabled: state.busy`。列表为空时右侧 `RoleBody` 仍渲染，所以空态也能新建。`RoleBody` 的点击测试在 `tool-groups.test.js`（stub React + `core.panel`）。
+- **额度**：`client.js` 7138（+49 行，一次上调），`size-limit.test.js` 的 LEGACY 同步；测试新增 `tool-groups.test.js` 的 `newRoleId` 与新按钮/只读 id 两个用例（全量 924 tests / 916 pass / 8 skipped / 0 fail）。

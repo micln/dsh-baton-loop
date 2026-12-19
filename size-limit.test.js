@@ -43,7 +43,9 @@ const LEGACY = {
   // (feat/worktree-merge-actions). Combined final count: 7088. No headroom.
   // 7089 carries the detail-header project/time row (1d87701) together with the
   // visible jump-back chip label (feat/jump-back-visible): +1 line each, none spare.
-  'client.js': 7089,
+  // 7138 (2026-12-19) adds the New bot button, the generated read-only bot id
+  // (`newRoleId`/`newRoleDraft`) and the blank-new-draft persistence guard. No headroom.
+  'client.js': 7138,
 }
 
 const dir = new URL('.', import.meta.url)
