@@ -1,3 +1,5 @@
+import { MR_WATCH_MODES } from './mr-watch.js'
+
 /**
  * Plugin configuration: every knob's default, and the normalization that
  * coerces bad values instead of crashing a host.
@@ -85,6 +87,15 @@ export const DEFAULTS = Object.freeze({
    * is off; a bot id opens a fresh read-only review session per new head sha.
    */
   mrReviewer: '',
+  /**
+   * How `mr-watch.js` discovers merge requests without webhooks: `off`
+   * (default), `auto` (pick gh / glab / gt from the workspace git remote, or
+   * probe an unknown self-hosted host), `gh`, `glab` or `gt`. The value is a
+   * per-project settings knob (`mrWatch`).
+   */
+  mrWatch: 'off',
+  /** Poll interval for the MR watcher, in milliseconds (minimum 5s). */
+  mrWatchIntervalMs: 60_000,
   humanFinalAcceptance: true,
   reviewerDifferentModel: false,
   /** CI gate (ci-link.js, docs/CI-LINK.md): submit/accept need a green CI result. Off = unchanged. */
@@ -130,6 +141,10 @@ export function normalizeConfig(raw) {
     maxConcurrentWakes: positive(config.maxConcurrentWakes, DEFAULTS.maxConcurrentWakes),
     perIssueWakeBudget: positive(config.perIssueWakeBudget, DEFAULTS.perIssueWakeBudget),
     worktreeMode: config.worktreeMode === 'per-issue' ? 'per-issue' : 'off',
+    mrWatch: typeof config.mrWatch === 'string' && MR_WATCH_MODES.includes(config.mrWatch.trim().toLowerCase())
+      ? config.mrWatch.trim().toLowerCase()
+      : 'off',
+    mrWatchIntervalMs: positive(config.mrWatchIntervalMs, DEFAULTS.mrWatchIntervalMs),
     requireCiPass: config.requireCiPass === true,
     worktreeBase: typeof config.worktreeBase === 'string' ? config.worktreeBase.trim() : '',
     worktreeTimeoutMs: positive(config.worktreeTimeoutMs, DEFAULTS.worktreeTimeoutMs),

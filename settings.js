@@ -94,6 +94,13 @@ export const SETTINGS_FIELDS = Object.freeze([
     description: 'Bot id that reviews new commits on a linked merge request in a fresh session; "none" (or empty) turns it off.',
   }),
   Object.freeze({
+    key: 'mrWatch',
+    scope: 'both',
+    kind: 'enum',
+    options: Object.freeze(['off', 'auto', 'gh', 'glab', 'gt']),
+    description: 'How to discover merge requests for worktree requirements without webhooks: off, auto (detect from the git remote), gh (GitHub CLI), glab (GitLab CLI) or gt (Gitea CLI).',
+  }),
+  Object.freeze({
     key: 'humanFinalAcceptance',
     scope: 'both',
     kind: 'bool',

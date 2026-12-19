@@ -54,6 +54,7 @@
     "worktree.js",
     "ci-link.js",
     "mr-link.js",
+    "mr-watch.js",
     "tools-ci.js",
     "client.js",
     "client.dicts.js",
