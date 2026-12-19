@@ -130,8 +130,7 @@ window.__ModuleLoader__.load({
 .wb-assign-plus{font-size:16px;line-height:1;font-weight:500;pointer-events:none;transform:translateY(-.5px)}
 .wb-detail{container-type:inline-size;flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
 .wb-detail-head{flex:none;padding:10px 20px 12px;border-bottom:1px solid ${BORDER};background:transparent}
-.wb-crumb{display:flex;align-items:center;gap:6px;font-size:var(--wb-meta);line-height:var(--wb-meta-lh);color:${MUTED};min-width:0}
-.wb-crumb-project{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:45ch}
+.wb-detail-project{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:45ch;min-width:0}
 .wb-title-row{display:flex;align-items:baseline;gap:8px;min-width:0}
 .wb-title-row .wb-title{flex:1 1 auto;min-width:0}
 .wb-title{font-size:18px;line-height:26px;font-weight:600;margin:4px 0 8px;overflow-wrap:anywhere;color:${TEXT}}

@@ -5738,17 +5738,16 @@ window.__ModuleLoader__.load({
                     h('span', null, t('pickIssue')))
                   : h(React.Fragment, null,
                     h('div', { className: 'wb-detail-head' },
-                      h('div', { className: 'wb-crumb' },
-                        issue.workspaceTitle === null || issue.workspaceTitle === undefined
-                          ? null
-                          : h(React.Fragment, null,
-                            h('span', { className: 'wb-crumb-project', title: issue.workspacePath ?? '' }, projectTitle(t, issue)),
-                            h('span', null, '·')),
-                        h('span', null, relTime(issue.createdAt))),
                       h('div', { className: 'wb-title-row' },
                         h(IssueIdChip, { t, id: issue.id }),
                         h('div', { className: 'wb-title' }, issue.title)),
                       h('div', { className: 'wb-detail-meta' },
+                        issue.workspaceTitle === null || issue.workspaceTitle === undefined
+                          ? null
+                          : h(React.Fragment, null,
+                            h('span', { className: 'wb-detail-project', title: issue.workspacePath ?? '' }, projectTitle(t, issue)),
+                            h('span', null, '·')),
+                        h('span', null, relTime(issue.createdAt)),
                         h('span', { className: 'wb-pill', 'data-tone': stateTone(issue.state), 'data-dot': true },
                           stateLabel(t, issue.state)),
                         h('span', { className: 'wb-pill wb-owner', title: t('assignee') },
