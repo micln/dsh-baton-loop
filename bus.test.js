@@ -153,6 +153,32 @@ test('reviving a dead letter rewinds its cursor so the event is offered again', 
   assert.ok(bus.cursorOf('dispatch') < first.seq + 1)
 })
 
+test('a pair that succeeds after one or two failures clears its stale retry count', () => {
+  for (const failures of [1, 2]) {
+    const bus = newBus()
+    const event = bus.append({ ...base, dedupeKey: `retry-${failures}` }).event
+    for (let attempt = 0; attempt < failures; attempt += 1) {
+      assert.deepEqual(bus.fail('dispatch', event.seq, 'boom'), { attempts: attempt + 1, dead: false })
+      assert.equal(bus.deadLetters().length, 0, 'a retrying pair is not a dead letter')
+    }
+    bus.ack('dispatch', event.seq)
+    assert.deepEqual(bus.deadLetters(), [])
+    assert.equal(bus.cursorOf('dispatch'), event.seq)
+  }
+})
+
+test('a genuine dead letter survives ack and keeps its attempt count', () => {
+  const bus = newBus()
+  const event = bus.append({ ...base, dedupeKey: 'dead' }).event
+  bus.fail('dispatch', event.seq, 'x')
+  bus.fail('dispatch', event.seq, 'x')
+  assert.deepEqual(bus.fail('dispatch', event.seq, 'x'), { attempts: MAX_ATTEMPTS, dead: true })
+  assert.equal(bus.deadLetters().length, 1)
+  bus.ack('dispatch', event.seq)
+  assert.equal(bus.deadLetters().length, 1, 'acking a dead pair does not erase the letter')
+  assert.equal(bus.deadLetters()[0].attempts, MAX_ATTEMPTS)
+})
+
 test('wake message ids are deterministic per (event, target)', () => {
   assert.equal(deriveWakeMessageId(5, 'reuse:s1'), deriveWakeMessageId(5, 'reuse:s1'))
   assert.notEqual(deriveWakeMessageId(5, 'reuse:s1'), deriveWakeMessageId(5, 'reuse:s2'))
