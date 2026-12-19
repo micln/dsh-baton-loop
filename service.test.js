@@ -241,12 +241,14 @@ test('bot RPC carries JSON mcp/skills selections and rejects malformed ones', as
   assert.deepEqual(await service.mcpServers(), { items: ['codegraph'] })
   assert.deepEqual(await service.skills(), { items: [{ name: 'alpha', description: 'a skill' }] })
 
-  const saved = service.roleSave('bot', 'Bot', 'prompt', '', '', '', 1, '', JSON.stringify(['codegraph']), JSON.stringify(['alpha']))
+  const saved = service.roleSave('bot', 'Bot', 'prompt', '', '', '', 1, '', JSON.stringify(['codegraph']), JSON.stringify(['alpha']), '  写代码  ')
   assert.deepEqual(saved.role.mcp, ['codegraph'])
   assert.deepEqual(saved.role.skills, ['alpha'])
+  assert.equal(saved.role.description, '写代码')
   const all = service.roleSave('bot', 'Bot', 'prompt', '', '', '', 1, '', '', '')
   assert.equal(all.role.mcp, null)
   assert.equal(all.role.skills, null)
+  assert.equal(all.role.description, '')
 
   for (const bad of ['not-json', '{}', '[1]']) {
     assert.throws(() => service.roleSave('bot', 'Bot', 'prompt', '', '', '', 1, '', bad, ''), /JSON array of names/)

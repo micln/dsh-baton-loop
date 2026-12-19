@@ -16,9 +16,50 @@ export function normalizeSelection(value) {
   return [...new Set(value.filter(item => typeof item === 'string' && item.trim() !== '').map(item => item.trim()))].sort()
 }
 
+/** Longest capability summary stored per bot; the roster quotes it to every other bot. */
+export const DESCRIPTION_MAX = 200
+
+/** Trim and clip a free-text capability summary ("what this bot is good at"). */
+export function normalizeDescription(value) {
+  return typeof value === 'string' ? value.trim().slice(0, DESCRIPTION_MAX) : ''
+}
+
+/** One-line capability summary for the roster: description, else the prompt's first line. */
+export function roleSummary(role) {
+  const description = normalizeDescription(role?.description)
+  if (description !== '') return description
+  const prompt = typeof role?.prompt === 'string' ? role.prompt.trim() : ''
+  const firstLine = prompt.split(/\r?\n/).map(line => line.trim()).find(line => line !== '') ?? ''
+  return firstLine.length > 80 ? `${firstLine.slice(0, 80)}…` : firstLine
+}
+
+/**
+ * The compact roster every bound bot hears in its system prompt: who else
+ * exists and what each one is good at, so work can be routed by capability
+ * without first guessing a tool call. Current load is not included (it changes
+ * with every issue); `baton_bot_list` reports it.
+ */
+export function botRosterText(roles, selfId = null) {
+  const rows = (Array.isArray(roles) ? roles : [])
+    .filter(role => role !== null && typeof role === 'object' && typeof role.id === 'string' && role.id !== '' && role.id !== selfId)
+    .sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
+    .map(role => {
+      const name = typeof role.name === 'string' && role.name !== '' ? role.name : role.id
+      const summary = roleSummary(role)
+      return `- ${role.id}（${name}）${summary === '' ? '' : `：${summary}`}`
+    })
+  if (rows.length === 0) return ''
+  return [
+    '工作台里的其他机器人（可协作的角色）：',
+    ...rows,
+    '以上是精简名册。需要完整提示词、工具/技能白名单与当前占用时调用 baton_bot_list；派活用 baton_issue_assign（assignee=机器人 id）或 baton_task_dispatch（preset=机器人 id，mode=fresh）。按能力与余量挑人。',
+  ].join('\n')
+}
+
 function normalizeRole(role) {
   return {
     ...role,
+    description: normalizeDescription(role.description),
     allow: normalizeToolNames(role.allow),
     deny: normalizeToolNames(role.deny),
     mcp: normalizeSelection(role.mcp),
@@ -87,6 +128,7 @@ function saveRole(input) {
     id,
     name: typeof input.name === 'string' && input.name !== '' ? input.name : id,
     avatar: normalizeAvatar(input.avatar),
+    description: normalizeDescription(input.description),
     prompt: typeof input.prompt === 'string' ? input.prompt : '',
     model: typeof input.model === 'string' && input.model !== '' ? input.model : null,
     // How many requirements this agent may run at once. An explicit 0/absent
@@ -129,7 +171,8 @@ function seedRoles() {
       // A compass: the dispatcher points work at the right role. Avatars are
       // optional, so an empty one still renders the name's first character.
       avatar: '🧭',
-      prompt: '你是大总管：负责接住所有需求、判断优先级、指派给合适的角色、跟踪进度并在需求验收后推动收尾。先读需求再动手；需要别人干活时用工作台工具派单，不要自己闷头改代码。',
+      description: '接需求、判断优先级，按机器人能力与余量派单、跟踪进度并推动验收后收尾',
+      prompt: '你是大总管：负责接住所有需求、判断优先级、指派给合适的角色、跟踪进度并在需求验收后推动收尾。先读需求再动手；需要别人干活时先用 baton_bot_list 看各机器人的能力、工具/技能与占用（running/load），再按能力和余量用 baton_issue_assign 或 baton_task_dispatch 派给最合适的机器人，不要自己闷头改代码。',
       // A dispatcher supervises several requirements at once; 1 would park every
       // second requirement in Ready with no explanation.
       load: 3,
@@ -138,6 +181,7 @@ function seedRoles() {
       id: 'verifier',
       name: '审查员',
       avatar: '🔍',
+      description: '独立审查验收：重跑验收命令、逐条核对证据，不替提交者改代码',
       // Its job is the independent check: re-run the command criteria instead of
       // trusting the submitted excerpt, and refuse evidence-free submissions.
       prompt: '你是审查员：独立核对需求与验收标准。先读需求与证据，逐条核对；有 command 的断言要自己重跑一遍，结果不符就打回并写明哪条不符。不要替提交者改代码，也不要接受没有证据的提交。',
@@ -249,7 +293,11 @@ function applyRolePolicy(sessionId) {
   }
   const empty = filter.allow === undefined && filter.deny === undefined
   const prompt = typeof role.prompt === 'string' ? role.prompt.trim() : ''
-  const signature = JSON.stringify([roleId, filter, prompt])
+  // The roster rides the same agent-scoped section as the bot's own prompt, so
+  // every role change (a new bot, a new description) refreshes it on the next
+  // apply. It is part of the signature for that reason.
+  const sectionText = [prompt, botRosterText(listRoles(), roleId)].filter(text => text !== '').join('\n\n')
+  const signature = JSON.stringify([roleId, filter, sectionText])
   if (previous?.agent === agent && previous.signature === signature) return empty ? 'empty' : 'applied'
   try {
     // The system prompt section is replaced in place: the host rejects a
@@ -267,8 +315,8 @@ function applyRolePolicy(sessionId) {
       }
     }
     let promptDispose
-    if (prompt !== '' && typeof agent.systemPromptAvailable === 'function' && agent.systemPromptAvailable()) {
-      promptDispose = agent.applySystemPromptSection(BOT_PROMPT_SECTION, prompt)
+    if (sectionText !== '' && typeof agent.systemPromptAvailable === 'function' && agent.systemPromptAvailable()) {
+      promptDispose = agent.applySystemPromptSection(BOT_PROMPT_SECTION, sectionText)
     }
     let dispose
     try {
