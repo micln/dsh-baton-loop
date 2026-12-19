@@ -183,7 +183,7 @@ export function createMrLink({ runtime, trace = () => {}, emit, knob, getRole, b
         dedupeKey,
         payload: {
           issueId: match.issueId,
-          comment: { id: commentId, actor: author, body },
+          comment: { id: commentId, actor, body },
           summary,
           via: 'mr',
           externalEventId: event.id,
@@ -225,6 +225,9 @@ export function createMrLink({ runtime, trace = () => {}, emit, knob, getRole, b
     if (parsed === null) return diagnose(event, { ok: false, kind: 'pr', reason: 'not-a-pr-signal' })
     if (parsed.error) return diagnose(event, { ok: false, kind: 'pr', reason: 'invalid-pr', detail: parsed.error })
     const { signal } = parsed
+    if (signal.state !== 'open') {
+      return diagnose(event, { ok: false, kind: 'mr_review', issueId: signal.issueId, reason: 'pr-state', detail: signal.state })
+    }
     if (signal.sha === undefined) return diagnose(event, { ok: false, kind: 'pr', reason: 'missing-sha' })
     const match = matchIssue(signal, issues())
     if (match.issueId === undefined) return diagnose(event, { ok: false, kind: 'mr_review', reason: 'no-match', detail: match.reason, headSha: signal.sha, prUrl: signal.url })
