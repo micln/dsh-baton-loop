@@ -16,6 +16,8 @@
 
 三个字段都是 `scope: 'both'`，2026-11-30 起在设置页可见（`autoReviewer` 是带「关闭」的机器人下拉，另两个是勾选框，见 [`SETTINGS.md`](SETTINGS.md)）；也可以写 `<workspace>/.baton/settings.json` 或 profile `config`。保存请求里没带的键由 `keepUnlistedSettings()` 保留。
 
+**与 MR 审查的关系**：`mrReviewer`（MR 新提交时开 fresh 只读代码审查会话，结论走 `wb_issue_comment`）是独立设置，与这里的 `autoReviewer` 互不影响；`reviewerDifferentModel` 只约束自动派审，MR 审查不做同模型拦截。细节见 [`MR-LINK.md`](MR-LINK.md)。
+
 ### 流程
 
 1. `issue.submitted` 被 dispatch 消费时（在闸门之前），`autoReview.onEvent` 检查：开关开着、需求当前仍是 `awaiting_acceptance`、`reviewRequest.submittedEventId` 不是这次提交。

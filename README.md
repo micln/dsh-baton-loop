@@ -165,6 +165,10 @@ A requirement enters the first stage when it starts (the dev/test `phase` is the
 
 GitHub (`pull_request`, `check_suite`, `check_run`, `workflow_run`, `status`) and generic CI deliveries (`{ "kind": "ci", "conclusion": "failure", "branch": "…", "sha": "…", "url": "…", "name": "…" }` or `{ "kind": "pr", "url": "…", "state": "merged" }`) arriving at the HTTP ingress are linked to a requirement by, in order: an explicit `issueId`, a branch named `baton/<issueId>`, a branch / commit / PR already linked to one requirement, or the requirement id written in the PR title, body or branch. Unmatched deliveries only leave a diagnostic. The requirement records `links.prs` and a per-commit `ci` roll-up (any failure fails, all success passes); the state never changes. The first failure of a commit while the requirement is in progress or awaiting acceptance wakes the follow-up session once, naming the failing check and its link; success never wakes. `wb_issue_link` lets an agent register the PR it opened. With `requireCiPass: true` (project or global, off by default, a checkbox in the Settings tab) submitting and accepting need a green latest CI result; the panel's override still passes. `issue.ci` (failures) and `issue.pr_merged` are subscribable notices. Webhook events to tick, payload shapes and gate wording: [`docs/CI-LINK.md`](docs/CI-LINK.md).
 
+## MR linking (comments and new-commit review)
+
+GitHub webhooks for `issue_comment` (pull-request comments only), `pull_request_review_comment`, `pull_request_review`, and `pull_request` (`opened` / `reopened` / `synchronize`) link back to the requirement: MR comments are appended as `issue.commented` and wake the follower (an accepted requirement reopens), and new PR commits open a fresh read-only code-review session for `mrReviewer` (off by default; set it to a bot id in the profile, project settings or the Settings tab; independent of `autoReviewer`). Generic senders can post `{ "kind": "mr_comment", … }` or `{ "kind": "pr", "action": "synchronize", … }` payloads; `ingress.github.ignoreAuthors` (profile config only) skips listed comment authors. Details, payload examples and limitations: [`docs/MR-LINK.md`](docs/MR-LINK.md).
+
 ## Per-requirement worktree (optional)
 
 Off by default; with it off nothing changes and git is never called. Set `worktreeMode` to `per-issue` for a project (settings tab, or `"worktreeMode": "per-issue"` in `.baton/settings.json`) and every requirement that starts gets its own git worktree at `<workspace>/.baton/worktrees/<issueId>` on branch `baton/<issueId>`, cut from the current HEAD (or the profile's `config.worktreeBase`). `.baton/worktrees/` is added to the repository's `.git/info/exclude`, so `git status` stays clean and no tracked file changes. The session still opens in the workspace (so the sidebar groups it); its wake message names the worktree path and branch and tells the agent to work and commit only there, never on the main branch. Once the requirement is accepted or closed and its session retired, a clean worktree is removed with `git worktree remove` (no `--force`) and the branch is kept; a dirty one is left in place. A workspace that is not a git repository starts without a worktree; a git failure is a failed start (retried with backoff, then blocked). In the settings tab the field is a dropdown (off / per-issue). Details: [`docs/WORKTREE.md`](docs/WORKTREE.md).
@@ -246,7 +250,9 @@ workbench:
   quietHours: '23:00-08:00'
   ingress:
     generic: { secret: 'env:WB_INGRESS_SECRET' }   # body cap is a fixed 256 KiB; larger gets 413
-    github: { secret: 'env:WB_GITHUB_SECRET' }
+    github:
+      secret: 'env:WB_GITHUB_SECRET'
+      ignoreAuthors: []    # MR comment authors to skip (case-insensitive); profile config only
   notify:
     outbound:              # each { url, secret?, events?, format? }; no events = task.completed only
       - url: https://oapi.dingtalk.com/robot/send?access_token=…
@@ -254,6 +260,7 @@ workbench:
         format: dingtalk   # generic (default) | dingtalk
         events: [issue.blocked, issue.submitted, issue.machine_reviewed, issue.review_skipped, task.failed]
   autoReviewer: ''         # bot id = review every submission in a fresh session; '' / none = off
+  mrReviewer: ''           # bot id = read-only review of new commits on a linked MR; '' / none = off
   humanFinalAcceptance: true   # a reviewer accept is a machine pre-review; a human decides
   reviewerDifferentModel: false # skip the review when reviewer and follower share a model
   agentDefaults: {}        # { provider, model, reasoningEffort } for fresh-session dispatch;
@@ -279,7 +286,7 @@ npm test          # node --test, no network, no install needed
 npm pack --dry-run
 ```
 
-Layout: `index.js` (host plugin: wiring, bus pump, dispatch, boot/dispose) with its parts in `emit-event.js` (single event write path), `projects.js` (`.baton/` snapshots), `settings-api.js`, `roles.js`, `queue.js`, `liveness.js`, `agent-sessions.js`, `wake.js` / `wake-message.js`, `queries.js`, `commands-api.js`, `ingress-http.js`, `plugin-config.js`, `restart.js`; `workspace-sync.js` (keeps sessions grouped under the workspace that owns their cwd), `bus.js` (envelope, claim/lease, cursors, dead letters), `policy.js` (decision chain + gates), `issue.js` (issue/task state-machine helpers), `flows.js` (state/event model definitions: states, events, triggers, consumers, designed moves), `store.js` (storage-domain tables with a synchronous shadow), `tools.js` + `tools-progress.js` + `tools-ci.js` (the eighteen tools), `ci-link.js` (CI/PR linking and the CI gate), `progress.js` (issue progress records), `commands.js` (payload builders shared by tools and panel), `service.js` + `wire.js` + `typert.js` (the Remote surface), `client.js` (browser bundle).
+Layout: `index.js` (host plugin: wiring, bus pump, dispatch, boot/dispose) with its parts in `emit-event.js` (single event write path), `projects.js` (`.baton/` snapshots), `settings-api.js`, `roles.js`, `queue.js`, `liveness.js`, `agent-sessions.js`, `wake.js` / `wake-message.js`, `queries.js`, `commands-api.js`, `ingress-http.js`, `plugin-config.js`, `restart.js`; `workspace-sync.js` (keeps sessions grouped under the workspace that owns their cwd), `bus.js` (envelope, claim/lease, cursors, dead letters), `policy.js` (decision chain + gates), `issue.js` (issue/task state-machine helpers), `flows.js` (state/event model definitions: states, events, triggers, consumers, designed moves), `store.js` (storage-domain tables with a synchronous shadow), `tools.js` + `tools-progress.js` + `tools-ci.js` (the eighteen tools), `ci-link.js` (CI/PR linking and the CI gate), `mr-link.js` (MR comment and new-commit review linking), `progress.js` (issue progress records), `commands.js` (payload builders shared by tools and panel), `service.js` + `wire.js` + `typert.js` (the Remote surface), `client.js` (browser bundle).
 
 `WB_DEBUG=1` writes a boot trace to `/tmp/wb-workbench-debug.log`.
 

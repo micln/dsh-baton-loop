@@ -8,6 +8,7 @@
 
 1. **入口只归一化**：`POST /workbench/ingress/github` 收到 `x-github-event` 为 `pull_request` / `check_suite` / `check_run` / `workflow_run` / `status` 的请求时，把正文瘦身成下文的扁平载荷（GitHub 原始正文常超过总线 16 KiB 内联上限），照旧 append 为 `external.received`。其它 GitHub 事件与 `/generic` 的正文照旧原样存。签名校验、幂等键（`x-github-delivery` / `x-request-id`）不变。入口不读需求、不唤醒。
    请求体有硬上限 **256 KiB**（`ingress-http.js` 的 `MAX_INGRESS_BODY_BYTES`）：`content-length` 已超限时直接 413 不读流，流式实际字节超限时立即清空缓存并 413，均不 emit；按字节数（不是字符数）计，超限请求不再无上限占用内存。该上限是常量，不是配置项。
+   MR 评论/审查事件（`issue_comment` 仅 PR、`pull_request_review_comment`、`pull_request_review`）由 `mrGithubPayload` 瘦身成 `kind: 'mr_comment'`，见 [`MR-LINK.md`](MR-LINK.md)。
 2. **dispatch 侧生产者**：`createCiLink().onEvent` 在 dispatch 里读到 `external.received`，找到所属需求后写一条需求事件：
    - PR → `issue.linked`（`payload.pr = { url, number?, state, branch?, sha? }`）
    - 一次 CI 结果 → `issue.ci`（`payload.run = { name, conclusion, sha?, url? }`，`payload.alert` 见 §5）
@@ -20,7 +21,7 @@
 
 | GitHub 事件 | 映射 | 说明 |
 |---|---|---|
-| Pull requests | `issue.linked` | `opened` / `reopened` / `synchronize` / `edited` / `ready_for_review` / `closed`（`merged: true` 记为 `merged`，否则 `closed`）；`synchronize` 带新 head sha，会让 CI 重新从这个提交算起 |
+| Pull requests | `issue.linked`（另有 MR 新提交审查） | `opened` / `reopened` / `synchronize` / `edited` / `ready_for_review` / `closed`（`merged: true` 记为 `merged`，否则 `closed`）；`synchronize` 带新 head sha，会让 CI 重新从这个提交算起；同一载荷也会被 `mr-link.js` 读取，`opened` / `reopened` / `synchronize` 按 `mrReviewer` 开只读审查会话（独立于 `autoReviewer`），见 [`MR-LINK.md`](MR-LINK.md) |
 | Check runs | `issue.ci` | 每个 check 一条；`status != completed` 记为 `pending` |
 | Check suites | `issue.ci` | 名称取 `app.name`，链接为提交的 checks 页 |
 | Workflow runs | `issue.ci` | GitHub Actions 工作流级结果 |
@@ -51,7 +52,7 @@
 
 1. 载荷显式 `issueId`（generic）；不存在的 id 不关联。
 2. 分支名 `baton/<issueId>`（与可选 worktree 的分支约定一致，见 [`WORKTREE.md`](WORKTREE.md)）。GitHub 的分支来自 PR `head.ref`、check 的 `head_branch` 及其 `pull_requests[].head.ref`、status 的 `branches[]`。
-3. 已有关联：某个未关闭需求的 `links.prs[]` 里有相同分支 / 相同 head sha / 相同 PR url，或 `ci.sha` 等于这次的 sha。所以 `wb_issue_link` 登记过的分支，后续 CI 自动归到那条需求。
+3. 已有关联：某个未关闭需求的 `links.prs[]` 里有相同分支 / 相同 head sha / 相同 PR url，或 `ci.sha` 等于这次的 sha。所以 `wb_issue_link` 登记过的分支，后续 CI 自动归到那条需求。2026-12-19 起 url 匹配对任意信号生效（不只 `kind: 'pr'`），因此只带 PR url 的 MR 评论也能匹配到已登记的 PR（见 [`MR-LINK.md`](MR-LINK.md)）。
 4. PR 标题、正文或分支名里出现需求 id：完整 id（`issue-<uuid>`，按整词匹配，`baton/issue-…-retry` 这种后缀单词也算）或面板显示的短 id `issue-<前 8 位 hex>`（必须唯一）。已关闭的需求不参与。
 
 同一步命中多条需求视为「有歧义」、都对不上视为「不关联」，两者都只写诊断。
@@ -95,7 +96,7 @@
 
 ## 10. 关系模型
 
-`flows.js` 新增触发器 `ci`（CI 关联，pump 类）与事件 `issue.linked`（生产者 `ci` / `agent`）、`issue.ci`（生产者 `ci`），消费方都是状态 / 唤醒 / 通知，均无设计迁移。规模变为事件 25、触发器 7，见 [`FLOWS.md`](FLOWS.md)。
+`flows.js` 新增触发器 `ci`（CI 关联，pump 类）与事件 `issue.linked`（生产者 `ci` / `agent`）、`issue.ci`（生产者 `ci`），消费方都是状态 / 唤醒 / 通知，均无设计迁移。当次规模变为事件 25、触发器 7；当前总数以 [`FLOWS.md`](FLOWS.md) 为准（现为 29 事件 / 8 触发器，含 MR 联动的 `mr` 触发器）。
 
 ## 11. 已验证 / 未验证
 

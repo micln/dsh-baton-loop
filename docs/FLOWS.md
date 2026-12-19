@@ -6,7 +6,7 @@
 - 事件、触发器、消费方、设计迁移：`flows.js`（`EVENT_DEFINITIONS` / `TRIGGERS` / `CONSUMERS` / `ISSUE_FLOW` / `TASK_FLOW`）
 - 唤醒分支：`policy.js` 的 `SUBSCRIPTION_CHAIN` / `NO_WAKE_CASES` / `decide`
 
-规模：**状态 12（需求 7 + 子任务 5）· 事件 28 · 触发器 7 · 消费方 5（另有死信兜底）· 设计迁移 16（需求 13 + 子任务 3）**。自动派审与通知的细节见 [`REVIEW-NOTIFY.md`](REVIEW-NOTIFY.md)；CI / PR 关联见 [`CI-LINK.md`](CI-LINK.md)。
+规模：**状态 12（需求 7 + 子任务 5）· 事件 29 · 触发器 8 · 消费方 5（另有死信兜底）· 设计迁移 16（需求 13 + 子任务 3）**。自动派审与通知的细节见 [`REVIEW-NOTIFY.md`](REVIEW-NOTIFY.md)；CI / PR 关联见 [`CI-LINK.md`](CI-LINK.md)；MR 评论与新提交联动见 [`MR-LINK.md`](MR-LINK.md)。
 
 > 状态文件为容错还接受更多合法迁移（例如 `issue.started` 从 `accepted` 也能落到 `in_progress`），那是重放容错，不是设计流程；本文件与面板只列设计流程。完整合法表见 `ISSUE_TRANSITIONS`。
 
@@ -18,7 +18,7 @@
 | `ready` 待开始 | 已指派给某个机器人，按该机器人的并发容量排队 | |
 | `in_progress` 进行中 | 专属会话正在做；`dev` / `test` 是它内部的阶段，不是独立状态 | 可切阶段 |
 | `awaiting_acceptance` 待人验收 | 跟进人已提交，等待人验收；跟进会话已经结束 | |
-| `accepted` 已验收 | 人已通过验收。**不是终点**：人的新评论或新派单会重新打开 | 可重开 |
+| `accepted` 已验收 | 人已通过验收。**不是终点**：人的新评论、MR 评论或新派单会重新打开 | 可重开 |
 | `blocked` 受阻 | 暂停推进，等待人工处理；记录解除后回到哪一步（`resumeState`） | |
 | `closed` 已关闭 | 已结束，释放并发槽 | 终态 |
 
@@ -52,7 +52,7 @@ stateDiagram-v2
     in_progress --> awaiting_acceptance: 4 issue.submitted
     awaiting_acceptance --> accepted: 5 issue.reviewed (accept)
     awaiting_acceptance --> in_progress: 6 issue.reviewed (reject)
-    accepted --> in_progress: 7 issue.commented (human) / 8 task.dispatched
+    accepted --> in_progress: 7 issue.commented (human / MR) / 8 task.dispatched
     pool --> blocked: 9 issue.blocked
     ready --> blocked: 9 issue.blocked
     in_progress --> blocked: 9 issue.blocked
@@ -87,7 +87,7 @@ stateDiagram-v2
 | 2 | `task.completed` | `queued` | `done` | 完成回执 |
 | 3 | `task.failed` | `queued` | `failed` | 失败回执 |
 
-## 4. 触发器（7）
+## 4. 触发器（8）
 
 | id | 名称 | 说明 |
 |---|---|---|
@@ -98,6 +98,7 @@ stateDiagram-v2
 | `ingress` | HTTP 入口 | 带签名的 webhook 或脚本；默认类型 `external.received` |
 | `review` | 自动派审 | `issue.submitted` 落地后，按 `autoReviewer` 为审查机器人新开会话（`issue.review_requested`）或记录没派出的原因（`issue.review_skipped`） |
 | `ci` | CI 关联 | `external.received` 落地后，按 `baton/<id>` 分支、已关联 PR、文中需求 id 找到需求，写 `issue.linked` / `issue.ci`；对不上只记诊断（`ci-link.js`） |
+| `mr` | MR 联动 | `external.received` 落地后，MR 评论写 `issue.commented`，关联 MR 的新提交（`opened` / `reopened` / `synchronize`）按 `mrReviewer` 写 `issue.mr_review_requested` 开只读审查会话；对不上或过滤只记诊断（`mr-link.js`） |
 
 ## 5. 消费方（5 + 死信）
 
@@ -119,6 +120,7 @@ flowchart LR
   I[HTTP 入口] --> W
   RV[自动派审] --> W
   CI[CI 关联] --> W
+  MR[MR 联动] --> W
   W --> B[本地总线<br/>去重 · 排序 · 游标]
   B --> K[唤醒路由]
   B --> R[会话退役]
@@ -127,7 +129,7 @@ flowchart LR
   B -. 3 次失败 .-> D[死信]
 ```
 
-## 6. 事件（28）
+## 6. 事件（29）
 
 「直发」列只列会**主动**产生该类型的触发点；任何类型都可以由通用入口（`wb_bus_emit` / HTTP ingress）注入。
 
@@ -147,13 +149,14 @@ flowchart LR
 | `issue.phase` | 切换开发 / 测试阶段（协议事件） | 无 | 状态 / 唤醒 | 需求跟进会话 | 不改工作流状态 |
 | `issue.state_changed` | 外部直接指定一个合法状态（协议事件） | 无 | 状态 / 唤醒 | 需求跟进会话 | 任意合法迁移 |
 | `issue.closed` | 结束需求，释放并发槽 | 面板 | 状态 / 唤醒 / 退役 | 不唤醒（需求已关闭） | 任意未关闭 → `closed` |
-| `issue.commented` | 追加评论；验收后人工评论会重开需求 | 面板 / 工具 | 状态 / 唤醒 | 需求跟进会话 | `accepted` → `in_progress`（人工） |
+| `issue.commented` | 追加评论；验收后人工评论或 MR 评论会重开需求 | 面板 / 工具 / MR 联动 | 状态 / 唤醒 | 需求跟进会话（L2：`leadSessionId` / `mainSessionId`） | `accepted` → `in_progress`（人工 / MR 评论带 `state`） |
 | `task.dispatched` | 把子任务派给会话 | 工具 | 状态 / 唤醒 | 生产者指定的会话 | 需求 `accepted`/`pool`/`ready` → `in_progress`；子任务 新建 → `queued` |
 | `task.completed` | 子任务完成回执 | 工具 | 状态 / 唤醒 / 通知 | 派发者会话 | 子任务 `queued` → `done` |
 | `task.failed` | 子任务失败回执 | 工具 / 巡检 | 状态 / 唤醒 / 通知 | 派发者会话 | 子任务 `queued` → `failed` |
 | `task.recovery` | 巡检唤醒停滞子任务的原会话 | 巡检 | 唤醒 / 续跑 | 生产者指定的会话 | 不改状态 |
 | `issue.review_requested` | 自动派审：为审查机器人新开会话 | 自动派审 | 状态 / 唤醒 | 新开的审查会话 | 不改状态（记 `reviewRequest`） |
 | `issue.review_skipped` | 审查员未派出（模型相同 / 取不到 / 机器人不存在） | 自动派审 | 状态 / 唤醒 / 通知 | 不唤醒 | 不改状态（记 `reviewRequest`） |
+| `issue.mr_review_requested` | MR 新提交：为 `mrReviewer` 机器人新开只读代码审查会话 | MR 联动 | 唤醒 | 新开的审查会话（fresh） | 不改状态 |
 | `issue.machine_reviewed` | 审查员通过，只记机器初审，等人终审 | 工具 | 状态 / 唤醒 / 退役 / 通知 | 不唤醒 | 不改状态（记 `machineReview`） |
 | `issue.stage_gate` | 阶段做完，等审查员或人放行（见 [`STAGES.md`](STAGES.md)） | 工具 | 状态 / 唤醒 | 不唤醒 | `in_progress` → `awaiting_acceptance`（记 `stageGate`） |
 | `issue.stage_advanced` | 进入下一阶段，带上游产出；换机器人时交给队列 | 工具 / 面板 | 状态 / 唤醒 / 退役 | 放行时唤醒原会话；换机器人不唤醒 | 下一阶段；换机器人 → `ready` |
@@ -165,7 +168,8 @@ flowchart LR
 说明：
 
 - **协议事件**：`issue.relocated` / `issue.phase` / `issue.state_changed` 当前没有主动生产者，只由通用入口注入。阶段切换实际由 `issue.commented` 的 `phase` 字段完成。
-- **总线保留类型**：`agent.idle` / `wake.decided` / `wake.suppressed` 登记在 `bus.js`，当前没有生产者或消费者，不计入 28。
+- **总线保留类型**：`agent.idle` / `wake.decided` / `wake.suppressed` 登记在 `bus.js`，当前没有生产者或消费者，不计入 29。
+- **MR 联动不改需求状态**：`issue.mr_review_requested` 只触发 fresh 只读审查，不记 `reviewRequest` / `machineReview`；`issue.commented` 只在需求为 `accepted` 时由 `mr-link.js` 带 `state: 'in_progress'`，沿用人工评论的重开语义，其余状态不变（见 [`MR-LINK.md`](MR-LINK.md)）。
 - **状态投影不是总线订阅**：`index.js` 的 `projection` 订阅是兼容占位；真正的投影在 `emit-event.js` 写入项目文件时同步完成。
 
 ## 7. 按项目自定义：阶段（2026-11-30）

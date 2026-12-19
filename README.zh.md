@@ -165,6 +165,10 @@ node migrate-lean.mjs --project <项目绝对路径> --source <域目录> [--sou
 
 HTTP 入口收到的 GitHub 事件（`pull_request`、`check_suite`、`check_run`、`workflow_run`、`status`）和 generic CI 载荷（`{ "kind": "ci", "conclusion": "failure", "branch": "…", "sha": "…", "url": "…", "name": "…" }` 或 `{ "kind": "pr", "url": "…", "state": "merged" }`）会按顺序关联到需求：显式 `issueId` → 分支名 `baton/<issueId>` → 已关联到某条需求的分支 / 提交 / PR → PR 标题、正文或分支名里写的需求 id；都对不上只记一条诊断。需求上记录 `links.prs` 和按提交汇总的 `ci`（任一失败即失败、全部成功才成功），状态不变。需求进行中或待验收时，某个提交第一次失败会唤醒跟进会话一次，文案带失败的 check 名和链接；成功不唤醒。agent 开完 PR 可用 `wb_issue_link` 登记。设置 `requireCiPass: true`（项目或全局，默认关，设置页是一个勾选框）后，提交和验收都要求最新 CI 为成功，面板人工跳过校验仍可放行。`issue.ci`（失败）与 `issue.pr_merged` 可订阅通知。webhook 要勾哪些事件、载荷形状与门禁文案见 [`docs/CI-LINK.md`](docs/CI-LINK.md)。
 
+## MR 联动（评论与新提交审查）
+
+GitHub webhook 的 `issue_comment`（仅 PR 评论）、`pull_request_review_comment`、`pull_request_review` 与 `pull_request`（`opened` / `reopened` / `synchronize`）会关联回需求：MR 评论写成 `issue.commented` 并唤醒跟进会话（已验收需求重开），新 PR 提交则为 `mrReviewer` 机器人新开一个只读代码审查会话（默认关；在 profile、项目设置或设置页填机器人 id，独立于 `autoReviewer`）。generic 发送方可 POST `{ "kind": "mr_comment", … }` 或 `{ "kind": "pr", "action": "synchronize", … }` 载荷；`ingress.github.ignoreAuthors`（仅认 profile config）用于跳过指定评论作者。细节、载荷示例与限制见 [`docs/MR-LINK.md`](docs/MR-LINK.md)。
+
 ## 每条需求独立 worktree（可选）
 
 默认关闭；关闭时行为完全不变，也不会调用 git。给项目把 `worktreeMode` 设成 `per-issue`（设置页，或在 `.baton/settings.json` 写 `"worktreeMode": "per-issue"`）后，每条需求开工时会先建一个 git worktree：位置 `<workspace>/.baton/worktrees/<issueId>`，分支 `baton/<issueId>`，基于当前 HEAD（或 profile 的 `config.worktreeBase`）。`.baton/worktrees/` 会写进仓库的 `.git/info/exclude`，`git status` 保持干净，不改任何受版本管理的文件。会话仍在工作区目录里打开（侧栏归组不受影响），唤醒文案写明 worktree 路径和分支，要求 agent 只在那里改、在那个分支上提交，禁止直接改主干。需求验收通过或结束、会话退役后，worktree 干净才用 `git worktree remove`（不加 `--force`）删除，分支保留；不干净就留着。工作区不是 git 仓库时照常开工、不建 worktree；git 命令失败按启动失败处理（退避重试，用尽后 blocked）。设置页里这一项是下拉（关闭 / 每需求）。细节见 [`docs/WORKTREE.md`](docs/WORKTREE.md)。
@@ -239,7 +243,9 @@ workbench:
   quietHours: '23:00-08:00'
   ingress:
     generic: { secret: 'env:WB_INGRESS_SECRET' }   # 请求体上限固定 256 KiB，超限 413
-    github: { secret: 'env:WB_GITHUB_SECRET' }
+    github:
+      secret: 'env:WB_GITHUB_SECRET'
+      ignoreAuthors: []    # 跳过的 MR 评论作者（不区分大小写）；仅认 profile config
   notify:
     outbound:              # 每项 { url, secret?, events?, format? }；不写 events 只发 task.completed
       - url: https://oapi.dingtalk.com/robot/send?access_token=…
@@ -247,6 +253,7 @@ workbench:
         format: dingtalk   # generic（默认）| dingtalk
         events: [issue.blocked, issue.submitted, issue.machine_reviewed, issue.review_skipped, task.failed]
   autoReviewer: ''         # 机器人 id = 提交后自动派审；'' / none = 关
+  mrReviewer: ''           # 机器人 id = 关联 MR 新提交时做只读代码审查；'' / none = 关
   humanFinalAcceptance: true   # 审查员通过只记机器初审，人终审
   reviewerDifferentModel: false # 审查员与跟进会话模型相同时不派审
   agentDefaults: {}        # fresh 派发用的 { provider, model, reasoningEffort }；
@@ -272,7 +279,7 @@ npm test          # node --test，离线、无需安装
 npm pack --dry-run
 ```
 
-结构：`index.js`（宿主插件：装配、总线推进、dispatch、boot/dispose），其组成部分拆在 `emit-event.js`（单事件写入路径）、`projects.js`（`.baton/` 快照）、`settings-api.js`、`roles.js`、`queue.js`、`liveness.js`、`agent-sessions.js`、`wake.js` / `wake-message.js`、`queries.js`、`commands-api.js`、`ingress-http.js`、`plugin-config.js`、`restart.js`；`workspace-sync.js`（把会话挂回 cwd 所属工作区）、`bus.js`（信封、claim/lease、游标、死信）、`policy.js`（决策链与闸门）、`issue.js`（issue/task 状态机辅助函数）、`flows.js`（状态与事件模型定义：状态、事件、触发器、消费方、设计迁移）、`store.js`（storage-domain 表 + 同步影子）、`tools.js` + `tools-progress.js` + `tools-ci.js`（十八个工具）、`ci-link.js`（CI / PR 关联与 CI 门禁）、`progress.js`（需求进度记录）、`commands.js`（工具与面板共用的载荷构造）、`service.js` + `wire.js` + `typert.js`（Remote 面）、`client.js`（浏览器 bundle）。
+结构：`index.js`（宿主插件：装配、总线推进、dispatch、boot/dispose），其组成部分拆在 `emit-event.js`（单事件写入路径）、`projects.js`（`.baton/` 快照）、`settings-api.js`、`roles.js`、`queue.js`、`liveness.js`、`agent-sessions.js`、`wake.js` / `wake-message.js`、`queries.js`、`commands-api.js`、`ingress-http.js`、`plugin-config.js`、`restart.js`；`workspace-sync.js`（把会话挂回 cwd 所属工作区）、`bus.js`（信封、claim/lease、游标、死信）、`policy.js`（决策链与闸门）、`issue.js`（issue/task 状态机辅助函数）、`flows.js`（状态与事件模型定义：状态、事件、触发器、消费方、设计迁移）、`store.js`（storage-domain 表 + 同步影子）、`tools.js` + `tools-progress.js` + `tools-ci.js`（十八个工具）、`ci-link.js`（CI / PR 关联与 CI 门禁）、`mr-link.js`（MR 评论与新提交审查联动）、`progress.js`（需求进度记录）、`commands.js`（工具与面板共用的载荷构造）、`service.js` + `wire.js` + `typert.js`（Remote 面）、`client.js`（浏览器 bundle）。
 
 `WB_DEBUG=1` 会把启动轨迹写到 `/tmp/wb-workbench-debug.log`。
 
