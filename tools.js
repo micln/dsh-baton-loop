@@ -126,7 +126,7 @@ export function registerTools(ctx, api) {
           title: requireString(args, 'title'),
           body: args.body ?? '',
           labels: args.labels ?? [],
-          assignee: args.assignee,
+          ...(wanted === '' ? {} : { assignee: wanted }),
           mainSessionId: args.mainSessionId ?? actor.sessionId ?? undefined,
           by: actor.sessionId,
           bySessionId: actor.sessionId ?? undefined,

@@ -262,6 +262,7 @@ test('an empty or missing assignee on create keeps the old pool behavior', async
   const blank = await callTool(tools, 'wb_issue_create', { title: 'blank assignee', assignee: '   ' }, main)
   const missing = await callTool(tools, 'wb_issue_create', { title: 'no assignee' }, main)
   assert.equal(api.getIssue(blank.issueId).state, 'pool')
+  assert.equal(api.getIssue(blank.issueId).assignee, null, 'a whitespace-only assignee is not kept')
   assert.equal(api.getIssue(missing.issueId).state, 'pool')
   assert.equal(api.getIssue(missing.issueId).assignee, null)
   const assigned = api.runtime.store.entries('log')
