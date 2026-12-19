@@ -19,7 +19,7 @@
 | `wakePreset` | 全局 + 项目 | 文本，≤200 |
 | `reliveLimit` | 全局 + 项目 | 1–50 |
 | `reliveCooldownMs` | 全局 + 项目 | 0–86400000 |
-| `perIssueWakeBudget` | 全局 + 项目 | 1–1000；只拦并只统计自动唤醒；人工评论/验收/指派不占额度也不受预算拦截（`skipBudget`，其余闸门仍生效），重新指派或解除阻塞清零；agent/`external:*` 唤醒仍受预算限制 |
+| `perIssueWakeBudget` | 全局 + 项目 | 1–1000；只拦并只统计自动唤醒；仅本地可信来源（`comment`/`workbench`/`panel`/`tool`/`dispatch`）的人类评论/验收/指派不占额度也不受预算拦截（`skipBudget`，其余闸门仍生效），外部 ingress（`github`/`generic`/未知 source）即使 payload 声称 human 也不豁免；重新指派或解除阻塞清零；agent/`external:*` 唤醒仍受预算限制 |
 | `worktreeMode` | 全局 + 项目 | `off`（默认）/ `per-issue`：每条需求开工时建独立 git worktree，见 [`WORKTREE.md`](WORKTREE.md)；设置页是下拉（选项来自 RPC 的 `options`） |
 | `autoReviewer` | 全局 + 项目 | 文本；`''` / `none` = 关（默认），机器人 id = 提交后自动派审，见 [`REVIEW-NOTIFY.md`](REVIEW-NOTIFY.md)；设置页是机器人下拉，第一项「关闭」写 `none` |
 | `mrReviewer` | 全局 + 项目 | 文本；`''` / `none` = 关（默认），机器人 id = 关联 MR 新提交时为新会话派只读代码审查，见 [`MR-LINK.md`](MR-LINK.md)；设置页是机器人下拉，第一项「关闭」写 `none`；与 `autoReviewer` 独立 |

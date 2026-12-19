@@ -18,7 +18,7 @@ DSH already knows how to run an agent in a session. It does not know *what* shou
 
 | Surface | What it does |
 |---|---|
-| `wb_issue_create` | Open an issue: title, body, labels, **acceptance criteria**, optional primary session, optional project, optional `assignee`. A non-empty assignee adds an `issue.assigned` event after creation, so the issue leaves the pool, queues for that bot/preset and wakes it; a blank or omitted assignee keeps the old pool behaviour. |
+| `wb_issue_create` | Open an issue: title, body, labels, **acceptance criteria**, optional primary session, optional project, optional `assignee`. A non-empty (after trimming) assignee adds an `issue.assigned` event after creation, so the issue leaves the pool, queues for that bot/preset and wakes it; a blank or omitted assignee keeps the old pool behaviour. |
 | `wb_issue_comment` | Comment on an issue, optionally changing state, labels, or assignee. |
 | `wb_issue_get` / `wb_issue_list` | Read one issue with its comment tail, or list issues by project, state or label. |
 | `wb_issue_submit` / `wb_issue_review` / `wb_issue_block` | Submit for acceptance with evidence, accept or reject, report a block. |
@@ -194,7 +194,7 @@ The panel's **Settings** tab edits the same knobs the profile config exposes, in
 - **Global** — applies to every requirement and lives in this instance's storage, so it survives restarts without editing a profile.
 - **Project** — applies only to requirements of one workspace and is stored in `<workspace>/.baton/settings.json`. Only overrides are stored; the remaining fields inherit the global layer. Overridden fields have a reset control, and clearing all overrides restores inheritance. The project file can be shared with the repository.
 
-Every field carries a one-line explanation under its input, because a bare label does not tell you what the knob does. The fields are the auto-assignment target (first available bot, off, or a named bot), the default concurrency for new bots (a bot's own capacity wins), the session preset for wake sessions (a single-choice dropdown built from the host's preset roster), the revival limit and cooldown, the automatic wake budget per requirement (human comments, verdicts and assignments neither spend it nor are blocked by it; reassigning or unblocking resets it), the per-requirement worktree (off / per-issue dropdown), the automatic reviewer (a bot dropdown with *Off*), MR auto review (a bot dropdown with *Off*), MR auto-discovery (off / auto / gh / glab / gt dropdown), human final acceptance, a reviewer on a different model and the CI gate (three checkboxes), the maximum cascade depth, the concurrent-wake cap (how many wake settle phases may run in parallel; wake starts and followups stay in event order), and the liveness heartbeat interval (0 turns it off). Depth, the concurrent-wake cap, and the heartbeat are global-only: they describe the instance rather than one project.
+Every field carries a one-line explanation under its input, because a bare label does not tell you what the knob does. The fields are the auto-assignment target (first available bot, off, or a named bot), the default concurrency for new bots (a bot's own capacity wins), the session preset for wake sessions (a single-choice dropdown built from the host's preset roster), the revival limit and cooldown, the automatic wake budget per requirement (local human comments, verdicts and assignments neither spend it nor are blocked by it; reassigning or unblocking resets it), the per-requirement worktree (off / per-issue dropdown), the automatic reviewer (a bot dropdown with *Off*), MR auto review (a bot dropdown with *Off*), MR auto-discovery (off / auto / gh / glab / gt dropdown), human final acceptance, a reviewer on a different model and the CI gate (three checkboxes), the maximum cascade depth, the concurrent-wake cap (how many wake settle phases may run in parallel; wake starts and followups stay in event order), and the liveness heartbeat interval (0 turns it off). Depth, the concurrent-wake cap, and the heartbeat are global-only: they describe the instance rather than one project.
 
 The global layer is local to the instance. Project settings are shared files; a revision detects stale project-setting forms, which must be reloaded after a conflict. Inspect errors and resolve conflicts before continuing. Concurrent external or multi-client edits are not a distributed transaction.
 
@@ -244,7 +244,7 @@ workbench:
   maxConcurrentWakes: 3    # max wake settle phases settling in parallel; starts stay in event order
   workspaceSyncMs: 60000   # sweep that attaches straggler sessions to their workspace; 0 = off
   workspaceSyncBatch: 40   # attachments per sweep
-  perIssueWakeBudget: 20   # automatic wakes per issue before the gate closes; human wakes bypass it and do not spend it; reassigning/unblocking resets it
+  perIssueWakeBudget: 20   # automatic wakes per issue before the gate closes; local human wakes bypass it and do not spend it; reassigning/unblocking resets it
   startRetryLimit: 3       # failed session starts before the requirement is blocked
   maxTaskAttempts: 3       # automatic task recoveries before the task fails and its issue is blocked
   startCooldownMs: 30000   # wait after the first failed start; doubles per attempt
