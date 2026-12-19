@@ -114,6 +114,7 @@ export function registerTools(ctx, api) {
     async (args, exec) => {
       const actor = actorOf(exec)
       const issueId = newId('issue')
+      const wanted = typeof args.assignee === 'string' ? args.assignee.trim() : ''
       const event = await api.emit({
         source: 'tool',
         type: 'issue.created',
@@ -136,6 +137,25 @@ export function registerTools(ctx, api) {
             : api.describeWorkspace(actor.cwd)),
         },
       })
+      if (wanted !== '') {
+        // An owner named at creation must move the requirement out of the pool
+        // exactly like an explicit assignment; otherwise it stays `pool` with a
+        // non-null assignee, which neither auto-claim nor the queue ever picks up.
+        await api.emit({
+          source: 'tool',
+          type: 'issue.assigned',
+          dedupeKey: commandKey('issue.assigned', issueId),
+          partition: `issue:${issueId}`,
+          subject: { kind: 'issue', id: issueId },
+          payload: {
+            issueId,
+            assignee: wanted,
+            by: actor.sessionId,
+            bySessionId: actor.sessionId ?? undefined,
+            summary: `指定智能体：${wanted}`,
+          },
+        })
+      }
       await api.pumpNow()
       return { issueId, eventId: event.event.id, state: api.getIssue(issueId)?.state ?? 'pool' }
     },

@@ -165,10 +165,12 @@ export function parseEvidence(input) {
 /**
  * What is still missing before a requirement may be accepted.
  *
- * A criterion with a `command` passes only on a matching evidence row that ran
- * that command with exit code 0; a criterion without one needs an explicit
- * `verdict`. No criteria at all means no gate: requirements written before this
- * field existed keep their old, evidence-free acceptance path.
+ * A criterion with a `command` passes only on a matching evidence row whose
+ * `command` (trimmed) equals the criterion's `command` (trimmed) and whose
+ * exit code is 0; evidence for a different command neither passes nor fails the
+ * criterion. A criterion without a command needs an explicit `verdict`. No
+ * criteria at all means no gate: requirements written before this field existed
+ * keep their old, evidence-free acceptance path.
  *
  * @param criteria - folded acceptance criteria.
  * @param evidence - folded evidence rows.
@@ -185,7 +187,7 @@ export function acceptanceGaps(criteria, evidence) {
     const mine = rows.filter(row => row !== null && typeof row === 'object' && row.criterionId === id)
     const command = typeof criterion.command === 'string' ? criterion.command.trim() : ''
     if (command !== '') {
-      const runs = mine.filter(row => typeof row.command === 'string' && row.command !== '')
+      const runs = mine.filter(row => typeof row.command === 'string' && row.command.trim() === command)
       if (runs.length === 0) {
         gaps.push(`missing evidence for ${id}`)
         continue

@@ -43,8 +43,9 @@
   - 返回新数组，不共享引用。
 - `parseEvidence(input)` — 宽容解析数组；每项取 `criterionId`（非空字符串）、`command`、整数 `exitCode`、`verdict`（`pass`/`fail`）、`digest`（≤128）、`excerpt`（≤500）、`note`（≤1000）。非法项丢弃。
 - `acceptanceGaps(criteria, evidence)` — 返回 `string[]`，空数组 = 可验收：
-  - 逐条断言：有 `command` 的，必须有一条 `criterionId` 相同、`command` 非空、`exitCode === 0` 的证据；
-    缺失 → `missing evidence for ${id}`；`exitCode !== 0` → `criterion ${id} failed (exitCode=N)`。
+  - 逐条断言：有 `command` 的，必须有一条 `criterionId` 相同、`command`（trim 后）与断言 `command`（trim 后）相同、`exitCode === 0` 的证据；
+    缺失匹配证据 → `missing evidence for ${id}`；匹配证据 `exitCode !== 0` → `criterion ${id} failed (exitCode=N)`。
+    不同 `command` 的证据行既不算通过，也不算该断言失败。
   - 无 `command` 的，必须有 `verdict === 'pass'` 的证据；缺失 → `missing verdict for ${id}`；
     `verdict === 'fail'` → `criterion ${id} marked failed`。
   - `criteria` 为空 → `[]`（**向后兼容：老需求没有验收标准时不设门禁**）。

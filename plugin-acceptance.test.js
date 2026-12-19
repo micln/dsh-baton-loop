@@ -59,6 +59,30 @@ test('a command criterion with a non-zero exit code blocks the submission', asyn
   assert.equal(api.getIssue(issue.id).state, 'in_progress')
 })
 
+test('evidence for a different command is refused and nothing is persisted', async () => {
+  const { api, tools, issue, ownerSession } = await started()
+  const agent = fakeAgent(ownerSession)
+  await assert.rejects(
+    callTool(tools, 'wb_issue_submit', {
+      issueId: issue.id,
+      summary: 'pretending the suite ran',
+      evidence: [
+        { criterionId: 'crit-1', command: 'true', exitCode: 0 },
+        { criterionId: 'crit-2', verdict: 'pass' },
+      ],
+    }, agent),
+    /cannot submit: missing evidence for crit-1/,
+  )
+  const after = api.getIssue(issue.id)
+  assert.equal(after.state, 'in_progress', 'a refused submit must not move the requirement')
+  assert.equal(after.evidence.length, 0, 'a refused submit must not store evidence')
+  assert.equal(after.submittedBy, null)
+  const submitted = api.runtime.store.entries('log')
+    .map(([, row]) => row.event)
+    .filter(event => event?.type === 'issue.submitted' && event.payload?.issueId === issue.id)
+  assert.equal(submitted.length, 0, 'no issue.submitted event was appended')
+})
+
 test('one evidence row per criterion lets the follower submit', async () => {
   const { api, tools, issue, ownerSession } = await started()
   const agent = fakeAgent(ownerSession)

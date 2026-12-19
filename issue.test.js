@@ -181,3 +181,45 @@ test('emptyIssue defaults are explicit, not accidental', () => {
   assert.equal(issue.state, 'pool')
   assert.equal(issue.wakeCount, 0)
 })
+
+test('a command criterion only accepts evidence for the same command', () => {
+  const criteria = [{ id: 'crit-1', text: 'suite passes', command: 'npm test' }]
+  assert.deepEqual(
+    acceptanceGaps(criteria, [{ criterionId: 'crit-1', command: 'true', exitCode: 0 }]),
+    ['missing evidence for crit-1'],
+    'a passing run of some other command does not prove the criterion',
+  )
+  assert.deepEqual(
+    acceptanceGaps(criteria, [{ criterionId: 'crit-1', command: ' npm test ', exitCode: 0 }]),
+    [],
+    'the comparison ignores surrounding whitespace',
+  )
+  assert.deepEqual(
+    acceptanceGaps(criteria, [{ criterionId: 'crit-1', command: 'npm test', exitCode: 1 }]),
+    ['criterion crit-1 failed (exitCode=1)'],
+    'a failing run of the matching command keeps the failed gap',
+  )
+  assert.deepEqual(
+    acceptanceGaps(criteria, [
+      { criterionId: 'crit-1', command: 'npm test', exitCode: 1 },
+      { criterionId: 'crit-1', command: 'npm test', exitCode: 0 },
+    ]),
+    [],
+    'a later passing run of the same command satisfies the criterion',
+  )
+})
+
+test('evidence for a different command never counts as a failure either', () => {
+  const criteria = [{ id: 'crit-1', text: 'suite passes', command: 'npm test' }]
+  assert.deepEqual(
+    acceptanceGaps(criteria, [{ criterionId: 'crit-1', command: 'npm run lint', exitCode: 2 }]),
+    ['missing evidence for crit-1'],
+  )
+})
+
+test('a manual criterion keeps its verdict gate', () => {
+  const criteria = [{ id: 'crit-2', text: 'docs mention it' }]
+  assert.deepEqual(acceptanceGaps(criteria, []), ['missing verdict for crit-2'])
+  assert.deepEqual(acceptanceGaps(criteria, [{ criterionId: 'crit-2', verdict: 'fail' }]), ['criterion crit-2 marked failed'])
+  assert.deepEqual(acceptanceGaps(criteria, [{ criterionId: 'crit-2', verdict: 'pass' }]), [])
+})
