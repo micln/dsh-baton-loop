@@ -173,7 +173,9 @@ GitHub webhook 的 `issue_comment`（仅 PR 评论）、`pull_request_review_com
 
 ## 每条需求独立 worktree（可选）
 
-默认关闭；关闭时行为完全不变，也不会调用 git。给项目把 `worktreeMode` 设成 `per-issue`（设置页，或在 `.baton/settings.json` 写 `"worktreeMode": "per-issue"`）后，每条需求开工时会先建一个 git worktree：位置 `<workspace>/.baton/worktrees/<issueId>`，分支 `baton/<issueId>`，基于当前 HEAD（或 profile 的 `config.worktreeBase`）。`.baton/worktrees/` 会写进仓库的 `.git/info/exclude`，`git status` 保持干净，不改任何受版本管理的文件。会话仍在工作区目录里打开（侧栏归组不受影响），唤醒文案写明 worktree 路径和分支，要求 agent 只在那里改、在那个分支上提交，禁止直接改主干。需求验收通过或结束、会话退役后，worktree 干净才用 `git worktree remove`（不加 `--force`）删除，分支保留；不干净就留着。工作区不是 git 仓库时照常开工、不建 worktree；git 命令失败按启动失败处理（退避重试，用尽后 blocked）。设置页里这一项是下拉（关闭 / 每需求）。细节见 [`docs/WORKTREE.md`](docs/WORKTREE.md)。
+默认关闭；关闭时行为完全不变，也不会调用 git。给项目把 `worktreeMode` 设成 `per-issue`（设置页，或在 `.baton/settings.json` 写 `"worktreeMode": "per-issue"`）后，每条需求开工时会先建一个 git worktree：位置 `<workspace>/.baton/worktrees/<issueId>`，分支 `baton/<issueId>`，基于当前 HEAD（或 profile 的 `config.worktreeBase`）。`.baton/worktrees/` 会写进仓库的 `.git/info/exclude`，`git status` 保持干净，不改任何受版本管理的文件。会话仍在工作区目录里打开（侧栏归组不受影响），唤醒文案写明 worktree 路径和分支，要求 agent 只在那里改、在那个分支上提交，禁止直接改主干。需求验收通过或结束、会话退役后，worktree 干净才用 `git worktree remove`（不加 `--force`）删除，分支保留；不干净就留着。工作区不是 git 仓库时照常开工、不建 worktree；git 命令失败按启动失败处理（退避重试，用尽后 blocked）。设置页里这一项是下拉（关闭 / 每需求）。
+
+验收通过**不会自动合并**。带 worktree 的需求在详情页多一个「代码合入」区域，两个按钮都要验收通过后才可用：**合并到 `<目标分支>`** 在本地把需求分支合入主工作区（默认 squash，仓库不允许时用 merge commit；有冲突、主工作区或 worktree 有未提交改动、主工作区不在目标分支、找不到分支时按钮变红禁用并写明原因）；**创建 / 合并 PR**（GitLab / Gitea 显示 **MR**）在没有 PR/MR 时 push 分支并创建，已有且平台确认可合并时合并；冲突、CI/评审未满足、草稿或落后主分支会红色禁用并显示平台原因和「查看」链接。合并保留 `baton/<issueId>` 分支，只更新现有 PR 关联，不唤醒会话、不改需求状态。细节见 [`docs/WORKTREE.md`](docs/WORKTREE.md)。
 
 ## 机器人
 

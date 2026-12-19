@@ -27,7 +27,12 @@ const LEGACY = {
   // outputs fold, the read-only progress block, CI/PR links, machine-review and
   // stage-gate wording on the review card, block needs. Its strings and CSS went
   // to the chunks and the glyph path table moved to client.styles.js (-14).
-  'client.js': 5878,
+  // 6134 (2026-12-19, branch feat/worktree-merge-actions, +256): worktree
+  // detail merge controls — live git/CLI status loader, the two manual action
+  // buttons and all their disabled/conflict/PR-MR states. Dictionaries and CSS
+  // stayed in the package-local chunks. No headroom reserved: trim before
+  // adding to it.
+  'client.js': 6134,
 }
 
 const dir = new URL('.', import.meta.url)

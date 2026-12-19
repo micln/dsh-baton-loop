@@ -45,6 +45,7 @@
 - **UI 不再提供「派发子任务」入口**：宿主 API `dispatchTask` 与 agent 工具仍然可用，只是面板里这个表单对用户没有价值。要加回来先确认它解决了什么可见问题。
 - **唤醒次数的旧实现**：`service.js` 的 `export function wakeCounts(api)` 曾扫本机 log 建 `event.seq → issueId`，再扫 decisions 的投递记录计算次数；旧投影的 `issue.wakeCount` 不可靠。项目存储集成不得把本机 `seq` 当共享事件身份，计数与显示须以最终实现和验证为准。
 - 未分配的需求行右侧带一个指派下拉（选中即生效，不需要再点按钮）；已派单的行显示跟进人头像。**详情里的指派卡同样是「选中即生效」** —— 早先是下拉 + 独立「分配」按钮，只选不点就是「没反应」。
+
 - 指派成功后 `state.notice` 弹一行提示（`wb-notice`），因为需求会离开当前筛选，没有提示就像什么都没发生；提示 4 秒后自动消失（`PageBody` 的 effect），不要让它变成常驻横幅。
 - 排队中的需求在详情里写明等待原因（`queueWaiting`：正在跑 N 个 / 上限 M），否则「待开始」看起来像卡死。
 - **启动失败优先于「等待槽位」**：`listIssues()` 每行带 `start`（`queue.js` 的 `startStatus`：`{attempts, error, at, nextStartAt, gaveUp}`，没有失败时为 `null`），排在「待开始」时用 `core.startRetryText(start, t)` 显示「上次启动失败（第 N 次）：错误。X 秒后重试。」。只有 `start` 为 `null` 才回落到 `queueWaiting` / `queueHint`；否则预设写错看起来和正常排队一模一样。
@@ -108,3 +109,14 @@
 - 存储 per-record 键必须匹配 `/^[a-zA-Z0-9_-]+$/`：`decisions`/`claims`/`dedupe`/`meta` 的键里带冒号会让整次 flush 失败且错误被吞掉（`store.lastWriteError`）。`store.js` 的 `toPathKey` 统一做可读前缀 + sha1 后缀转换，**不要绕过 Store 直接写 host 表**。
 - 面板入口不可见时用 `?wbdebug=1` 打开页面，诊断信息会以 `[data-wb-debug]` 节点显示在左下角（平时不产生任何节点）。
 - fresh 会话需要 provider/model：`agentOptionsFor()` 先读 `ctx.get('agentDefaultModel').currentSelection()`，再被 `config.agentDefaults` 覆盖；两者都没有就抛 `no provider/model`。
+
+## 详情里的 worktree 代码合入（2026-12-19）
+
+- 只对 `issue.worktree` 存在且为对象的需求渲染 `WorktreeMergeSection`（在 `LinksSection` 之后）：标题「代码合入」+ 两行按钮（本地合并 / PR·MR 操作）+ 行内原因 + 「刷新状态」。非 worktree 需求返回 `null`，旧宿主没有 `remote.worktreeStatus` / `remote.worktreeAction` 时显示 `worktreeActionsNeedsRestart`（提示重启 DSH），不显示空按钮。
+- 状态实时加载：`openIssue()` 在拿到详情后调用 `remote.worktreeStatus(issueId)`，用独立的 `worktreeStatusGeneration` + `issueGeneration` + 当前 `issueId` 防止过期响应覆盖新选择；`state` 字段是 `worktreeStatus` / `worktreeStatusFor` / `worktreeStatusLoading` / `worktreeStatusError` / `worktreeUnsupported` / `worktreeBusy`。区域里的「刷新状态」调 `loadWorktreeStatus`；动作完成后 `refreshSelectedIssue` 会重新列表、详情和状态。
+- 纯函数 `worktreeView(status, t)`（挂在 `core`）把宿主状态翻成文案/颜色/是否可点/动作名，组件不再自行判断业务状态。**运行时不硬编码 MR**：`status.pr.term` 是 `PR`（GitHub）或 `MR`（GitLab/Gitea），所有文案用 `{term}` 占位符替换；旧状态没有 `term` 时按 `MR` 兜底。
+  - 本地按钮：`ready` → 启用「合并到 {target}」；`conflict` → 红色禁用「与 {target} 有冲突」；`dirty-worktree` / `dirty-main` / `not-on-target` / `missing-branch` / `no-method` / `unavailable` → 红色禁用并显示宿主原因；`merged` → 绿色禁用「已合并到 {target}」；`not-accepted` → 中性禁用「验收后可用」。
+  - PR/MR 按钮：`none` 且 `canCreate` → 启用「创建 {term}」；`closed` 且 `canCreate` → 启用「重新创建 {term}」；`open` 且 `canMerge` → 启用「合并 {term}」；`open` 但不可合并 → 红色禁用「{term} 无法合并」+原因+「查看 {term}」外链；`merged` → 绿色禁用「{term} 已合并」；`closed` 无 `canCreate` → 中性禁用；`unavailable` / 平台错误 → 红色禁用 + 原因。
+- `runWorktreeAction(action)` 调 `remote.worktreeAction(issueId, 'merge' | 'create-pr' | 'merge-pr')`，成功后按结果显示 `worktreeMergedNotice` / `worktreePrCreatedNotice` / `worktreePrMergedNotice` / `worktreePrMergeRequestedNotice`；失败时把 `failed: <error>` 放 `state.error`，重置 `worktreeBusy`（即使过程中已切换需求），并重新拉当前状态。按钮在 `state.busy || state.worktreeBusy` 时全部禁用。
+- 样式：`.wb-merge` / `.wb-merge-row` / `.wb-merge-reason` / `.wb-merge-link` 在 `client.styles.js`；按钮支持 `data-tone=danger|success`，禁用时保留颜色（只降 hover，不降到不可读的 0.5 透明度），原因文本用同一 tone 的颜色。`worktree-panel.test.js` 钉死字典键、全部状态文案、禁用属性、红色 tone、链接、渲染和旧宿主降级。
+- 旧宿主降级是 `typeof remote.worktreeStatus !== 'function'` 判断，不是 catch 泛化错误；新增这两个 RPC 时 `wire.js` 与 `client.js` 的 `WORKBENCH_SPEC` 必须同步（`wire-contract.test.js` deepEqual）。

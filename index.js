@@ -167,7 +167,14 @@ export function apply(ctx, rawConfig, testBackend) {
     refreshProjectSettings, settingsFor, knob,
   } = createProjects({ ctx, runtime, config, trace, currentRegistry })
   // Optional per-requirement git worktree (off by default): worktree.js, docs/WORKTREE.md.
-  const worktrees = createWorktrees({ runtime, config, knob, trace, readIssue: id => runtime.store?.get('issues', id)?.issue, tracked: () => retirement.tracked(), exec: testBackend?.exec })
+  const worktrees = createWorktrees({
+    runtime, config, knob, trace,
+    readIssue: id => runtime.store?.get('issues', id)?.issue,
+    tracked: () => retirement.tracked(),
+    exec: testBackend?.exec,
+    cliExec: testBackend?.cliExec,
+    linkIssue: input => api.linkIssue(input),
+  })
 
   /** Role id that claims owner-less requirements of this project, or null. */
   function autoAssignTarget(issue) {
@@ -354,6 +361,8 @@ export function apply(ctx, rawConfig, testBackend) {
     },
     settings: settingsApi.settings,
     saveSettings: settingsApi.saveSettings,
+    worktreeStatus: issueId => worktrees.status(issueId),
+    worktreeAction: (issueId, action) => worktrees.action(issueId, action),
     ...queries,
     ...commands,
     ...stages.api,

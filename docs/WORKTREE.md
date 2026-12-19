@@ -2,7 +2,7 @@
 
 2026-11-30 新增。来源：Loop Engineering 规划里「每任务独立 worktree，自动清理；禁改主干」。**可选，默认关闭**：`worktreeMode: 'off'` 时不调用任何 git 命令、需求记录不多任何键、唤醒文案逐字节不变（`plugin-worktree.test.js` 第一条用例钉死）。
 
-代码：`worktree.js`（全部逻辑）；接入点只有 `queue.js` 的 `startIssue()`、`wake.js` 的唤醒文案上下文、`index.js` 的四行装配（构造、`createQueue` 传 `prepareWorktree`、dispatch 后 `worktrees.settle(event)`、`onRetire` 里 `worktrees.cleanup(issueId)`）。
+代码：`worktree.js`（生命周期与动作编排）、`worktree-merge.js`（本地 git 合并/冲突预检）、`worktree-pr.js`（`gh` / `glab` / `gt` 的 PR/MR 查询与操作）；接入点在 `queue.js` 的 `startIssue()`、`wake.js` 的唤醒文案上下文、`index.js` 的装配（构造、`createQueue` 传 `prepareWorktree`、dispatch 后 `worktrees.settle(event)`、`onRetire` 里 `worktrees.cleanup(issueId)`、`api.worktreeStatus`/`api.worktreeAction`、service/wire 的两个 RPC），以及面板详情页的代码合入区域。
 
 ## 旋钮
 
@@ -62,10 +62,48 @@
 - `awaiting_acceptance` 不清理：打回后还要在同一个 worktree 继续改。
 - 永不抛出：`settle`/`cleanup` 全部 try/catch，失败写 `runtime.status.lastWorktreeError` + trace（硬约束：宿主不替插件兜异常）。同一需求并发清理用内存集合去重。
 
-## 已知边界 / 未验证
+## 基础 worktree 生命周期：已知边界 / 未验证
 
 - 退役被取消（期间来了唤醒）或退役时状态已变，`onRetire` 不触发，不会清理；之后没有补扫。留下的 worktree 需人工 `git worktree remove`。
 - 验收后人类评论把需求重开回 `in_progress`（LIFECYCLE「验收后又有新工作」）时不会重建 worktree；文案里的恢复命令依赖 agent 执行。
 - 多机共享项目时，另一台机器上的 `worktree` 记录在本机路径下可能不存在：清理记 `missing`，唤醒文案按本机工作区解析路径。
 - 面板（2026-11-30）在详情头部显示 `worktree.branch`，点击复制相对路径（不做打开目录）。`lastWorktree*` 诊断仍只在 `status()` 里，面板不显示；设置页的 `worktreeMode` 已是下拉。
 - 只用 `node --test`（假 exec 单测 + 真实 git 的插件级测试）验证；2026-11-30 `node scripts/host-smoke.mjs` PASS 21/21，但冒烟不开 `per-issue`，只说明默认关闭时宿主装配不受影响。真实宿主里开启后的建/删、真实模型 turn 是否会按文案在 worktree 里干活**未验证**。
+
+## 验收后的手动合入（2026-12-19）
+
+**不做自动合并。** 需求详情页只在带 `worktree` 的需求上显示「代码合入」区域，两个按钮按实时状态启用/禁用：
+
+1. **合并到主分支**：本地把 `baton/<id>` 合入主工作区当前默认分支；默认 squash，仓库不允许 squash 时用 merge commit。冲突、主工作区/worktree 有未提交改动、主工作区不在目标分支、分支不存在、仓库两种方式都不允许，都让按钮变红且禁用，原因是可见文本。
+2. **PR/MR 管理**：没有就「创建 PR/MR」——先 `git push --set-upstream <remote> baton/<id>` 再调用平台 CLI；已打开且可合并就「合并 PR/MR」；冲突、CI/评审未满足、草稿、落后主分支、平台未确认可合并，都禁用并显示原因；已合并显示绿色；已关闭未合并可重新创建。GitHub 的 `term` 是 **PR**，GitLab / Gitea 是 **MR**，按钮、链接和提示都使用同一个 `term`，不硬编码 MR。
+
+**状态与 RPC**：`workbench.worktreeStatus(issueId)` 返回 `{ available, accepted, branch, path, local, pr }`；`workbench.worktreeAction(issueId, action)` 的 `action` 是 `merge | create-pr | merge-pr`，返回动作后的同一状态。面板在 `openIssue()` 时加载状态，区域里有「刷新状态」按钮；旧宿主没有这两个 Remote 方法时显示「重启 DSH」，不是空白。
+
+### 目标分支与本地合并
+
+- 目标分支依次解析：`refs/remotes/origin/HEAD`（该本地分支存在时）、本地 `master`、本地 `main`、主工作区当前分支。两个按钮都会显示真实目标分支名。
+- 本地合并要求需求状态是 `accepted`（未验收时两个按钮都禁用，文案「验收后可用」）；主工作区必须在目标分支上，且没有已跟踪的未提交改动。未跟踪的 `.baton/` 项目数据不计为 dirty；已跟踪的 `.baton/` 改动仍算 dirty（先提交）。
+- 已合并判断：`git merge-base --is-ancestor`（merge commit / 已快进），或目标分支日志里带 `Baton-Loop-Issue: <id>` 且 `Baton-Loop-Head: <当前分支 head>` 的 squash 提交。因此 squash 后不会误报未合并；分支上再来新提交时按钮重新变为可合并。PR/MR 已合并且其 head 与本地分支一致时，本地按钮也显示已合并（原因里提示本地主分支可能需要 pull）。
+- 冲突预检用只读的 `git merge-tree --write-tree <target> <branch>`（退出码 1 = 冲突）；失败时才去动工作区。实际执行：
+  - squash：`git merge --squash <head>` + 一次 `git commit`，提交信息带 `Baton-Loop-Issue / Head / Branch / Method` trailer；
+  - merge commit：`git merge --no-ff --no-edit -m <同 trailer 信息> <head>`。
+- 仓库设置通过 `gh repo view --json squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed` / `glab api projects/:id` / `gt repo view --json` 读取：默认 squash；不允许时优先 merge commit；只有 rebase 允许时本地按钮禁用，走 PR/MR。读不到设置时本地默认 squash（无法知道远端规则）。GitHub 的 PR 合并也按 squash → merge → rebase 选；GitLab 在 squash 不允许时省略 `--squash` 走仓库默认；Gitea 设置读不到时先 `--squash`，CLI 明确报 squash 被禁用再退回仓库默认。
+- 合并失败（执行期冲突、hook/commit 失败等）会 `git merge --abort` 后 `git reset --hard <原目标 sha>`，把主工作区恢复；因为执行前已要求已跟踪文件干净，不会用 reset 吞掉用户改动。合并成功保留分支，并补跑一次 `cleanup(issueId)`（之前验收时 worktree 脏而留下的 clean 现场会被删掉）。
+- `git status --porcelain --untracked-files=all` 的未跟踪 `.baton/` 行被忽略，避免项目存储让按钮永远变红；其他未跟踪文件仍算 dirty。
+
+### PR / MR 发现与操作
+
+- 平台识别：若 `mrWatch` 是 `gh` / `glab` / `gt` 则用它，否则按 git remote 的主机识别；未知自助托管主机按 `gh → glab → gt` 顺序探测列表命令；多个 remote 指向不同已知平台时显示不可用（不猜）。与 MR 自动发现共用 CLI 和 `providerFromRemote` 约定。
+- 列表/详情：`gh pr list --head … --state all --json …,mergeable,mergeStateStatus,isDraft` + `gh pr view`；`glab mr list --source-branch … --all --output json` + `glab mr view … --output json`；`gt pr list --head … --json …` + `gt pr view … --json …`。只读列表优先选打开的 PR/MR；没有打开时，已合并的必须 head 匹配当前分支，否则当作新工作可重新创建；再退到已关闭。
+- 可合并判断按平台字段保守映射：GitHub `mergeable` + `mergeStateStatus`（CONFLICTING/DIRTY、BLOCKED、BEHIND、DRAFT、UNKNOWN 都会禁用并给原因）；GitLab `detailed_merge_status`/`has_conflicts`；Gitea `mergeable`/`mergeable_state`。`mergeable` 未被平台确认时不启用按钮。
+- 打开中的 PR/MR 的 head 与本地 `baton/<id>` head 不一致（有新提交未 push）时禁用，并提示先 push 或 pull，避免合并旧提交。创建前 `git push --set-upstream <origin 或第一个 remote> <branch>`；标题取需求标题，正文带需求 id 和标题；创建/合并成功后通过现有 `issue.linked` 记录更新 `issue.links.prs`（`linkIssue`，`suppressPromotions` + `pumpNow({promote:false})`，不唤醒会话，不改需求状态）。
+- 合并 CLI：GitHub `gh pr merge <url> --squash|--merge|--rebase --delete-branch=false --match-head-commit <sha>`；GitLab `glab mr merge <iid> --yes --remove-source-branch=false [--squash] --sha <sha>`；Gitea `gt pr merge <n> --yes --delete-branch=false --squash|--merge|--rebase --match-head-commit <sha>`。`--delete-branch=false` / `--remove-source-branch=false` 保证 `baton/<id>` 记录的分支还在。
+- 所有动作有每需求内存串行锁，防止双击并发合并；诊断写 `runtime.status.lastWorktreeAction`，链接更新失败写 `runtime.status.lastWorktreeLinkError`。
+
+### 已知边界 / 未验证（2026-12-19 新增）
+
+- 本地 git 合并（squash、merge commit 回退、冲突、脏工作区、重复 squash、执行失败回滚）用真实 git 测试仓库验证；`gh` / `glab` / `gt` 的创建、合并命令只做了注入 CLI 的离线测试，**没有对真实远端仓库创建或合并过 PR/MR**。`gh` 的 `pr list --json mergeable,mergeStateStatus` 字段与 `gh repo view --json squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed` 已在本机真实 `gh` 上验证可读；Gitea CLI 的 `gt repo view --json allow_*` 字段按 Gitea CLI 源码字段名写入，未装真实 CLI 验证。
+- 平台保护规则/CI 门禁/merge queue 等会在点击合并时由平台拒绝，错误直接显示；当前状态查询只映射合并状态字段，不保证覆盖所有远端规则。
+- 本地合并的仓库规则读取依赖 provider CLI 可用；没有 remote、未登录或 CLI 缺失时无法知道远端限制，本地合并按 squash 默认执行（PR/MR 按钮显示不可用原因）。
+- 真实宿主里的面板操作（按钮点击、旧宿主冷降级）只有客户端单测 + 组件渲染测试；隔离真实宿主冒烟及手工浏览器核对未做。
+- 之前的清理边界仍然成立：验收后重开不重建 worktree，多机/删除分支等异常仍按原诊断显示。
