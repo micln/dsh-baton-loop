@@ -223,7 +223,7 @@ export function apply(ctx, rawConfig, testBackend) {
     return rows
   }
 
-  const { reuseAgent, agentOptionsFor, createAgent, mountPreset } = createAgentSessions({
+  const { reuseAgent, agentOptionsFor, createAgent, mountPreset, discardAgent } = createAgentSessions({
     ctx, runtime, config, trace, retirement, knob, workspaceSync,
   })
 
@@ -244,7 +244,7 @@ export function apply(ctx, rawConfig, testBackend) {
   const stages = runtime.stages = createStages({ runtime, trace, emit, knob, getRole, bindRole, projectAvailable, refreshProjects, quietRanges, internal: () => internalApi })
   const { pumpAssignments, pumpQueues, startStatus } = createQueue({
     runtime, config, trace, emit, commandKey, localSessionOrigin, refreshProjects, projectAvailable, knob,
-    autoAssignTarget, getRole, bindRole, applyRolePolicy, createAgent, prepareWorktree: worktrees.prepare, stageStart: stages.startPayload,
+    autoAssignTarget, getRole, bindRole, applyRolePolicy, createAgent, discardAgent, prepareWorktree: worktrees.prepare, stageStart: stages.startPayload,
   })
   const { wakePending, reconcileStalledIssues, reconcileStalledTasks } = createLiveness({
     ctx, runtime, config, trace, emit, commandKey, isLocalOrigin, refreshProjects, projectAvailable, knob, reuseAgent, applyRolePolicy, quietRanges, beforeRecovery: stages.beforeRecovery,

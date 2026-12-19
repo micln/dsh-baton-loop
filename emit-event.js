@@ -135,7 +135,7 @@ async function emitSerial(input, expectedIssue, expectedAutoAssignment) {
     project.partialError = message
     project.error = message
     runtime.status.lastProjectError = message
-    throw new Error(message, { cause: error })
+    throw Object.assign(new Error(message, { cause: error }), { code: 'project_write_ambiguous' })
   }
 }
 

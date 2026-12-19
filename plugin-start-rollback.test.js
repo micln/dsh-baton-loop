@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, boot, MAIN, fakeAgent, fakeWorkspaceRegistry, fixture } from './plugin-fixture.js'
+import { projectWriteAmbiguous } from './queue.js'
 
 async function waitFor(check, label) {
   for (let attempt = 0; attempt < 200; attempt += 1) {
@@ -254,4 +255,49 @@ test('a quarantined project write keeps the created session and stops automatic 
   assert.equal(agents.has(worker), true, 'the uncertain session is not deleted')
   assert.equal(api.runtime.ownedAgents.size, 1)
   assert.equal(events(api).some(event => event.type === 'issue.started'), false)
+})
+
+test('ambiguous project write detection trusts the stable code and falls back to the legacy message', () => {
+  assert.equal(projectWriteAmbiguous(Object.assign(new Error('changed wording'), { code: 'project_write_ambiguous' })), true)
+  assert.equal(
+    projectWriteAmbiguous(new Error('project write failed at event; earlier files may have committed; inspect and repair before resuming: boom')),
+    true,
+    'older errors without a code still count',
+  )
+  assert.equal(projectWriteAmbiguous(new Error('project write failed at event')), false)
+  assert.equal(projectWriteAmbiguous(new Error('other')), false)
+  assert.equal(projectWriteAmbiguous(undefined), false)
+})
+
+test('emit marks a project write failure with a stable code and keeps its cause', async () => {
+  const projectDir = join(fixture().root, 'emit-code')
+  const { api } = await boot({
+    workspaces: [{ id: 'emit-code', path: projectDir, title: 'emit-code' }],
+    workspaceRegistry: fakeWorkspaceRegistry(projectDir).registry,
+  })
+  const issueId = 'issue-emit-code'
+  const emit = (type, payload) => api.emit({
+    source: 'workbench',
+    type,
+    partition: `issue:${issueId}`,
+    subject: { kind: 'issue', id: issueId },
+    payload: { issueId, by: 'human', bySessionId: 'human', cwd: projectDir, ...payload },
+  })
+  await emit('issue.created', { title: 'emit code', body: '' })
+  const project = api.runtime.projects.get(projectDir)
+  assert.ok(project && !project.error)
+  const write = project.files.write.bind(project.files)
+  project.files.write = () => { throw new Error('simulated disk failure') }
+  await assert.rejects(
+    () => emit('issue.assigned', { assignee: 'steward' }),
+    error => {
+      assert.equal(error.code, 'project_write_ambiguous')
+      assert.match(error.message, /^project write failed at event; earlier files may have committed/)
+      assert.equal(error.cause?.message, 'simulated disk failure')
+      return true
+    },
+  )
+  assert.match(project.error, /project write failed at event/)
+  project.files.write = write
+  rmSync(join(projectDir, '.baton', 'intent.json'), { force: true })
 })

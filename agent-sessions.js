@@ -172,10 +172,6 @@ async function discardAgent(sessionId) {
   return true
 }
 
-// `queue.js` receives `createAgent` through index.js without a separate
-// rollback dependency; keep the rollback capability on the shared runtime.
-runtime.discardAgent = discardAgent
-
 /**
  * Mount the wake session's preset composition.
  *

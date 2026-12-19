@@ -6,6 +6,19 @@
  */
 
 /**
+ * True when `emit()` failed inside the project write, where files or the bus
+ * event may already have landed and the project is quarantined for repair.
+ * The session must be kept for inspection; retrying could create a second one.
+ * The stable error code is authoritative; the message fallback accepts older
+ * error objects from before the code existed.
+ */
+export function projectWriteAmbiguous(error) {
+  if (error?.code === 'project_write_ambiguous') return true
+  const message = String(error?.message ?? error)
+  return message.startsWith('project write failed at ') && message.includes('earlier files may have committed')
+}
+
+/**
  * @param {object} deps
  * @param {object} deps.runtime plugin runtime.
  * @param {object} deps.config normalized plugin config.
@@ -21,10 +34,11 @@
  * @param {(sessionId: string, roleId: string) => unknown} deps.bindRole bind a session to a role.
  * @param {(sessionId: string) => string} deps.applyRolePolicy re-apply a bound role's tool policy.
  * @param {Function} deps.createAgent open a fresh wake session.
+ * @param {(sessionId: string) => Promise<boolean>} deps.discardAgent roll back a session createAgent returned.
  * @param {(issue: object) => Promise<object|undefined>} [deps.prepareWorktree] per-requirement worktree, see worktree.js.
  * @param {(issue: object) => object} [deps.stageStart] extra `issue.started` payload for a project with stages (stages.js); `{}` otherwise.
  */
-export function createQueue({ runtime, config, trace, emit, commandKey, localSessionOrigin, refreshProjects, projectAvailable, knob, autoAssignTarget, getRole, bindRole, applyRolePolicy, createAgent, prepareWorktree, stageStart }) {
+export function createQueue({ runtime, config, trace, emit, commandKey, localSessionOrigin, refreshProjects, projectAvailable, knob, autoAssignTarget, getRole, bindRole, applyRolePolicy, createAgent, discardAgent, prepareWorktree, stageStart }) {
 /**
  * Start the requirements this agent may work on now: a requirement in `ready`
  * waits here until the agent has a free slot, which is what makes the queue
@@ -98,7 +112,7 @@ async function rollbackStart(sessionId, roleAssignee) {
     }
   }
   try {
-    await runtime.discardAgent(sessionId)
+    await discardAgent(sessionId)
   } catch (error) {
     runtime.status.lastError = `rollback session ${sessionId}: ${error?.message ?? error}`
     trace(`start:rollback session failed ${sessionId} ${error?.message ?? error}`)
@@ -163,16 +177,6 @@ function startDelay(attempts) {
   if (base === 0) return 0
   const ceiling = Math.max(base, config.startCooldownMaxMs ?? base)
   return Math.min(base * 2 ** Math.max(0, attempts - 1), ceiling)
-}
-
-/**
- * True when `emit()` failed inside the project write, where files or the bus
- * event may already have landed and the project is quarantined for repair.
- * The session must be kept for inspection; retrying could create a second one.
- */
-function projectWriteAmbiguous(error) {
-  const message = String(error?.message ?? error)
-  return message.startsWith('project write failed at ') && message.includes('earlier files may have committed')
 }
 
 /** What the panel shows while a requirement waits out a failed start attempt. */
