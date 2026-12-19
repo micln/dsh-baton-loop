@@ -241,3 +241,42 @@ test('each tool group can be ticked or cleared as one and cards run MCP -> skill
   allow = core.panel.get().roleDraft.allow
   assert.deepEqual(allow, tools, 'the whole group is ticked again and nothing else changed')
 })
+
+test('new bot ids are generated and skip ids already in the roster', () => {
+  const { newRoleId } = core
+  assert.equal(newRoleId([], () => 0), 'bot-00000000')
+  assert.match(newRoleId([]), /^bot-[0-9a-z]{8}$/)
+  assert.notEqual(newRoleId([{ id: 'bot-00000000' }], () => 0), 'bot-00000000', 'a taken id forces another roll')
+  const ids = new Set(Array.from({ length: 50 }, () => newRoleId([])))
+  assert.equal(ids.size, 50, 'generated ids do not repeat')
+})
+
+test('the bot editor shows a read-only generated id and has a New bot button', () => {
+  const role = { id: 'dev', name: 'Dev', prompt: 'x', allow: [], deny: [] }
+  const tools = core.policyTools(TOOLS)
+  const draft = { id: 'dev', name: 'Dev', prompt: 'x', ...core.roleDraftPolicy(role, tools), model: '', load: '' }
+  const base = { busy: false, issues: [], roles: [role], models: [], skills: [], mcpServers: [], tools, roleDraft: draft, roleId: 'dev' }
+  core.panel.set({ roleDraft: draft })
+  let tree = core.RoleBody({ t: key => key, state: base, remote: {} })
+
+  const idInputs = collect(tree, node => node.type === 'input' && node.props?.value === 'dev')
+  assert.equal(idInputs.length, 1)
+  assert.equal(idInputs[0].props.readOnly, true, 'the id is generated and cannot be typed over')
+  assert.equal(idInputs[0].props.onChange, undefined)
+
+  const newButton = collect(tree, node => node.type === 'button' && String(node.props?.className ?? '').includes('wb-role-new'))[0]
+  assert.ok(newButton !== undefined, 'the editor has a New bot button')
+  assert.equal(textOf(newButton), 'roleNew')
+  newButton.props.onClick()
+  const next = core.panel.get()
+  assert.equal(next.roleId, '', 'no roster row is selected for the new draft')
+  assert.equal(next.roleDraft.name, '')
+  assert.equal(next.roleDraft.prompt, '')
+  assert.match(next.roleDraft.id, /^bot-[0-9a-z]{8}$/)
+  assert.notEqual(next.roleDraft.id, 'dev', 'a new draft gets its own generated id')
+
+  tree = core.RoleBody({ t: key => key, state: { ...base, roleDraft: next.roleDraft, roleId: '' }, remote: {} })
+  const freshId = collect(tree, node => node.type === 'input' && node.props?.value === next.roleDraft.id)
+  assert.equal(freshId.length, 1)
+  assert.equal(freshId[0].props.readOnly, true)
+})

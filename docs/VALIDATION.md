@@ -3,6 +3,14 @@
 从 `AGENTS.md` 拆出（2026-11-22，AGENTS.md 已顶到宿主 65536 字节注入预算）。内容与拆分前逐字一致；
 结论的时效性以小节标题里的日期为准，最新一条在最上面。**未验证项不要当成已完成。**
 
+**最新一条（优先看）：Bot 新建入口与自动 ID（2026-12-19，分支 `feat/bot-new-entry`）**
+
+| 项目 | 结果 |
+|---|---|
+| 单测 | 全量 `npm test` **924 tests / 916 pass / 8 skipped / 0 fail**（上一版 922/914/8，新增 2）；`tool-groups.test.js` 追加 `newRoleId` 生成/去重与新按钮/只读 id/新草稿 id 两个用例；`wire-contract.test.js` delayed bot deletion 回归空草稿不落盘；`size-limit.test.js` 通过（client.js 7138）；`npm pack --dry-run` 65 files |
+| 行为 | ① `newRoleId(roles)` 生成 `bot-`+8 位 base36，按当前名单去重；`newRoleDraft(roles, tools)` 产出带生成 id 的空草稿，用于初始 state、删除后重置、`RoleBody` 空兜底；旧草稿 id 为空时启动补一个。② `RoleBody` 的 id 输入 `readOnly`，不可编辑；底部操作条最前加「新建机器人」按钮（`.wb-role-new`），点击清 `roleId` 并换新草稿。③ `persistRoleDraft` 闸门改为「`name`、`prompt` 都空且 `originalPolicy.id` 为空才跳过」，只带生成 id 的空草稿不落盘。④ 字典加 `roleNew`/`roleIdHint`；`roleEmpty` 提到新建按钮；`baton_bot_save`/`roleSave` 签名不变仍要显式 id |
+| 未验证 | 真实宿主浏览器里「新建机器人」→ 填表 → 保存的完整交互（只有 stub React 树测试）；真实保存后 list/assignee 显示；真实 LLM 分工效果 |
+
 **最新一条（优先看）：Bot 名册摘要并回提示词第一行（2026-12-19，分支 `feat/roster-prompt-only`）**
 
 | 项目 | 结果 |

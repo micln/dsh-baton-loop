@@ -656,6 +656,28 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /**
+     * Bot ids are generated, never typed: requirements and dispatch refer to a
+     * bot by this id, so editing it would orphan existing references. Eight
+     * random base36 characters, re-rolled while the current roster uses the id;
+     * `random` is injectable for tests.
+     */
+    function newRoleId(roles, random = Math.random) {
+      const taken = new Set((Array.isArray(roles) ? roles : []).map(role => role?.id).filter(id => typeof id === 'string'))
+      for (let attempt = 0; attempt < 1000; attempt += 1) {
+        let code = ''
+        for (let i = 0; i < 8; i += 1) code += Math.floor(random() * 36).toString(36)
+        const id = `bot-${code}`
+        if (!taken.has(id)) return id
+      }
+      return `bot-${Date.now().toString(36)}`
+    }
+
+    /** A blank bot draft whose read-only id is already generated. */
+    function newRoleDraft(roles, tools) {
+      return { id: newRoleId(roles), name: '', avatar: '', prompt: '', ...roleDraftPolicy(null, tools), model: '', load: '' }
+    }
+
     /** Names ticked for a bot's MCP/skills selection given the current catalog. */
     function selectedAccess(value, catalog) {
       return !Array.isArray(value) ? [...catalog] : catalog.filter(name => value.includes(name))
@@ -1255,8 +1277,10 @@ window.__ModuleLoader__.load({
         const id = textOf(draft.id)
         const name = textOf(draft.name)
         const prompt = textOf(draft.prompt)
-        // An old HMR copy must never erase a newer copy's draft.
-        if (id === '' && name === '' && prompt === '') return
+        // A blank new-bot draft (only its generated id) must never overwrite a
+        // stored draft. A selected existing bot still has originalPolicy.id, and
+        // any typed name/prompt persists, so an old HMR copy cannot erase those.
+        if (name === '' && prompt === '' && textOf(draft.originalPolicy?.id) === '') return
         storage.setItem(ROLE_DRAFT_KEY, JSON.stringify({
           id, name,
           avatar: textOf(draft.avatar),
@@ -1297,7 +1321,7 @@ window.__ModuleLoader__.load({
           try {
             if (storage?.getItem(ROLE_DRAFT_KEY) === storedBefore) persistRoleDraft(storage, null, true)
           } catch {}
-          panel.set({ roleDraft: { id: '', name: '', avatar: '', prompt: '', ...roleDraftPolicy(null, panel.get().tools ?? []), model: '', load: '' }, roleId: '', notice: t('roleDeleted') })
+          panel.set({ roleDraft: newRoleDraft(panel.get().roles ?? [], panel.get().tools ?? []), roleId: '', notice: t('roleDeleted') })
         }
         await refresh(remote, t)
       } catch (error) {
@@ -1600,12 +1624,15 @@ window.__ModuleLoader__.load({
     const restoreSelection = readSelection(panelStorage())
     const restoreFilter = readFilter(panelStorage())
     const restoreRoleDraft = readRoleDraft(panelStorage())
+    // Drafts saved before ids were generated may carry an empty id: give it one
+    // so the read-only id field is never blank.
+    if (restoreRoleDraft !== null && textOf(restoreRoleDraft.id) === '') restoreRoleDraft.id = newRoleId([])
     let state = {
       open: false,
       tab: restoreSelection.tab,
       roles: [],
       roleId: restoreRoleDraft === null ? '' : restoreRoleDraft.id,
-      roleDraft: restoreRoleDraft ?? { id: '', name: '', avatar: '', prompt: '', ...roleDraftPolicy(null, []), model: '', load: '' },
+      roleDraft: restoreRoleDraft ?? newRoleDraft([], []),
       tools: [],
       models: [],
       mcpServers: [],
@@ -6294,7 +6321,7 @@ window.__ModuleLoader__.load({
 
     function RoleBody(props) {
       const { t, state, remote } = props
-      const empty = { id: '', name: '', avatar: '', prompt: '', ...roleDraftPolicy(null, []), model: '', load: '' }
+      const empty = newRoleDraft(state.roles ?? [], state.tools ?? [])
       const draft = state.roleDraft ?? empty
       const set = (key, value) => panel.set({ roleDraft: { ...draft, [key]: value }, roleError: undefined })
       // The picker is a small fixed popover, not a field: anchored under the
@@ -6555,7 +6582,16 @@ window.__ModuleLoader__.load({
                 h('input', { type: 'text', value: draft.name ?? '', onChange: event => set('name', event.target.value) })),
               h('label', { className: 'wb-field wb-role-id' },
                 h('span', null, t('roleId')),
-                h('input', { type: 'text', value: draft.id ?? '', onChange: event => set('id', event.target.value), spellCheck: false, autoComplete: 'off' })))),
+                h('input', {
+                  type: 'text',
+                  value: draft.id ?? '',
+                  readOnly: true,
+                  'aria-readonly': 'true',
+                  title: t('roleIdHint'),
+                  spellCheck: false,
+                  autoComplete: 'off',
+                  onFocus: event => event.target.select(),
+                })))),
           h('p', { className: 'wb-hint wb-role-avatar-hint' }, t('roleAvatarHint')),
           h('label', { className: 'wb-field wb-role-prompt' },
             h('span', null, t('rolePrompt')),
@@ -6666,6 +6702,17 @@ window.__ModuleLoader__.load({
 
         state.roleError === undefined ? null : h('div', { className: 'wb-error' }, state.roleError),
         h('div', { className: 'wb-actions wb-role-actions' },
+          h('button', {
+            type: 'button',
+            className: 'wb-btn wb-role-new',
+            disabled: state.busy,
+            onClick: () => panel.set({
+              roleId: '',
+              roleDraft: newRoleDraft(panel.get().roles ?? [], panel.get().tools ?? []),
+              roleError: undefined,
+              notice: undefined,
+            }),
+          }, t('roleNew')),
           h('button', { type: 'button', className: 'wb-btn', 'data-primary': true, disabled: state.busy, onClick: () => { void save() } }, t('roleSave')),
           draft.id.trim() === '' ? null : h('button', {
             type: 'button',
@@ -6860,6 +6907,8 @@ window.__ModuleLoader__.load({
       selectedTools, filterToolNames, RoleBody,
       deniedTools,
       roleDraftPolicy,
+      newRoleId,
+      newRoleDraft,
       isMcpTool,
       policyTools,
       toolGroups,
