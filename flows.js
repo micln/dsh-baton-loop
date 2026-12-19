@@ -52,6 +52,10 @@ export const TRIGGERS = Object.freeze([
   // CI linking (ci-link.js): reads a landed `external.received` and writes
   // `issue.linked` / `issue.ci` for the requirement it belongs to.
   Object.freeze({ id: 'ci', kind: 'pump' }),
+  // MR linking (mr-link.js): reads a landed `external.received` (PR comments,
+  // reviews and new commits) and writes `issue.commented` /
+  // `issue.mr_review_requested` for the linked requirement.
+  Object.freeze({ id: 'mr', kind: 'pump' }),
 ])
 
 /** Who reads an event, beyond the generic dead-letter fallback. */
@@ -125,6 +129,7 @@ export const EVENT_DEFINITIONS = Object.freeze([
   Object.freeze({ type: 'issue.blocked', subject: 'issue', producers: Object.freeze(['agent', 'queue', 'sweep']), consumers: Object.freeze(['state', 'wake', 'notify']), wake: 'issue', wakeNote: 'auto_silent' }),
   Object.freeze({ type: 'issue.review_requested', subject: 'issue', producers: Object.freeze(['review']), consumers: Object.freeze(['state', 'wake']), wake: 'producer', wakeNote: 'fresh_reviewer' }),
   Object.freeze({ type: 'issue.review_skipped', subject: 'issue', producers: Object.freeze(['review']), consumers: Object.freeze(['state', 'wake', 'notify']), wake: 'none' }),
+  Object.freeze({ type: 'issue.mr_review_requested', subject: 'issue', producers: Object.freeze(['mr']), consumers: Object.freeze(['wake']), wake: 'producer', wakeNote: 'fresh_reviewer' }),
   Object.freeze({ type: 'issue.machine_reviewed', subject: 'issue', producers: Object.freeze(['agent']), consumers: Object.freeze(['state', 'wake', 'retire', 'notify']), wake: 'none', wakeNote: 'machine_silent' }),
   Object.freeze({ type: 'issue.unblocked', subject: 'issue', producers: Object.freeze(['panel', 'agent']), consumers: Object.freeze(['state', 'wake']), wake: 'issue' }),
   // With stages, a continuation also counts one stage round (folded into the state file).
@@ -140,7 +145,7 @@ export const EVENT_DEFINITIONS = Object.freeze([
   Object.freeze({ type: 'issue.phase', subject: 'issue', producers: Object.freeze([]), consumers: Object.freeze(['state', 'wake']), wake: 'issue' }),
   Object.freeze({ type: 'issue.state_changed', subject: 'issue', producers: Object.freeze([]), consumers: Object.freeze(['state', 'wake']), wake: 'issue' }),
   Object.freeze({ type: 'issue.closed', subject: 'issue', producers: Object.freeze(['panel']), consumers: Object.freeze(['state', 'wake', 'retire']), wake: 'none', wakeNote: 'closed_silent' }),
-  Object.freeze({ type: 'issue.commented', subject: 'issue', producers: Object.freeze(['panel', 'agent']), consumers: Object.freeze(['state', 'wake']), wake: 'issue' }),
+  Object.freeze({ type: 'issue.commented', subject: 'issue', producers: Object.freeze(['panel', 'agent', 'mr']), consumers: Object.freeze(['state', 'wake']), wake: 'issue' }),
   Object.freeze({ type: 'task.dispatched', subject: 'task', producers: Object.freeze(['agent']), consumers: Object.freeze(['state', 'wake']), wake: 'producer' }),
   Object.freeze({ type: 'task.completed', subject: 'task', producers: Object.freeze(['agent']), consumers: Object.freeze(['state', 'wake', 'notify']), wake: 'initiator' }),
   Object.freeze({ type: 'task.failed', subject: 'task', producers: Object.freeze(['agent', 'sweep']), consumers: Object.freeze(['state', 'wake', 'notify']), wake: 'initiator' }),

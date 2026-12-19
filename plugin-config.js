@@ -80,6 +80,11 @@ export const DEFAULTS = Object.freeze({
    * With `humanFinalAcceptance` the bot's accept is only a machine pre-review.
    */
   autoReviewer: '',
+  /**
+   * Review a linked merge request's new commits (mr-link.js). `''` / `'none'`
+   * is off; a bot id opens a fresh read-only review session per new head sha.
+   */
+  mrReviewer: '',
   humanFinalAcceptance: true,
   reviewerDifferentModel: false,
   /** CI gate (ci-link.js, docs/CI-LINK.md): submit/accept need a green CI result. Off = unchanged. */

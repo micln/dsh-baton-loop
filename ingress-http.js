@@ -7,6 +7,7 @@
  */
 import { resolveSecret, signatureHeaderFor, signatureMatches } from './ingress.js'
 import { githubPayload } from './ci-link.js'
+import { mrGithubPayload } from './mr-link.js'
 
 /** Hard cap on one ingress request body; anonymous routes must not buffer unbounded input. */
 export const MAX_INGRESS_BODY_BYTES = 256 * 1024
@@ -105,10 +106,13 @@ async function ingest(source, settings, request, response) {
     return
   }
   const headers = request.headers
-  // Normalization only: CI/PR webhooks are slimmed to what ci-link.js reads
-  // (full GitHub bodies exceed the bus's inline payload limit). Other bodies
-  // are stored as before; linking to a requirement happens later, in dispatch.
-  const slim = source === 'github' && parsed.type === undefined ? githubPayload(headers['x-github-event'], parsed) : undefined
+  // Normalization only: CI/PR webhooks are slimmed to what ci-link.js reads and
+  // MR comment/review webhooks to what mr-link.js reads (full GitHub bodies
+  // exceed the bus's inline payload limit). Other bodies are stored as before;
+  // linking to a requirement happens later, in dispatch.
+  const slim = source === 'github' && parsed.type === undefined
+    ? (githubPayload(headers['x-github-event'], parsed) ?? mrGithubPayload(headers['x-github-event'], parsed))
+    : undefined
   try {
     const result = await emit({
       source,

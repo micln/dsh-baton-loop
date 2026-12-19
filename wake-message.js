@@ -63,6 +63,10 @@ export function wakeMessageText(event, decision, context = {}) {
     const issueId = event.payload?.issueId ?? event.subject?.id
     lines.push(`逐条复核：有 command 的断言就自己重跑一遍，人工断言按需求正文核对；不要替提交者改代码。上面若给了 worktree，命令在那个目录里跑，只读、不提交。`)
     lines.push(`核完调用 wb_issue_review（issueId=${issueId}，verdict=accept 或 reject，body 写明每条断言的复核结论）。`)
+  } else if (event.type === 'issue.mr_review_requested') {
+    // The summary above names the MR, commit and branch; this is the job.
+    const issueId = event.payload?.issueId ?? event.subject?.id
+    lines.push(`这是 MR 新提交触发的代码审查，不是验收提交：只读审查；把结论用 wb_issue_comment（issueId=${issueId}，body=审查结论）发到需求；不要改代码、不要改状态、不要调用 wb_issue_review；不要提交。`)
   } else if (event.type === 'issue.stage_advanced' || event.type === 'issue.stage_rejected') {
     // The stage brief above already says what to call next.
     lines.push(progressReminder(event.payload?.issueId ?? event.subject?.id))

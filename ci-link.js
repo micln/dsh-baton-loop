@@ -207,8 +207,8 @@ function mentioned(textValue, issues) {
  *
  * 1. an explicit `issueId` (generic payload);
  * 2. a branch named `baton/<issueId>` (the worktree convention);
- * 3. a branch or commit already linked to one requirement (`links.prs[].branch`
- *    / `.sha`, or the commit its `ci` tracks);
+ * 3. a branch, commit or PR url already linked to one requirement
+ *    (`links.prs[].branch` / `.sha` / `.url`, or the commit its `ci` tracks);
  * 4. a requirement id written in the PR title, body or a branch name.
  *
  * More than one candidate at a step, or none at all, links nothing.
@@ -232,7 +232,7 @@ export function matchIssue(signal, issues) {
   const byBranch = pick(baton, 'branch')
   if (byBranch) return byBranch
   const linked = list.filter(issue => issue.state !== 'closed' && (
-    (Array.isArray(issue.links?.prs) && issue.links.prs.some(pr => (pr.branch && signal.branches.includes(pr.branch)) || (signal.sha && pr.sha === signal.sha) || (signal.kind === 'pr' && pr.url === signal.url)))
+    (Array.isArray(issue.links?.prs) && issue.links.prs.some(pr => (pr.branch && signal.branches.includes(pr.branch)) || (signal.sha && pr.sha === signal.sha) || (signal.url !== undefined && pr.url === signal.url)))
     || (signal.sha !== undefined && issue.ci?.sha === signal.sha)))
   const byLink = pick(linked.map(issue => issue.id), 'link')
   if (byLink) return byLink
