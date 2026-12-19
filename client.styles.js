@@ -130,10 +130,12 @@ window.__ModuleLoader__.load({
 .wb-assign-plus{font-size:16px;line-height:1;font-weight:500;pointer-events:none;transform:translateY(-.5px)}
 .wb-detail{container-type:inline-size;flex:1;display:flex;flex-direction:column;min-width:0;min-height:0}
 .wb-detail-head{flex:none;padding:10px 20px 12px;border-bottom:1px solid ${BORDER};background:transparent}
-.wb-detail-project{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:45ch;min-width:0}
 .wb-title-row{display:flex;align-items:baseline;gap:8px;min-width:0}
 .wb-title-row .wb-title{flex:1 1 auto;min-width:0}
 .wb-title{font-size:18px;line-height:26px;font-weight:600;margin:4px 0 8px;overflow-wrap:anywhere;color:${TEXT}}
+.wb-title-side{flex:none;display:inline-flex;align-items:baseline;gap:5px;min-width:0;color:${MUTED};font-size:var(--wb-meta);line-height:var(--wb-meta-lh);font-variant-numeric:tabular-nums;white-space:nowrap}
+.wb-detail-project{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:20ch}
+.wb-detail-sep{opacity:.55}
 .wb-detail-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:var(--wb-meta);line-height:var(--wb-meta-lh);color:${MUTED};min-width:0}
 .wb-more-btn{flex:none;margin-left:auto;display:inline-flex;align-items:center;gap:3px;padding:1px 6px;border:1px solid transparent;border-radius:7px;background:transparent;color:${MUTED};font:inherit;font-size:var(--wb-meta);line-height:var(--wb-meta-lh);cursor:pointer;white-space:nowrap}
 .wb-more-btn:hover{background:${HOVER};color:${TEXT}}
@@ -557,6 +559,7 @@ details.wb-loop>summary.wb-section-title{font-size:var(--wb-meta);line-height:va
 .wb-stage-flow-card .wb-hint{margin:2px 0}
 
 @media (max-width:760px){.wb-head{padding:4px 14px}.wb-toolbar{padding-left:14px;padding-right:14px}.wb-detail-head,.wb-detail-scroll{padding-left:14px;padding-right:14px}}
+@container (max-width:520px){.wb-detail-project,.wb-detail-sep{display:none}}
 @container (max-width:380px){.wb-role-pills{display:none}}
 @container (max-width:340px){.wb-owner-name{display:none}}`
     }

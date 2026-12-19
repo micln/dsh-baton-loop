@@ -133,7 +133,7 @@ test('a narrow list keeps the role name, truncating it instead of hiding it', ()
       if (/display\s*:\s*none/.test(body)) hidden.push(selector.trim())
     }
   }
-  assert.deepEqual(hidden.sort(), ['.wb-owner-name', '.wb-role-pills'], 'only the extra pills may be dropped')
+  assert.deepEqual(hidden.sort(), ['.wb-detail-project,.wb-detail-sep', '.wb-owner-name', '.wb-role-pills'], 'only extra metadata may be dropped')
   const rule = source.match(/\n\.wb-role-name\{([^}]*)\}/)
   assert.ok(rule, 'the role name needs its own rule')
   for (const declaration of ['display:block', 'min-width:0', 'overflow:hidden', 'text-overflow:ellipsis', 'white-space:nowrap']) {
