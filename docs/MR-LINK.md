@@ -1,8 +1,8 @@
-# MR 联动（`mr-link.js`）
+# MR 联动（`mr-link.js` / `mr-watch.js`）
 
-2026-12-19 新增。目的：把 MR 评论与 MR 新提交接回需求——评论唤醒跟进会话，新提交为 `mrReviewer` 机器人开一个 **fresh 只读代码审查（CR）会话**。
+2026-12-19 新增。目的：把 MR 评论与 MR 新提交接回需求——评论唤醒跟进会话，新提交为 `mrReviewer` 机器人开一个 **fresh 只读代码审查（CR）会话**。同日新增本机 CLI 自动发现（§13）：不配 webhook 时由 `mr-watch.js` 轮询本机已登录的 `gh` / `glab` / `gt`，把发现的 PR 与评论写成同样的 `external.received`。
 
-代码：`mr-link.js`（GitHub 载荷瘦身 `mrGithubPayload`、匹配、`createMrLink` 生产者）、`ingress-http.js`（入口调用 `mrGithubPayload`）、`index.js`（dispatch 挂点与装配）、`ci-link.js`（复用 `matchIssue` / `signalOf` / `githubPayload`）、`auto-review.js`（复用 `reviewerModel` / `sessionModelKey`）、`wake-message.js`（只读审查收尾指令）、`settings.js` / `plugin-config.js` / `client.js`（`mrReviewer` 设置与面板）。测试：`mr-link.test.js`（纯函数与生产者）、`plugin-mr-link.test.js`（插件端到端，含真实 HMAC 签名的入口请求）。
+代码：`mr-link.js`（GitHub 载荷瘦身 `mrGithubPayload`、匹配、`createMrLink` 生产者）、`mr-watch.js`（本机 CLI 轮询自动发现：候选需求、remote→CLI、列表前置校验、评论读取、事件 emit 与 `lastMrWatch` 诊断）、`ingress-http.js`（入口调用 `mrGithubPayload`）、`index.js`（dispatch 挂点、装配、boot 启动 / dispose 停止 watcher）、`settings-api.js`（保存设置后 kick 扫描）、`ci-link.js`（复用 `matchIssue` / `signalOf` / `githubPayload`）、`auto-review.js`（复用 `reviewerModel` / `sessionModelKey`）、`wake-message.js`（只读审查收尾指令）、`settings.js` / `plugin-config.js` / `client.js` / `client.dicts.js`（`mrReviewer` / `mrWatch` 设置与面板）。测试：`mr-link.test.js`（纯函数与生产者）、`plugin-mr-link.test.js`（插件端到端，含真实 HMAC 签名的入口请求）、`mr-watch.test.js`（自动发现纯函数、CLI 参数/归一化、前置校验、去重与诊断）、`plugin-mr-watch.test.js`（自动发现插件端到端与设置保存 kick）。
 
 ## 1. 两段式：入口只 append，dispatch 侧生产
 
@@ -14,6 +14,8 @@
    - `payload.kind === 'pr'` 且 action 为 `opened` / `reopened` / `synchronize` → 写 `issue.mr_review_requested`。
 
    两条都带 `source: 'workbench'`、`causationId` = 外部事件（级联深度 1）、`partition: issue:<id>`、`subject: { kind: 'issue', id }`、`by: 'mr'`、`via: 'mr'`、`automated: true`、`externalEventId`、`bySessionId: 'external:<source>'`（`<source>` 为入口来源，如 `external:github` / `external:generic`）。生产者不抛异常，任何拒绝/失败只写诊断。
+
+   另一条外部事件来源是 `mr-watch.js`（§13）：它只往总线 emit `external.received`（`source: 'mr-watch'`、`partition: 'external:mr-watch'`、`payload.kind` 为 `pr` 或 `mr_comment`），不读需求、不写需求事件、不直接唤醒；下游生产者同样按 `external:<source>` 得到 `bySessionId: 'external:mr-watch'`。
 
 ## 2. GitHub webhook 事件映射
 
@@ -153,8 +155,12 @@ workbench:
 | 入口 `external.received` | `dedupeKey` 取正文 `dedupeKey`，否则 `x-github-delivery` / `x-request-id` | 同一 delivery 重投由总线判重（`duplicate: true`） |
 | MR 评论 → `issue.commented` | `mr-comment:<signal.url ?? issueId>:<commentId>` | `commentId` 为字符串形式的评论 id；generic 无 id 时用 `url|author|body` 的内容哈希 `h-<24 hex>`（换 delivery id 重投仍幂等）。生产者预检查 `dedupe` 表，emit 也带同一键 |
 | MR 新提交 → `issue.mr_review_requested` | `mr-review:<issueId>:<prUrl>:<sha>` | 预检查在分配会话前；同一 `sha` 只审一次，新 `sha` 才再派 |
+| MR 自动发现 → `external.received`（PR） | `mr-watch:pr:<provider>:<url>:<sha>:<state>` | 同一 provider / URL / sha / state 重投由总线去重；`state` 变化（如 `open` → `merged`）或新 `sha` 才会是新事件 |
+| MR 自动发现 → `external.received`（评论） | `mr-watch:comment:<provider>:<url>:<id>` | 同一评论重投由总线去重；下游仍按自己的 `mr-comment` / `mr-review` 键幂等 |
 
 去重表目前无 retention（与本地总线其它 `dedupe` 记录一样，见 `HARD-CONSTRAINTS.md`），删除会破坏幂等。
+
+`mr-watch` 在 emit 前也会先查 `dedupe` 表并在单轮扫描内去重；相同 sha / 评论的重投再被总线去重与下游生产者去重拦截。
 
 ## 9. 诊断
 
@@ -164,6 +170,7 @@ workbench:
 - 跳过/失败：`{ eventId, at, ok: false, kind?, reason, detail?, issueId?, dedupeKey? }`。常见 `reason`：`unsupported-action`、`bot-author`、`ignored-author`、`empty-body`、`no-match`、`closed`、`duplicate`、`skipped`、`emit-failed`、`not-a-pr-signal`、`invalid-pr`、`pr-state`、`missing-sha`、`state`、`disabled`、`reviewer-missing`、`reviewer-model`、`error`。
 - emit 失败、模型解析失败或顶层异常写 `runtime.status.lastMrLinkError = "<eventId>: <message>"`。
 - 生产者的任何失败都不阻塞总线；未匹配、已关闭、被过滤都只是诊断。
+- MR 自动发现自己的诊断在 `runtime.status.lastMrWatch` / `lastMrWatchError`，见 §13.7。
 
 ## 10. 闸门与预算
 
@@ -189,16 +196,140 @@ workbench:
 - `issue.commented` 的生产者加 `mr`（直发列加 MR 联动）；
 - 新触发器 `mr`（MR 联动，pump 类）：读落地的 MR 评论或新提交事件，匹配需求后写 `issue.commented` 或 `issue.mr_review_requested`。
 
-规模：事件 28 → 29，触发器 7 → 8。
+规模：事件 28 → 29，触发器 7 → 8。`mr-watch.js`（§13）只产生既有事件类型 `external.received`，不新增事件、触发器或消费方，因此总数不变。
 
-## 13. 已知限制与未验证
+## 13. MR 自动发现（gh/glab/gt）
+
+2026-12-19 新增 `mr-watch.js`。不想配 webhook 时，用本机已登录的 `gh` / `glab` / `gt` CLI 轮询 worktree 需求的 MR，复用既有 `external.received` → `ci-link` / `mr-link` 链路，不需要改 profile 配置，也不需要 webhook 或公网入口。
+
+### 13.1 启用与设置
+
+- 面板「设置」页选择「自动发现关联 MR」（字段 `mrWatch`）：关闭 / 自动（按 git remote）/ GitHub（gh）/ GitLab（glab）/ Gitea（gt）。面板保存即写入全局或项目设置层，无需改 profile 配置。
+- `mrWatch` 在 `settings.js` 的 `SETTINGS_FIELDS`：`scope: 'both'`（全局 + 项目，项目层优先）、`kind: 'enum'`、`options: ['off', 'auto', 'gh', 'glab', 'gt']`，默认 `off`（`plugin-config.js` 的 `DEFAULTS.mrWatch = 'off'`）。读取统一走 `knob(issue, 'mrWatch')`；profile 的 `config.mrWatch` 也可作为默认值。
+- `mrWatchIntervalMs` 是 profile `config`（`DEFAULTS.mrWatchIntervalMs = 60000`，下限 5000ms；非正数/非法值回退 60000），**不是** `SETTINGS_FIELDS`，面板不显示；`mr-watch.js` 启动时按 `Math.max(5000, mrWatchIntervalMs)` 定 `setInterval`。
+- 本机需已安装并登录对应 CLI：`gh auth login` / `glab auth login` / `gt auth login`；workspace 需是带对应 remote 的 git 仓库（`auto` 模式靠 remote 选 CLI；显式 `gh` / `glab` / `gt` 直接用对应 CLI，不读 remote）。
+- `mrReviewer` 仍是独立的 CR 机器人开关（空 / `none` = 关），与 `mrWatch` 互不影响；自动发现只负责把 MR / 评论事件送进既有链路，是否派审仍由 `mrReviewer` 和需求状态决定。
+- webhook 入口仍是可选高级路径（`ingress.github.*` / `ingress.generic.*` 只认 profile config）；不开自动发现时行为完全不变。
+
+```yaml
+workbench:
+  mrWatch: auto              # off | auto | gh | glab | gt
+  mrWatchIntervalMs: 60000   # 仅 profile config；默认 60000，最小 5000
+  mrReviewer: verifier       # 关联 MR 新提交的只读审查机器人；'' / none = 关
+```
+
+**面板或 profile 均可设置 `mrWatch`；保存过的面板设置（全局 / 项目层）优先于 profile。**
+
+### 13.2 参与扫描的需求与分支
+
+满足以下全部条件的需求参与扫描：
+
+- `state !== 'closed'`；
+- `workspacePath` 非空；
+- 满足其一：`worktree.branch` 非空；`state` 为 `in_progress` / `awaiting_acceptance`；`state` 为 `accepted` 且 `links.prs` 非空。
+
+分支优先取 `issue.worktree.branch`，否则用 `baton/<issueId>`。所有 git/CLI 命令都以需求所属的 `workspacePath` 为 `cwd`（不是 worktree 目录）。
+
+### 13.3 remote → CLI
+
+`auto` 模式先用 git 读 workspace 的 remote，依次尝试：
+
+1. `git remote get-url origin`
+2. `git remote get-url`
+3. `git remote -v`
+4. `git config --get remote.origin.url`
+
+host 规则（小写匹配）：
+
+| remote host | provider |
+|---|---|
+| `github.com` 或 host 含 `github` | `gh` |
+| `gitlab.com` 或 host 含 `gitlab` | `glab` |
+| `gitea.com` / `codeberg.org` 或 host 含 `gitea` / `codeberg` | `gt` |
+| 其它自建未知 host | 按 `gh` → `glab` → `gt` 顺序探测，第一个列表命令成功且 JSON 可解析的 provider 生效 |
+
+显式设为 `gh` / `glab` / `gt` 时直接使用对应 CLI，不看 remote。`gt` 是 `gitea.com/gitea/cli` 的官方新 CLI，旧 `tea` 已被替换；`gt` 的 `head` 字段是分支字符串，`head_sha` 是 head commit。
+
+### 13.4 CLI 命令与字段
+
+列表（每个候选需求一条，cwd = `workspacePath`）：
+
+| provider | 列表命令 |
+|---|---|
+| `gh` | `gh pr list --head <branch> --state all --limit 10 --json number,url,title,headRefName,headRefOid,state` |
+| `glab` | `glab mr list --source-branch <branch> --all --output json` |
+| `gt` | `gt pr list --head <branch> --state all -L 10 --no-input --json number,url,title,state,head,head_sha` |
+
+- 归一化字段：`number`、`url`、`state`（`open` / `merged` / `closed`）、`branch`、`sha`、`title`；无 `url` 的行丢弃。
+- `state` 归一化：`open` / `opened`（glab 另认 `reopened`）→ `open`，`merged` → `merged`，其它 → `closed`。
+- 列表命令的输出必须是 JSON 数组；空 JSON 数组（以及空 stdout，`parseArray` 按空列表处理）表示成功但没有 MR。
+
+评论 / 评审（对每个列表返回的 PR，cwd = `workspacePath`）：
+
+| provider | 读取 |
+|---|---|
+| `gh` | `gh api repos/<owner>/<repo>/issues/<n>/comments?per_page=100`；`.../pulls/<n>/comments?per_page=100`；`.../pulls/<n>/reviews?per_page=100`（PR URL 需能解析为 `github.com/<owner>/<repo>/pull/<n>`，否则记错误并跳过评论） |
+| `glab` | `glab api projects/:id/merge_requests/<iid>/notes?per_page=100`（跳过 `system: true` 的便签） |
+| `gt` | `gt pr comment list <n> -L 100 --no-input --json id,author,body,created_at`；`gt pr review comments <n> --no-input --json id,path,line,body,author`；`gt pr review list <n> --no-input --json id,author,state,body` |
+
+评论正文统一截断到 4000 字符；去空白后为空的正文跳过。作者字段：gh 取 `user.login` / `user.type`（`authorType`），glab 取 `author`（字符串或对象的 `login` / `username` / `name`），gt 取 `author`。命令默认 15s 超时、4 MiB 输出缓冲，注入 `GH_PROMPT_DISABLED=1`、`GIT_TERMINAL_PROMPT=0`、`NO_COLOR=1`。
+
+### 13.5 读取前置校验与失败语义
+
+- 候选需求按 `workspacePath` + `mrWatch` 模式分组。
+- **先列表、后 emit**：进入 emit 之前，先对每个候选需求执行其列表命令；该组所有候选的列表命令都必须成功且输出可解析为 JSON 数组（空数组 = 成功但没有 MR）。任何一条 remote 检测失败 / CLI 不存在 / 未登录 / 命令失败 / 超时 / JSON 畸形 → 该 workspace 本轮零 emit，只写诊断。显式 provider 的命令失败同样整组跳过。
+- 评论 / 评审读取失败只记入错误列表（`lastMrWatch.errors` / `lastMrWatchError`），不阻断已成功的 PR link / push 事件。
+- 同一 provider + PR URL 的评论在一次扫描内缓存，不重复请求。
+- emit 失败只记错误并继续其余工作；`duplicate` / `skipped` 不计入 `links` / `comments`。
+
+### 13.6 轮询与事件流
+
+- watcher 在 boot ready 后 `start()`，dispose 时 `stop()`；默认每 60s 扫描一次，启动时先 kick 一次（`setTimeout 0`）。设置保存（全局或项目）后 `settings-api.js` 可选调用 `kick()` 立即触发扫描（调用失败只写 trace，不影响保存）。
+- 扫描只 emit `external.received`，不直接唤醒、不写需求事件：
+  - `source: 'mr-watch'`、`type: 'external.received'`、`partition: 'external:mr-watch'`；
+  - 下游生产者（`ci-link.js` / `mr-link.js`）把 `external:<source>` 作为 `bySessionId`，因此为 `external:mr-watch`。
+- PR 事件：
+  - `payload = { kind: 'pr', action: state === 'open' ? 'synchronize' : 'closed', state, url, number, branch, sha, title, issueId }`；
+  - `branch` 取自 PR 的 head 分支（缺省回退到扫描分支）；
+  - `dedupeKey = mr-watch:pr:<provider>:<url>:<sha>:<state>`；
+  - open 状态统一写成 `action: 'synchronize'`，首次发现即会被 `ci-link` 登记为 `issue.linked`，并在需求为 `in_progress` / `awaiting_acceptance`、`mrReviewer` 已配置时走 `issue.mr_review_requested` 派一次 fresh 只读审查；`closed` / `merged` 只由 `ci-link` 记录 PR 状态（`mr-link` 不把 `closed` 当新提交审查）。同一 `sha` 的重复扫描由去重键拦下；`state` 变化（如 `open` → `merged`）会是新事件。
+- 评论事件：
+  - `payload = { kind: 'mr_comment', action: 'created', url, branch, sha, issueId, number, comment: { id, body, author?, authorType? } }`（`authorType` 仅在存在时带）；
+  - `dedupeKey = mr-watch:comment:<provider>:<url>:<id>`；
+  - 由既有 `mr-link` 写 `issue.commented`（唤醒 owner 的跟进会话；需求为 `accepted` 时带 `state: 'in_progress'` 重开；`closed` 跳过；Bot / `ingress.github.ignoreAuthors` 过滤照旧）。
+- 相同 `sha` / 评论重投由三重幂等拦截：watcher 的 `dedupe` 预检查、总线 `dedupeKey`、下游生产者去重（`ci-link:<外部事件 id>`、`mr-comment:<url|issueId>:<commentId>`、`mr-review:<issueId>:<prUrl>:<sha>`）。
+- 既有事件与触发器不变：仍是 29 种事件 / 8 类触发器；watcher 只产生 `external.received`，由既有 `ci` / `mr` 触发器消费。
+
+### 13.7 诊断
+
+每次扫描写 `runtime.status.lastMrWatch`：
+
+```json
+{ "at": 0, "ok": true, "provider": "gh", "issues": 1, "links": 1, "comments": 2, "errors": [] }
+```
+
+- `provider`：本轮最后使用的 provider（未使用 / 失败时为 `null`）；`issues`：参与扫描的需求数；`links` / `comments`：本轮实际被 emit 接收的 PR / 评论数；`errors`：本轮错误列表（每条截断 300 字符）。
+- `ok` 仅在 `errors` 为空时为 `true`；评论读取失败也会让 `ok` 为 `false`，即使 PR 事件已经 emit。
+- `runtime.status.lastMrWatchError` 记录本条错误；全部成功后清空（`delete`）。`status()` RPC 返回 `runtime.status`，`lastMrWatch` 随之可见；面板没有专门的展示区。
+
+### 13.8 限制与未验证
+
+- **未实测 glab / gt**：真实 glab/gt 的 MR 读取与评论在本仓库未验证（全部离线 fake `cliExec` 测试）；`gt`（gitea-cli）本机未安装，未实测。真实 GitHub CLI 仅实测了不存在分支的 `gh pr list --head <不存在分支> --state all --limit 10 --json number,url,title,headRefName,headRefOid,state` 返回 `[]`（语法通过）与 `gh auth status` 已登录；`glab auth status` 显示有已登录的自建 host，但真实 glab MR 读取 / 评论未验证；真实 GitHub MR 列表有结果、评论 / 评审读取同样未实测。
+- **真实宿主未验证**：`node scripts/host-smoke.mjs` 未因本改动通过（当前宿主基线在 `client module /plugins/events` 一步 404 是已知失败，不声称通过）；真实 LLM 审查与真实 webhook 也未验证。
+- **分页未做**：每种评论 / 评审只取最近 100 条（gh `per_page=100`，glab `per_page=100`，gt comment `-L 100`；gt 的 review comments / review list 未设 `-L`）；PR 列表 gh/gt 限制 10、glab 的 `mr list` 未设 limit；不翻页，更早的评论 / PR 不会被拉到。每次扫描都会为列表返回的 PR 读取评论（即使 PR 事件本身已去重）。
+- **不回写 MR**：只读取 MR 标题、状态、分支、sha 与评论；不调用平台 API 回写评论、审批、标签或状态。审查结论仍只作为需求评论（`wb_issue_comment`）。
+- **只读靠提示词 + role 策略**：`mrReviewer` 的只读要求来自 `wake-message.js` 提示词与机器人自身的 `allow` / `deny` 工具策略；插件不额外做工具级只读强制（不 `tools.restrict` 写工具；`bash` 仍可执行）。
+- **后台轮询与外部命令**：watcher 的定时器与 `child_process.execFile` 运行在宿主进程内（`unref()` 定时器，dispose 时清 timer；进行中的子进程不中断），每个命令默认 15s 超时、4 MiB 缓冲；未登录 / 未安装 CLI 会体现为诊断错误而不是崩溃。
+- **模式与 host 探测**：`auto` 依赖可读的 git remote；remote 不可读时整组跳过。显式模式不校验 remote，命令失败即整组零 emit。未知自建 host 的探测顺序固定为 `gh` → `glab` → `gt`，以第一个列表成功的 provider 为准（不校验该 PR 是否属于对应平台）。
+
+## 14. 已知限制与未验证
 
 - **MR 审查会话的退役**：按 §6 的三条路径（被新 `sha` 取代、审查会话自己发结论评论、需求 accepted/closed）自动退役；但需求因预算/静默/并发或机器人缺失而没有真正开到会话时没有可退役对象；`issue.blocked` 不主动退役审查会话；`mrReview` 只记最近一次请求，不保留历史审查会话。
-- **不写回 MR 平台**：审查结论只作为需求评论（`wb_issue_comment`），没有调用 GitHub / Codeup 等平台 API 回写评论、审批或状态。
-- **只支持 GitHub webhook + generic 适配**：没有其它平台专用适配；Codeup / 云效等需按 §3 自行拼 generic 载荷。
+- **不写回 MR 平台**：审查结论只作为需求评论（`wb_issue_comment`），没有调用 GitHub / Codeup 等平台 API 回写评论、审批或状态（自动发现也只读，见 §13.8）。
+- **webhook 仅 GitHub；其它平台用 generic 或 `gh` / `glab` / `gt` CLI 自动发现**：webhook 没有其它平台专用适配；Codeup / 云效等需按 §3 自行拼 generic 载荷，或按 §13 用本机 CLI 自动发现（`gh` / `glab` / `gt`）。
 - **GitHub `issue_comment` 不带 branch / sha**：只能靠已关联 PR 的 url（或 generic 载荷里的 `issueId` / 分支）匹配；PR 未先登记时会 `no-match`。
 - **外部评论不算 `humanWake`**：`bySessionId: 'external:*'` 的唤醒不算人工（`payload.comment.actor === 'human'` 也必须 `bySessionId` 不是 `external:*` 才成立），会消耗自动唤醒预算；预算/静默拦下的评论或审查不会补发。
 - **只读没有工具级强制**：`issue.mr_review_requested` 的“只读”靠 `wake-message.js` 提示词 + `mrReviewer` 机器人自身的 `allow` / `deny` 工具策略；插件不会替审查会话额外 `tools.restrict` 掉写工具（`bash` 仍可用于 `git diff` / 跑只读检查）。把 `mrReviewer` 指向一个配置了只读策略的机器人更稳妥。
 - **审查请求只记 `mrReview`**：不改状态，不设置 `reviewRequest` / `machineReview`，也不触发 `notify` 出站通知；不存在 `/api` 面板单独展示 `mrReview`。
-- **未验证**：真实 GitHub webhook 投递（样本与测试按 GitHub schema 手写，仅离线用真实 HMAC 签名经插件路由 handler 验证）、真实 LLM 审查会话（派审 → 重跑/读代码 → `wb_issue_comment` 写结论，仅用 stub agent 验证）、真实宿主上的模型钉/机器人绑定路径；`node scripts/host-smoke.mjs` 未因本改动通过（当前宿主基线在 `client module /plugins/events` 一步 404，已知失败，不声称通过）。
-- 离线仅实测 `npm test`（675 pass / 0 fail，见 [`VALIDATION.md`](VALIDATION.md) 最新条目）。
+- **未验证**：真实 GitHub webhook 投递（样本与测试按 GitHub schema 手写，仅离线用真实 HMAC 签名经插件路由 handler 验证）、真实 LLM 审查会话（派审 → 重跑/读代码 → `wb_issue_comment` 写结论，仅用 stub agent 验证）、真实宿主上的模型钉/机器人绑定路径；真实 glab / gt 的 MR 读取与评论、真实 GitHub MR 评论读取未实测（见 §13.8）；`node scripts/host-smoke.mjs` 未因本改动通过（当前宿主基线在 `client module /plugins/events` 一步 404，已知失败，不声称通过）。
+- 离线仅实测 `npm test`（710 pass / 0 fail，见 [`VALIDATION.md`](VALIDATION.md) 最新条目）。
