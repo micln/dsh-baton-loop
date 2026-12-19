@@ -146,6 +146,10 @@ export class Store {
     // succeeds or a newer write to the same record supersedes them. `fresh`
     // marks failures no flush has reported yet.
     this.failedWrites = new Map()
+    // Latest queued write sequence per record; an older op whose sequence is
+    // no longer current was superseded and must never record a failure or retry.
+    this.writeSeq = 0
+    this.latestWrites = new Map()
     this.shadow = new Map()
     // Project snapshots are in-memory views, never persisted to the local domain.
     this.projectSnapshots = new Map()
@@ -209,9 +213,21 @@ export class Store {
     return `${table}\u0000${stored}`
   }
 
-  /** A newer write to the same record replaces any older failed attempt. */
-  dropSuperseded(table, stored) {
-    this.failedWrites.delete(this.failedSlot(table, stored))
+  /**
+   * A newer write to the same record replaces any older failed attempt and
+   * takes the record's next sequence number.
+   */
+  supersedeRecord(table, stored) {
+    const slot = this.failedSlot(table, stored)
+    this.failedWrites.delete(slot)
+    const seq = ++this.writeSeq
+    this.latestWrites.set(slot, seq)
+    return { slot, seq }
+  }
+
+  /** Whether this queued write is still the newest one for its record. */
+  isCurrentWrite(op) {
+    return this.latestWrites.get(op.slot) === op.seq
   }
 
   /** Execute one queued write operation against its host table. */
@@ -222,6 +238,9 @@ export class Store {
 
   /** Remember a failed write until a later flush retries or a write supersedes it. */
   recordFailure(op, error) {
+    // A newer write queued while this one was in flight owns the record now;
+    // its own outcome decides durability, so the stale failure is ignored.
+    if (!this.isCurrentWrite(op)) return
     this.failedWrites.set(op.slot, { ...op, error, fresh: true })
     this.lastWriteError = error
   }
@@ -232,8 +251,8 @@ export class Store {
     const stored = toPathKey(key)
     const normalized = normalizeJsonValue(value)
     this.shadowOf(table).set(stored, normalized)
-    this.dropSuperseded(table, stored)
-    const op = { kind: 'put', table, stored, value: normalized, slot: this.failedSlot(table, stored) }
+    const { slot, seq } = this.supersedeRecord(table, stored)
+    const op = { kind: 'put', table, stored, value: normalized, slot, seq }
     this.pending = this.pending
       .then(async () => {
         try { await this.executeWrite(op) } catch (error) { this.recordFailure(op, error) }
@@ -246,8 +265,8 @@ export class Store {
     if (this.closePromise !== undefined) throw new Error('workbench store is closing')
     const stored = toPathKey(key)
     this.shadowOf(table).set(stored, DELETED)
-    this.dropSuperseded(table, stored)
-    const op = { kind: 'del', table, stored, slot: this.failedSlot(table, stored) }
+    const { slot, seq } = this.supersedeRecord(table, stored)
+    const op = { kind: 'del', table, stored, slot, seq }
     this.pending = this.pending
       .then(async () => {
         try { await this.executeWrite(op) } catch (error) { this.recordFailure(op, error) }
@@ -297,6 +316,9 @@ export class Store {
 
   /** The flush critical section; runs serialized with every queued write. */
   async settleWrites() {
+    for (const [slot, entry] of [...this.failedWrites]) {
+      if (!this.isCurrentWrite(entry)) this.failedWrites.delete(slot)
+    }
     const fresh = [...this.failedWrites.values()].filter(entry => entry.fresh)
     if (fresh.length > 0) {
       for (const entry of fresh) entry.fresh = false
@@ -311,11 +333,14 @@ export class Store {
     let failure
     for (const [slot, entry] of retries) {
       // A put/del queued while the retry was awaiting supersedes this attempt.
-      if (this.failedWrites.get(slot) !== entry) continue
+      if (this.failedWrites.get(slot) !== entry || !this.isCurrentWrite(entry)) continue
       try {
         await this.executeWrite(entry)
-        if (this.failedWrites.get(slot) === entry) this.failedWrites.delete(slot)
+        if (this.failedWrites.get(slot) === entry && this.isCurrentWrite(entry)) this.failedWrites.delete(slot)
       } catch (error) {
+        // The stale attempt may also have failed after a newer write was queued;
+        // ignore it so it neither reports an error nor schedules another retry.
+        if (this.failedWrites.get(slot) !== entry || !this.isCurrentWrite(entry)) continue
         entry.error = error
         this.lastWriteError = error
         failure = error

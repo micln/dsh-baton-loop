@@ -19,12 +19,14 @@ function backend() {
         entries: () => records.entries(),
         put: async (key, value) => {
           const next = control.puts.shift()
+          next?.onStart?.()
           if (next?.gate) await next.gate
           if (next?.error) throw next.error
           records.set(key, JSON.parse(JSON.stringify(value)))
         },
         delete: async key => {
           const next = control.deletes.shift()
+          next?.onStart?.()
           if (next?.gate) await next.gate
           if (next?.error) throw next.error
           records.delete(key)
@@ -219,4 +221,87 @@ test('close succeeds after the failed flush was already reported', async () => {
   assert.equal(control.closed, 1)
   assert.equal(store.lastWriteError, undefined)
   assert.deepEqual(durable('meta', 'key'), { value: 1 })
+})
+
+test('a back-to-back newer write wins when the old write fails in flight', async () => {
+  const { domain, control, durable } = backend()
+  const store = await openStore(domain)
+  control.puts.push({ error: new Error('stale failure') })
+  store.put('meta', 'k', { value: 'old' })
+  store.put('meta', 'k', { value: 'new' })
+  assert.equal(await store.flush(), true)
+  assert.equal(store.lastWriteError, undefined)
+  assert.deepEqual(durable('meta', 'k'), { value: 'new' })
+
+  // The stale failure must not be queued for a retry that overwrites `new`.
+  assert.equal(await store.flush(), true)
+  assert.equal(store.lastWriteError, undefined)
+  assert.deepEqual(durable('meta', 'k'), { value: 'new' })
+})
+
+test('a new write queued during a retry wins over the stale retry value', async () => {
+  const { domain, control, durable } = backend()
+  const store = await openStore(domain)
+  control.puts.push({ error: new Error('transient') })
+  store.put('meta', 'k', { value: 'old' })
+  assert.equal(await store.flush(), false)
+
+  const started = deferred()
+  const gate = deferred()
+  control.puts.push({ gate: gate.promise, onStart: started.resolve })
+  const flushing = store.flush()
+  await started.promise
+  const newer = store.put('meta', 'k', { value: 'new' })
+  gate.resolve()
+  assert.equal(await flushing, true)
+  await newer
+  assert.equal(await store.flush(), true)
+  assert.equal(store.lastWriteError, undefined)
+  assert.deepEqual(durable('meta', 'k'), { value: 'new' })
+})
+
+test('a stale retry that fails after being superseded is ignored', async () => {
+  const { domain, control, durable } = backend()
+  const store = await openStore(domain)
+  control.puts.push({ error: new Error('first failure') })
+  store.put('meta', 'k', { value: 'old' })
+  assert.equal(await store.flush(), false)
+  assert.equal(store.lastWriteError.message, 'first failure')
+
+  const started = deferred()
+  const gate = deferred()
+  control.puts.push({ gate: gate.promise, error: new Error('stale retry failed'), onStart: started.resolve })
+  const flushing = store.flush()
+  await started.promise
+  const newer = store.put('meta', 'k', { value: 'new' })
+  gate.resolve()
+  assert.equal(await flushing, true)
+  assert.equal(store.lastWriteError, undefined)
+  await newer
+  assert.equal(await store.flush(), true)
+  assert.deepEqual(durable('meta', 'k'), { value: 'new' })
+})
+
+test('a delete supersedes a failed put and a put supersedes a failed delete', async () => {
+  const { domain, control, durable } = backend()
+  const store = await openStore(domain)
+
+  control.puts.push({ error: new Error('put failed') })
+  store.put('meta', 'k', { value: 'old' })
+  store.del('meta', 'k')
+  assert.equal(await store.flush(), true)
+  assert.equal(store.lastWriteError, undefined)
+  assert.equal(durable('meta', 'k'), undefined)
+  assert.equal(await store.flush(), true)
+  assert.equal(durable('meta', 'k'), undefined)
+
+  control.deletes.push({ error: new Error('delete failed') })
+  store.del('meta', 'k')
+  assert.equal(await store.flush(), false)
+  assert.equal(store.lastWriteError.message, 'delete failed')
+  store.put('meta', 'k', { value: 'fresh' })
+  assert.equal(await store.flush(), true)
+  assert.equal(store.lastWriteError, undefined)
+  assert.equal(await store.flush(), true)
+  assert.deepEqual(durable('meta', 'k'), { value: 'fresh' })
 })
