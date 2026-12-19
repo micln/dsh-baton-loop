@@ -61,7 +61,7 @@ export function createRetirement({ readIssue, onRetire = () => {}, onError = () 
     const agent = handle.agent
     // The submit turn may still be running (the tool call is what led here), so
     // wait for it instead of cancelling the turn that reported the work done.
-    if (agent?.status !== 'idle') await Promise.race([agent.whenIdle().catch(() => undefined), sleep(waitMs)])
+    if (agent?.status() !== 'idle') await Promise.race([agent.whenIdle().catch(() => undefined), sleep(waitMs)])
     const request = requests.get(sessionId)
     // Cancelled by a wake (a comment, a rejection): the session is wanted again.
     if (request === undefined) return

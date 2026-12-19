@@ -11,6 +11,8 @@
   },
   "files": [
     "index.js",
+    "host-dsh.js",
+    "tool-catalog.js",
     "bus.js",
     "ingress.js",
     "policy.js",

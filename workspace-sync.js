@@ -27,14 +27,15 @@ export const DEFAULT_BATCH = 40
 
 /**
  * @param {object} deps
- * @param {object} deps.ctx plugin context (needs `get` and `inject`).
+ * @param {object} deps.workspaces host workspace port (current/onAvailable).
+ * @param {object} deps.sessions host session-directory port (live/stored).
  * @param {object} deps.runtime plugin runtime (`status`, `disposed`, cached `workspaceRegistry`).
  * @param {object} deps.config normalized plugin config.
  * @param {(message: string) => void} deps.trace debug trace sink.
  * @param {() => Array<object>} [deps.issues] requirement records, for sessions that are no longer live.
  * @param {(issue: object) => boolean} [deps.issueEligible] whether this requirement's session may be attached.
  */
-export function createWorkspaceSync({ ctx, runtime, config, trace, issues, issueEligible }) {
+export function createWorkspaceSync({ workspaces, sessions, runtime, config, trace, issues, issueEligible }) {
   /** Ids already confirmed as members; re-checking them every sweep is wasted I/O. */
   const present = new Set()
   let bootTimer
@@ -44,21 +45,13 @@ export function createWorkspaceSync({ ctx, runtime, config, trace, issues, issue
 
   /** The registry as the host currently exposes it (read surface). */
   function currentRegistry() {
-    // `ctx.get` is asked first: an injected scope captured at boot reports
-    // "domain is closed" once the app re-composes the registry.
-    const direct = ctx.get('workspaceRegistry')
-    if (direct !== undefined && typeof direct.list === 'function') return direct
-    return runtime.workspaceRegistry
+    return workspaces.current()
   }
 
-  /** The registry when it can also create/attach; remembered the first time it resolves. */
+  /** The registry when it can also create/attach. */
   function writer() {
     const registry = currentRegistry()
-    if (registry !== undefined && typeof registry.create === 'function') {
-      runtime.workspaceRegistry = registry
-      return registry
-    }
-    return undefined
+    return registry !== undefined && typeof registry.create === 'function' ? registry : undefined
   }
 
   function canonical(path) {
@@ -111,9 +104,6 @@ export function createWorkspaceSync({ ctx, runtime, config, trace, issues, issue
       return 'attached'
     } catch (error) {
       const message = String(error?.message ?? error)
-      // A re-composed registry closes its old domain: drop the stale handle so
-      // the next sweep resolves the live one instead of failing forever.
-      if (message.includes('is closed')) runtime.workspaceRegistry = undefined
       runtime.status.lastWorkspaceError = `attach ${sessionId}: ${message}`
       trace(`workspace:attach failed ${sessionId} ${message}`)
       return 'failed'
@@ -158,12 +148,10 @@ export function createWorkspaceSync({ ctx, runtime, config, trace, issues, issue
 
   /** Live sessions, as the session store knows them right now. */
   async function attachLive(budget) {
-    const sessions = ctx.get('sessions')
-    const list = typeof sessions?.list === 'function' ? sessions.list() : []
     let attached = 0
-    for (const session of list) {
+    for (const session of sessions.live()) {
       if (runtime.disposed || attached >= budget) break
-      if (await attach(session?.id ?? session?.header?.id, session?.header?.cwd) === 'attached') attached += 1
+      if (await attach(session.id, session.cwd) === 'attached') attached += 1
     }
     return attached
   }
@@ -192,15 +180,12 @@ export function createWorkspaceSync({ ctx, runtime, config, trace, issues, issue
    * returns headers without reading whole logs.
    */
   async function attachStored(budget) {
-    const persistence = ctx.get('sessionPersistence')
-    if (typeof persistence?.list !== 'function') return 0
-    const snapshots = await persistence.list()
-    const ordered = [...snapshots].sort((left, right) => (right.header?.createdAt ?? 0) - (left.header?.createdAt ?? 0))
+    const snapshots = await sessions.stored()
+    const ordered = [...snapshots].sort((left, right) => (right.createdAt ?? 0) - (left.createdAt ?? 0))
     let attached = 0
     for (const snapshot of ordered) {
       if (runtime.disposed || attached >= budget) break
-      const header = snapshot?.header
-      if (await attach(header?.id, header?.cwd) === 'attached') attached += 1
+      if (await attach(snapshot.id, snapshot.cwd) === 'attached') attached += 1
     }
     return attached
   }
@@ -251,12 +236,9 @@ export function createWorkspaceSync({ ctx, runtime, config, trace, issues, issue
 
   /** Arm the boot pass and the periodic sweep. */
   function start() {
-    // The registry can start after this plugin, so `ctx.get` is not enough:
-    // `ctx.inject` resolves it when it becomes available.
-    ctx.inject(['workspaceRegistry'], scope => {
-      runtime.workspaceRegistry = scope.workspaceRegistry
-      scope.effect(() => () => { runtime.workspaceRegistry = undefined })
-    })
+    // The registry can start after this plugin; the port resolves it when it
+    // appears (the adapter owns the inject/effect wiring).
+    workspaces.onAvailable(() => {})
     // The injected scope can be torn down while the app finishes composing, so
     // the boot pass waits a moment (0 = as soon as the timers run).
     const delayMs = config.workspaceReconcileDelayMs

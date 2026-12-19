@@ -13,7 +13,7 @@ import { inQuietHours } from './policy.js'
 
 /**
  * @param {object} deps
- * @param {object} deps.ctx plugin context (`agents`, `sessions`).
+ * @param {object} deps.agentRuntime host agent port (get/list/flush).
  * @param {object} deps.runtime plugin runtime.
  * @param {object} deps.config normalized plugin config.
  * @param {(message: string) => void} deps.trace debug trace sink.
@@ -25,15 +25,16 @@ import { inQuietHours } from './policy.js'
  * @param {(issue: object, key: string) => unknown} deps.knob one setting for one requirement.
  * @param {(sessionId: string) => Promise<object>} deps.reuseAgent the live handle of an existing session.
  * @param {(sessionId: string) => string} deps.applyRolePolicy re-apply a bound role's tool policy.
+ * @param {(sessionId: string) => Promise<string>} deps.applyRoleSkills apply the bound role's skill selection.
  * @param {Array<{start: number, end: number}>} [deps.quietRanges] parsed quiet hours (global, not a per-requirement knob).
  * @param {(issue: object) => Promise<boolean>} [deps.beforeRecovery] stage round limit (stages.js); false = blocked instead.
  */
-export function createLiveness({ ctx, runtime, config, trace, emit, commandKey, isLocalOrigin, refreshProjects, projectAvailable, knob, reuseAgent, applyRolePolicy, quietRanges = [], beforeRecovery }) {
+export function createLiveness({ agentRuntime, runtime, config, trace, emit, commandKey, isLocalOrigin, refreshProjects, projectAvailable, knob, reuseAgent, applyRolePolicy, applyRoleSkills, quietRanges = [], beforeRecovery }) {
 /** Session ids the host is actually running right now. */
 function liveSessionIds() {
   const live = new Set()
   try {
-    for (const agent of ctx.agents?.list?.() ?? []) live.add(agent.id)
+    for (const agent of agentRuntime.list()) live.add(agent.id)
   } catch (error) {
     trace(`liveness:list failed ${error?.message ?? error}`)
   }
@@ -50,19 +51,23 @@ function liveSessionIds() {
  * session only; after `reliveLimit` attempts it stops and requests human review.
  */
 async function wakePending(agent, key, mark, stillValid) {
-  const pending = [...(agent.inbox?.nextTurn ?? []), ...(agent.inbox?.nextStep ?? [])]
+  const pending = agent.pending()
   if (pending.length === 0) return false
   if (mark?.pendingKick === true) throw new Error('待处理消息已尝试唤醒，结果不明，请人工处理')
   if (typeof agent.steer !== 'function') throw new Error('待处理消息无法唤醒：宿主缺少 steer，请人工处理')
   const policy = applyRolePolicy(agent.id)
   if (policy === 'failed' || policy === 'missing' || policy === 'no-agent') throw new Error(`cannot apply bot tool policy for ${agent.id}: ${policy}`)
+  const skills = await applyRoleSkills(agent.id)
+  if (skills === 'failed' || skills === 'missing' || skills === 'no-agent') throw new Error(`cannot apply bot skill policy for ${agent.id}: ${skills}`)
   runtime.store.put('meta', key, { value: { ...mark, pendingKick: true, at: Date.now() } })
   if (!await runtime.store.flush()) throw new Error('cannot persist pending wake intent')
   if (stillValid && !stillValid()) throw new Error('project or recovery state changed before pending wake; inspect intent')
   const latestPolicy = applyRolePolicy(agent.id)
   if (latestPolicy === 'failed' || latestPolicy === 'missing' || latestPolicy === 'no-agent') throw new Error(`cannot apply bot tool policy for ${agent.id}: ${latestPolicy}`)
-  agent.steer({ id: `wb-recovery-${randomUUID()}`, role: 'user', content: [{ type: 'text', text: '请继续处理已排队的消息。' }], source: { kind: 'user' } })
-  if (!await ctx.sessions.flush(agent.session)) throw new Error('无法确认恢复消息已持久化')
+  const latestSkills = await applyRoleSkills(agent.id)
+  if (latestSkills === 'failed' || latestSkills === 'missing' || latestSkills === 'no-agent') throw new Error(`cannot apply bot skill policy for ${agent.id}: ${latestSkills}`)
+  agent.steer({ id: `wb-recovery-${randomUUID()}`, text: '请继续处理已排队的消息。' })
+  if (!await agentRuntime.flush(agent)) throw new Error('无法确认恢复消息已持久化')
   return true
 }
 
@@ -159,10 +164,10 @@ async function reconcileStalledIssues() {
       if (!issue.sessionOrigin || !isLocalOrigin(issue.sessionOrigin)) { runtime.status.lastRelive = { issueId: issue.id, error: '会话来源不属于本机，请人工处理' }; continue }
       const lead = issue.leadSessionId
       if (typeof lead !== 'string' || lead === '') continue
-      const candidate = ctx.agents.get(lead) ?? runtime.ownedAgents.get(lead)
+      const candidate = agentRuntime.get(lead) ?? runtime.ownedAgents.get(lead)
       const cooldown = knob(issue, 'reliveCooldownMs')
       const limit = knob(issue, 'reliveLimit')
-      if (live.has(lead) && (candidate?.status !== 'idle' || Date.now() - issue.updatedAt < Math.max(cooldown, 60000))) continue
+      if (live.has(lead) && (candidate?.status() !== 'idle' || Date.now() - issue.updatedAt < Math.max(cooldown, 60000))) continue
       const key = `relive:${issue.id}`
       const stored = runtime.store.get('meta', key)?.value
       // The budget ran out and the stop was recorded: stay stopped until a human
@@ -242,7 +247,7 @@ async function reconcileStalledIssues() {
           const current = runtime.store.get('issues', issue.id)?.issue
           return projectAvailable(current) && current?.state === 'in_progress' && current.leadSessionId === lead && isLocalOrigin(current.sessionOrigin)
         }
-        if (!stillValid() || agent.status !== 'idle') continue
+        if (!stillValid() || agent.status() !== 'idle') continue
         if (await wakePending(agent, key, mark, stillValid)) continue
       } catch (error) {
         runtime.store.put('meta', key, { value: { ...runtime.store.get('meta', key)?.value, attempts: mark.attempts + 1, at: Date.now() } })
@@ -340,10 +345,10 @@ async function reconcileStalledTasks() {
         continue
       }
       try {
-        const candidate = ctx.agents.get(task.sessionId) ?? runtime.ownedAgents.get(task.sessionId)
-        if (live.has(task.sessionId) && candidate?.status !== 'idle') continue
+        const candidate = agentRuntime.get(task.sessionId) ?? runtime.ownedAgents.get(task.sessionId)
+        if (live.has(task.sessionId) && candidate?.status() !== 'idle') continue
         const agent = await reuseAgent(task.sessionId)
-        if (agent.status !== 'idle') continue
+        if (agent.status() !== 'idle') continue
         const stillValid = () => {
           const current = runtime.store.get('tasks', task.id)?.task
           return current?.state === 'queued' && current.sessionId === task.sessionId && isLocalOrigin(current.sessionOrigin)

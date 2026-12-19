@@ -55,15 +55,15 @@ function commandKey(type, subjectId) {
 
 /**
  * Register every tool on the mounting scope.
- * @param ctx - host context (needs `tools`).
+ * @param toolPolicy - the host tool port (`register(definition)`).
  * @param api - bus access object owned by index.js.
  */
-export function registerTools(ctx, api) {
+export function registerTools(toolPolicy, api) {
   const registered = []
   /** Record the definition name on its way to the registry. */
   const register = definition => {
     registered.push(definition.name)
-    ctx.tools.register(definition)
+    toolPolicy.register(definition)
   }
   const actorOf = (exec) => {
     const agent = exec?.agent
@@ -613,7 +613,7 @@ export function registerTools(ctx, api) {
 
   register(tool(
     'wb_bot_save',
-    'Create or replace a named bot. `allow` keeps only those tools, `deny` removes them; use one or the other.',
+    'Create or replace a named bot. `allow` keeps only those tools, `deny` removes them; use one or the other. `mcp` and `skills` are complete whitelists for this bot (an empty array allows none; omit either to allow every server/skill).',
     {
       type: 'object',
       additionalProperties: false,
@@ -625,6 +625,8 @@ export function registerTools(ctx, api) {
         model: { type: 'string', description: 'Optional provider/model for sessions created for this bot.' },
         allow: { type: 'array', items: { type: 'string' }, description: 'Keep only these global tools.' },
         deny: { type: 'array', items: { type: 'string' }, description: 'Remove these global tools.' },
+        mcp: { type: 'array', items: { type: 'string' }, description: 'MCP server names this bot may use; empty allows none, omit for every server.' },
+        skills: { type: 'array', items: { type: 'string' }, description: 'Skill names this bot may use; empty allows none, omit for every skill.' },
         load: { type: 'number', description: 'How many requirements this agent may run at once; 0 follows the Settings default for new bots.' },
       },
       required: ['id'],
@@ -638,10 +640,12 @@ export function registerTools(ctx, api) {
         model: args.model,
         allow: args.allow,
         deny: args.deny,
+        mcp: args.mcp,
+        skills: args.skills,
         load: args.load,
       })
       await api.pumpNow()
-      return { botId: role.id, name: role.name, avatar: role.avatar, allow: role.allow, deny: role.deny, load: role.load }
+      return { botId: role.id, name: role.name, avatar: role.avatar, allow: role.allow, deny: role.deny, mcp: role.mcp, skills: role.skills, load: role.load }
     },
     { presentCall: args => ({ card: 'generic', title: 'Save bot', kind: 'write', rawInput: args.id }) },
   ))

@@ -4,7 +4,7 @@ import { createRetirement } from './session-retire.js'
 
 /** A handle whose agent goes idle on demand. */
 function fakeHandle(sessionId, { idle = true } = {}) {
-  const agent = { id: sessionId, status: idle ? 'idle' : 'running', whenIdle: () => new Promise(resolve => { agent.idleWaiters.push(resolve) }), idleWaiters: [] }
+  const agent = { id: sessionId, statusText: idle ? 'idle' : 'running', status: () => agent.statusText, whenIdle: () => new Promise(resolve => { agent.idleWaiters.push(resolve) }), idleWaiters: [] }
   return { agent, disposed: 0, async dispose() { this.disposed += 1 } }
 }
 
@@ -63,7 +63,7 @@ test('a wake arriving during the wait keeps the session alive', async () => {
   retirement.settle({ type: 'issue.submitted', payload: { issueId: 'issue-1' } })
   await new Promise(resolve => setTimeout(resolve, 5))
   retirement.keep('s1')
-  handle.agent.status = 'idle'
+  handle.agent.statusText = 'idle'
   for (const resolve of handle.agent.idleWaiters) resolve()
   await new Promise(resolve => setTimeout(resolve, 10))
   assert.equal(handle.disposed, 0, 'the comment resumed the session, so it stays')
@@ -80,7 +80,7 @@ test('a requirement reopened while the turn drains is not ended', async () => {
   retirement.settle({ type: 'issue.submitted', payload: { issueId: 'issue-1' } })
   await new Promise(resolve => setTimeout(resolve, 5))
   issues.set('issue-1', issue('in_progress', 's1'))
-  handle.agent.status = 'idle'
+  handle.agent.statusText = 'idle'
   for (const resolve of handle.agent.idleWaiters) resolve()
   await new Promise(resolve => setTimeout(resolve, 10))
   assert.equal(handle.disposed, 0)
@@ -101,7 +101,7 @@ test('a failing dispose is reported, not swallowed', async () => {
   const errors = []
   const retirement = createRetirement({ readIssue, onError: info => errors.push(info) })
   issues.set('issue-1', issue('accepted', 's1'))
-  retirement.track('s1', { agent: { id: 's1', status: 'idle' }, dispose: async () => { throw new Error('write handle refused') } })
+  retirement.track('s1', { agent: { id: 's1', status: () => 'idle' }, dispose: async () => { throw new Error('write handle refused') } })
 
   retirement.settle({ type: 'issue.reviewed', payload: { issueId: 'issue-1', verdict: 'accept' } })
   await new Promise(resolve => setTimeout(resolve, 10))
@@ -119,7 +119,7 @@ test('untracking drops the handle and any pending retirement', async () => {
   retirement.settle({ type: 'issue.submitted', payload: { issueId: 'issue-1' } })
   await new Promise(resolve => setTimeout(resolve, 5))
   retirement.untrack('s1')
-  handle.agent.status = 'idle'
+  handle.agent.statusText = 'idle'
   for (const resolve of handle.agent.idleWaiters) resolve()
   await new Promise(resolve => setTimeout(resolve, 10))
   assert.equal(handle.disposed, 0, 'a rolled-back session must not be disposed again later')

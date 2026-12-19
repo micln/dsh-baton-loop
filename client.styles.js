@@ -367,6 +367,61 @@ details.wb-loop>summary.wb-section-title{font-size:var(--wb-meta);line-height:va
 .wb-review-hint{font-size:var(--wb-meta);color:${MUTED};line-height:var(--wb-meta-lh)}
 .wb-review-head{display:flex;align-items:center;gap:6px;font-size:var(--wb-meta);line-height:var(--wb-meta-lh);font-weight:600;color:${TEXT};min-width:0;padding:0 2px}
 .wb-role{display:flex;flex-direction:column;gap:2px}
+.wb-role-actions{position:sticky;bottom:-20px;z-index:3;margin:8px -20px -20px;padding:10px 20px 12px;border-top:1px solid ${BORDER};background:var(--dsw-alias-bg-base,${SURFACE})}
+/* Bot editor — modern settings surface. One raised column of section cards,
+   a tight title row (count pill + bulk actions), a profile hero for identity
+   and captions that sit with their control. Theme tokens only. */
+.wb-role{gap:14px}
+.wb-role .wb-card{padding:18px 20px;margin:0;border:1px solid ${BORDER};border-radius:14px;background:${RAISED}}
+.wb-role .wb-card-title{font-size:14px;line-height:20px;font-weight:600;letter-spacing:-.01em;color:${TEXT};margin:0 0 6px}
+.wb-role .wb-card p{margin:0 0 8px;font-size:var(--wb-ui);line-height:20px;color:${MUTED}}
+.wb-role .wb-card .wb-role-lead{max-width:70ch;margin:0 0 14px}
+.wb-role .wb-role-sec-head{display:flex;align-items:center;justify-content:space-between;gap:8px 16px;flex-wrap:wrap;margin-bottom:4px}
+.wb-role .wb-role-sec-head .wb-card-title{margin:0}
+.wb-role .wb-role-sec-title{display:flex;align-items:center;gap:8px;min-width:0}
+.wb-role .wb-role-count{display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:20px;padding:0 7px;border-radius:999px;background:${HOVER};color:${MUTED};font-size:var(--wb-tag);line-height:1;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.wb-role .wb-role-toolbar{display:flex;gap:6px;justify-content:flex-end;margin:0}
+.wb-role .wb-role-toolbar .wb-btn,.wb-role .wb-tool-group-head .wb-btn{padding:3px 10px;border-radius:999px;border:1px solid ${BORDER};background:transparent;color:${MUTED};font-size:var(--wb-meta);line-height:20px}
+.wb-role .wb-role-toolbar .wb-btn:hover,.wb-role .wb-tool-group-head .wb-btn:hover{background:${HOVER};color:${TEXT}}
+.wb-role .wb-role-toolbar .wb-btn[data-tone=muted]{border-color:transparent}
+.wb-role .wb-btn{border-radius:8px}
+.wb-role .wb-field{margin-bottom:12px;gap:6px}
+.wb-role .wb-field>span{font-size:var(--wb-meta);font-weight:500;letter-spacing:.01em;color:${MUTED}}
+.wb-role .wb-field input,.wb-role .wb-field select,.wb-role .wb-field textarea{padding:8px 10px;border-radius:9px;border:1px solid ${BORDER};background:${SURFACE};transition:border-color .15s ease,box-shadow .15s ease}
+.wb-role .wb-field input:focus,.wb-role .wb-field select:focus,.wb-role .wb-field textarea:focus{outline:none;border-color:${ACCENT};box-shadow:0 0 0 3px rgba(88,166,255,.18)}
+.wb-role .wb-field input,.wb-role .wb-field textarea{caret-color:${ACCENT}}
+.wb-role .wb-checks .wb-check input[type=checkbox]{accent-color:${ACCENT}}
+.wb-role-hero{display:flex;align-items:flex-start;gap:20px;margin:2px 0 10px}
+.wb-role-hero-avatar{display:flex;flex-direction:column;align-items:center;gap:6px;flex:none;width:84px}
+.wb-role-hero-avatar .wb-avatar-badge{width:18px;height:18px;right:-2px;bottom:-2px}
+.wb-role-avatar-change{padding:2px 6px;border:0;background:transparent;color:${ACCENT};font-size:var(--wb-meta);line-height:20px;font-weight:500}
+.wb-role-avatar-change:hover{background:${SELECTED};color:${ACCENT}}
+.wb-role-hero-fields{display:flex;flex-direction:column;gap:12px;flex:1 1 240px;min-width:0;max-width:360px}
+.wb-role-hero-fields .wb-field{margin-bottom:0}
+.wb-role-hero-fields .wb-field.wb-role-id{max-width:230px}
+.wb-role-hero-fields input[type=text]{font-size:14px;line-height:22px}
+.wb-role .wb-card .wb-role-avatar-hint{margin:0 0 16px;font-size:12px;line-height:18px}
+.wb-role .wb-role-prompt{margin-bottom:0}
+.wb-role .wb-role-prompt textarea{min-height:96px;padding:10px 12px;line-height:22px;resize:vertical}
+.wb-role .wb-grid.wb-role-capacity{grid-template-columns:minmax(200px,260px) minmax(220px,340px);gap:18px 24px;justify-content:start;align-items:start}
+.wb-role-cap{display:flex;flex-direction:column;gap:6px;min-width:0}
+.wb-role-cap .wb-field{margin-bottom:0}
+.wb-role .wb-card .wb-role-cap .wb-hint{margin:0;font-size:12px;line-height:18px}
+.wb-role-divider{height:1px;background:${BORDER};margin:18px 0 14px}
+.wb-role .wb-subhead{margin:0 0 8px;font-size:var(--wb-meta);line-height:20px;font-weight:600;letter-spacing:.01em;color:${MUTED}}
+.wb-role .wb-role-list li{padding:8px 10px;border-radius:9px;border:1px solid ${BORDER};background:${SURFACE}}
+.wb-role .wb-card .wb-role-no-running{margin:0}
+.wb-role .wb-tool-group{margin-top:18px}
+.wb-role .wb-tool-group-head{margin:0 0 8px;gap:8px}
+.wb-role .wb-tool-group-title{font-size:var(--wb-meta);line-height:20px;color:${TEXT};font-weight:600;letter-spacing:.01em}
+.wb-role .wb-checks{padding:10px;border-radius:12px;border:1px solid ${BORDER};background:${SURFACE};gap:2px 10px;max-height:280px}
+.wb-role .wb-tool-checks{max-height:none;overflow:visible;padding:0;border:0;border-radius:0;background:transparent}
+.wb-role .wb-checks .wb-check{padding:5px 8px;border-radius:8px;gap:8px;font-size:var(--wb-ui);line-height:20px}
+.wb-role .wb-checks .wb-check[data-on=true]{font-weight:500;color:${TEXT}}
+.wb-role .wb-checks .wb-check:hover{background:${HOVER}}
+.wb-role .wb-role-actions{margin:2px -20px -20px;padding:12px 20px;border-top:1px solid ${BORDER};background:var(--dsw-alias-bg-base,${SURFACE});box-shadow:0 -8px 20px -16px rgba(0,0,0,.35)}
+.wb-role .wb-role-actions .wb-btn{padding:6px 16px}
+.wb-role .wb-error{margin:0;padding:10px 12px;border-radius:10px;border:1px solid rgba(220,38,38,.32);background:rgba(220,38,38,.06);font-size:var(--wb-ui);line-height:20px}
 .wb-field{display:flex;flex-direction:column;gap:5px;margin-bottom:10px;font-size:var(--wb-meta);line-height:var(--wb-meta-lh);color:${MUTED}}
 .wb-field>span{font-size:var(--wb-meta);color:${MUTED}}
 .wb-field input,.wb-field select,.wb-field textarea{width:100%;box-sizing:border-box;padding:7px 9px;border-radius:8px;border:1px solid ${BORDER};background:${SURFACE};color:${TEXT};font:inherit;font-size:var(--wb-ui);line-height:var(--wb-ui-lh);resize:vertical}
@@ -413,6 +468,10 @@ details.wb-loop>summary.wb-section-title{font-size:var(--wb-meta);line-height:va
 .wb-dot{flex:none;width:6px;height:6px;border-radius:50%;background:${MUTED};opacity:.6}
 .wb-dot[data-tone=live]{background:var(--dsw-alias-state-success-primary,#16a34a);opacity:1}
 .wb-checks{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:4px 10px;max-height:260px;overflow:auto;padding:8px;border:1px solid ${BORDER};border-radius:9px;background:${SURFACE}}
+.wb-tool-group{margin-top:10px}
+.wb-tool-group-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:2px 0 4px}
+.wb-tool-group-title{min-width:0;font-size:var(--wb-meta);line-height:var(--wb-meta-lh);color:${MUTED};font-weight:600}
+.wb-tool-checks{max-height:none;overflow:visible;padding:0;border:0;border-radius:0;background:transparent}
 .wb-check{display:flex;align-items:center;gap:6px;min-width:0;padding:3px 6px;border-radius:6px;font-size:var(--wb-meta);line-height:var(--wb-meta-lh);color:${MUTED};cursor:pointer}
 .wb-check>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wb-check:hover{background:${HOVER}}

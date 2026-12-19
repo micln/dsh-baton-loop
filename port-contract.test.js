@@ -1,0 +1,194 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createMemoryHost } from './host-memory.js'
+import { createDshHost } from './host-dsh.js'
+
+// The shared semantic contract of the host ports (docs/ARCHITECTURE.md §2).
+// Each case runs twice: against host-memory.js (a pure port implementation)
+// and against host-dsh.js over a fake DSH context. Adding a port method or
+// changing its promise means adding/changing a case here first.
+
+/** The DSH service shape the adapter consumes, minus everything irrelevant. */
+function createContractDshContext() {
+  const agents = new Map()
+  const eventsBySession = new Map()
+  const createdListeners = []
+  const disposedListeners = []
+  const definitions = []
+  const registry = { list: () => [], async create(path) { throw new Error(`cannot create workspace ${path}`) } }
+
+  function makeRaw(sessionId, meta = {}, agentOptions = {}) {
+    const raw = {
+      id: sessionId,
+      status: 'idle',
+      options: agentOptions,
+      session: { id: sessionId, header: { cwd: meta.cwd, agentPreset: meta.agentPreset } },
+      inbox: { nextTurn: [], nextStep: [] },
+      model: { current: () => null },
+      ctx: { tools: { restrict: () => () => {} }, get: () => undefined },
+      followup(message) { raw.inbox.nextTurn.push(message); raw.status = 'running' },
+      steer(message) { raw.inbox.nextStep.push(message); raw.status = 'running' },
+      whenIdle() {
+        const spliced = [...raw.inbox.nextTurn, ...raw.inbox.nextStep]
+        raw.inbox.nextTurn = []
+        raw.inbox.nextStep = []
+        const events = eventsBySession.get(sessionId) ?? []
+        for (const message of spliced) {
+          events.push({ type: 'agent/inbox/spliced', data: { inserted: [{ id: message.id, content: message.content }] } })
+        }
+        eventsBySession.set(sessionId, events)
+        raw.status = 'idle'
+        return Promise.resolve()
+      },
+    }
+    eventsBySession.set(sessionId, agentOptions?.provider && agentOptions?.model
+      ? [{ type: 'model/selection', data: { provider: agentOptions.provider, model: agentOptions.model } }]
+      : [])
+    return raw
+  }
+
+  const rawHandle = raw => ({
+    agent: raw,
+    dispose: async () => {
+      if (agents.get(raw.id) !== raw) return
+      agents.delete(raw.id)
+      raw.status = 'ended'
+      for (const listener of disposedListeners) listener({ agent: raw })
+    },
+  })
+
+  const ctx = {
+    storageDomain: { async open() { throw new Error('storage is not exercised by the contract') } },
+    agents: {
+      get: id => agents.get(id),
+      list: () => [...agents.values()],
+      async create({ sessionId, meta, agentOptions }) {
+        const raw = makeRaw(sessionId, meta, agentOptions)
+        agents.set(sessionId, raw)
+        for (const listener of createdListeners) listener({ agent: raw })
+        return rawHandle(raw)
+      },
+      async resume() { throw new Error('resume is not exercised by the contract') },
+    },
+    sessions: { flush: async () => true },
+    tools: {
+      register: definition => { definitions.push(definition) },
+      getAll: () => definitions,
+    },
+    effect: () => {}, provide: () => {}, set: () => {}, plugin: async () => ({}), inject: () => ({ dispose() {} }),
+    get(name) {
+      switch (name) {
+        case 'agentDefaultModel': return { currentSelection: () => ({ provider: 'contract', model: 'contract-1' }) }
+        case 'agentPresets': return {
+          list: async () => [{ id: 'standard', name: 'Standard' }, { id: 'mini', name: 'Mini' }],
+          mount: async () => {},
+          select: async (raw, preset) => { raw.session.header.agentPreset = preset },
+        }
+        case 'sessionQuery': return {
+          readSession: async id => ({ session: { id, agentPreset: 'standard' }, events: eventsBySession.get(id) ?? [] }),
+        }
+        case 'workspaceRegistry': return registry
+        default: return undefined
+      }
+    },
+    on(name, callback) {
+      if (name === 'agent/created') createdListeners.push(callback)
+      if (name === 'agent/disposed') disposedListeners.push(callback)
+    },
+    logger: { warn: () => {}, error: () => {} },
+  }
+  return ctx
+}
+
+function contract(label, makeHost) {
+  test(`${label}: create → get/list identity → info`, async () => {
+    const host = await makeHost()
+    const created = await host.agentRuntime.create({
+      sessionId: 's1',
+      meta: { cwd: '/project', agentPreset: 'standard' },
+      agentOptions: { provider: 'p', model: 'm' },
+    })
+    assert.equal(created.agent.id, 's1')
+    assert.equal(host.agentRuntime.get('s1'), created.agent, 'get must return the same port handle object')
+    assert.ok(host.agentRuntime.list().includes(created.agent))
+    assert.deepEqual(created.agent.info(), { preset: 'standard', cwd: '/project' })
+    assert.equal(typeof created.agent.status(), 'string')
+  })
+
+  test(`${label}: followup is visible in pending → spliced by whenIdle → recordedMessage`, async () => {
+    const host = await makeHost()
+    const created = await host.agentRuntime.create({ sessionId: 's2', meta: { cwd: '/project', agentPreset: 'standard' }, agentOptions: { provider: 'p', model: 'm' } })
+    assert.deepEqual(created.agent.pending(), [])
+    created.agent.followup({ id: 'm1', text: 'hello' })
+    assert.equal(created.agent.status(), 'running')
+    assert.deepEqual(created.agent.pending(), [{ id: 'm1', text: 'hello' }])
+    await created.agent.whenIdle()
+    assert.equal(created.agent.status(), 'idle')
+    assert.deepEqual(created.agent.pending(), [])
+    assert.deepEqual(await host.agentRuntime.recordedMessage('s2', 'm1'), { available: true, text: 'hello' })
+    assert.deepEqual(await host.agentRuntime.recordedMessage('s2', 'never-sent'), { available: true, text: undefined })
+    assert.equal(await host.agentRuntime.flush(created.agent), true)
+  })
+
+  test(`${label}: steer delivers an id+text message too`, async () => {
+    const host = await makeHost()
+    const created = await host.agentRuntime.create({ sessionId: 's3', meta: { cwd: '/project', agentPreset: 'standard' }, agentOptions: { provider: 'p', model: 'm' } })
+    created.agent.steer({ id: 'k1', text: 'keep going' })
+    assert.deepEqual(created.agent.pending(), [{ id: 'k1', text: 'keep going' }])
+    await created.agent.whenIdle()
+    assert.deepEqual(await host.agentRuntime.recordedMessage('s3', 'k1'), { available: true, text: 'keep going' })
+  })
+
+  test(`${label}: dispose ends the session and fires the disposed listener`, async () => {
+    const host = await makeHost()
+    const disposed = []
+    host.agentRuntime.onDisposed(handle => disposed.push(handle.id))
+    const created = await host.agentRuntime.create({ sessionId: 's4', meta: { cwd: '/project', agentPreset: 'standard' }, agentOptions: { provider: 'p', model: 'm' } })
+    await created.dispose()
+    assert.equal(host.agentRuntime.get('s4'), undefined)
+    assert.ok(!host.agentRuntime.list().includes(created.agent))
+    assert.deepEqual(disposed, ['s4'])
+  })
+
+  test(`${label}: defaultModel / presets / selectPreset / sessionModel`, async () => {
+    const host = await makeHost()
+    assert.deepEqual(host.agentRuntime.defaultModel(), { provider: 'contract', model: 'contract-1' })
+    const presets = await host.agentRuntime.presets()
+    assert.ok(Array.isArray(presets) && presets.some(preset => preset.id === 'mini'))
+    const created = await host.agentRuntime.create({ sessionId: 's5', meta: { cwd: '/project', agentPreset: 'standard' }, agentOptions: { provider: 'p', model: 'm' } })
+    await host.agentRuntime.selectPreset(created.agent, 'mini')
+    assert.equal(created.agent.info().preset, 'mini')
+    assert.deepEqual(await host.agentRuntime.sessionModel('s5'), { provider: 'p', model: 'm' })
+    assert.deepEqual(await host.agentRuntime.withPresetScope('standard', async () => 'ran'), 'ran')
+  })
+
+  test(`${label}: toolPolicy registers, lists, derives MCP servers, and degrades on skills`, async () => {
+    const host = await makeHost()
+    host.toolPolicy.register({ name: 'contract_tool', description: '', parameters: {}, execute() {} })
+    assert.ok(host.toolPolicy.names().includes('contract_tool'))
+    assert.ok((await host.toolPolicy.catalogNames(undefined)).includes('contract_tool'))
+    assert.ok(Array.isArray(host.toolPolicy.mcpServers()))
+    assert.deepEqual(await host.toolPolicy.skillCatalog(['/project'], undefined), [])
+    const created = await host.agentRuntime.create({ sessionId: 's6', meta: { cwd: '/project', agentPreset: 'standard' }, agentOptions: { provider: 'p', model: 'm' } })
+    assert.equal(await created.agent.listSkills('/project'), null, 'no skills capability = null, never an empty catalog')
+    assert.equal(created.agent.skillsAvailable(), false)
+  })
+
+  test(`${label}: optional directories degrade to well-formed empties`, async () => {
+    const host = await makeHost()
+    assert.ok(host.workspaces.current() === undefined || typeof host.workspaces.current().list === 'function')
+    assert.ok(Array.isArray(host.sessions.live()))
+    assert.ok(Array.isArray(await host.sessions.stored()))
+    assert.equal(typeof host.teams.isEnabled({ id: 'x' }), 'undefined')
+    assert.equal(host.models.available(), false)
+    assert.deepEqual(host.models.providers(), [])
+    assert.equal(host.http.available(), false)
+    assert.equal(host.http.register({ kind: 'exact', path: '/x', auth: 'anonymous', handler: () => {} }), false)
+    assert.equal(typeof host.storage.open, 'function')
+  })
+}
+
+contract('host-memory', async () => createMemoryHost({
+  defaultModel: { provider: 'contract', model: 'contract-1' },
+}))
+contract('host-dsh adapter', async () => createDshHost(createContractDshContext()))

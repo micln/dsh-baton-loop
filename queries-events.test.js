@@ -39,7 +39,8 @@ function queriesOf({ events = [], projects = {}, decisions = {}, registered, ent
   }
   const store = entriesOnly ? { entries } : { entries, get, peek }
   return createQueries({
-    ctx: { get: () => undefined, agents: { list: () => [] } },
+    agentRuntime: { list: () => [], get: () => undefined },
+    teams: undefined,
     runtime: { store, ...(entriesOnly ? {} : { bus: new Bus(store, { maxDepth: 3 }) }) },
     refreshProjects: () => {},
     listRegistryWorkspaces: () => registered,
@@ -167,7 +168,8 @@ test('an empty or missing store yields an empty page, not a crash', () => {
   assert.deepEqual(empty.listEvents({ limit: 100 }), { items: [], total: 0, hasMore: false, projects: [] })
 
   const broken = createQueries({
-    ctx: { get: () => undefined, agents: { list: () => [] } },
+    agentRuntime: { list: () => [], get: () => undefined },
+    teams: undefined,
     runtime: {},
     refreshProjects: () => {},
     listRegistryWorkspaces: () => [],

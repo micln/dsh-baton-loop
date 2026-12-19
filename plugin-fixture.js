@@ -57,11 +57,14 @@ export function fakeAgent(id, restrict, options = {}) {
       return options.neverIdle === true ? new Promise(() => {}) : Promise.resolve()
     },
   }
+  // Agent-scoped skill service for bot skill hiding (see bot-access.test.js).
+  const scopedSkills = options.skillsService?.scoped?.(agent)
+  if (scopedSkills !== undefined) agent.ctx.skills = scopedSkills
   return agent
 }
 
 /** A host context stub exposing exactly what index.js touches. */
-export function fakeContext({ storage, agents = new Map(), createHook, workspaces, workspaceRegistry, hideCreated = false, neverIdle = false, resumable = new Set(), readSession, mountPreset, sessionFlush, resumeHook, webServer, restrictHook } = {}) {
+export function fakeContext({ storage, agents = new Map(), createHook, workspaces, workspaceRegistry, hideCreated = false, neverIdle = false, resumable = new Set(), readSession, mountPreset, sessionFlush, resumeHook, webServer, restrictHook, skillsService, mcpManager, toolDefinitions } = {}) {
   const tools = new Map()
   const restrictions = []
   const listeners = new Map()
@@ -99,7 +102,7 @@ export function fakeContext({ storage, agents = new Map(), createHook, workspace
             restrictions.push(filter)
             restrictHook?.(filter, resumeSessionId)
             return () => {}
-          })
+          }, { skillsService })
           await setup?.(revived.ctx, revived)
           agents.set(resumeSessionId, revived)
           return handleOf(revived)
@@ -116,7 +119,7 @@ export function fakeContext({ storage, agents = new Map(), createHook, workspace
           restrictions.push(filter)
           restrictHook?.(filter, options.sessionId)
           return () => {}
-        }, { neverIdle })
+        }, { neverIdle, skillsService })
         agents.set(options.sessionId, agent)
         return handleOf(agent)
       },
@@ -125,6 +128,9 @@ export function fakeContext({ storage, agents = new Map(), createHook, workspace
     sessions: { flush: sessionFlush ?? (() => Promise.resolve(true)) },
     tools: {
       register: definition => { tools.set(definition.name, definition) },
+      // DSH 0.3's registry read (the 0.2 `definitions()` spelling is gone).
+      getAll: () => (Array.isArray(toolDefinitions) ? toolDefinitions : [...tools.values()])
+        .map(definition => typeof definition === 'string' ? { name: definition } : definition),
       restrict: filter => {
         restrictions.push(filter)
         return () => {}
@@ -145,6 +151,8 @@ export function fakeContext({ storage, agents = new Map(), createHook, workspace
         return { mount: mountPresetComposition, select: mountPresetComposition, list: async () => [{ id: 'standard', name: 'Standard' }, { id: 'mini', name: 'Mini' }] }
       }
       if (name === 'webServer') return webServer
+      if (name === 'skills') return skillsService
+      if (name === 'mcpManager') return mcpManager
       if (name === 'sessionQuery') return { readSession: readSession ?? (async id => ({ session: { id, agentPreset: 'standard' }, events: [] })) }
       if (name === 'workspaceRegistry') {
         if (workspaceRegistry !== undefined) return workspaceRegistry

@@ -10,7 +10,8 @@ import { buildFlows } from './flows.js'
  */
 function queriesOf() {
   return createQueries({
-    ctx: { get: () => undefined, agents: { list: () => [] } },
+    agentRuntime: { list: () => [], get: () => undefined },
+    teams: undefined,
     runtime: {
       store: {
         entries() { throw new Error('the model view must not read the event log') },

@@ -14,38 +14,44 @@ export const MAX_INGRESS_BODY_BYTES = 256 * 1024
 
 /**
  * @param {object} deps
- * @param {object} deps.ctx plugin context (`get('webServer')`, `effect`).
+ * @param {object} deps.http the host's HTTP port (`register(route)` → boolean).
  * @param {object} deps.runtime plugin runtime (`status`).
  * @param {object} deps.config normalized plugin config (`ingress`).
  * @param {(message: string) => void} deps.trace debug trace sink.
  * @param {(input: object) => Promise<{event: {id: string}, duplicate: boolean}>} deps.emit append one event.
  */
-export function createIngressHttp({ ctx, runtime, config, trace, emit }) {
+export function createIngressHttp({ http, runtime, config, trace, emit }) {
 /** Register HTTP ingress routes when a web server exists. */
 function setupIngress() {
-  const webServer = ctx.get('webServer')
-  if (webServer === undefined) {
-    runtime.status.ingress = { http: 'unavailable' }
-    return
-  }
   const sources = [
     ['github', config.ingress.github],
     ['generic', config.ingress.generic],
   ]
+  const configured = sources.filter(([, settings]) => settings !== undefined)
+  if (!http.available()) {
+    runtime.status.ingress = { http: 'unavailable' }
+    return
+  }
+  if (configured.length === 0) {
+    runtime.status.ingress = { http: 'not-configured', routes: [] }
+    return
+  }
   const registered = []
-  for (const [source, settings] of sources) {
-    if (settings === undefined) continue
+  for (const [source, settings] of configured) {
     const path = settings.route ?? `/workbench/ingress/${source}`
-    const dispose = webServer.register({
+    const ok = http.register({
       kind: 'exact',
       path,
       auth: 'anonymous',
       handler: (request, response) => { void handleIngress(source, settings, request, response) },
     })
-    ctx.effect(() => () => dispose())
+    if (!ok) {
+      runtime.status.ingress = { http: 'unavailable' }
+      return
+    }
     registered.push({ source, path })
   }
-  runtime.status.ingress = { http: registered.length === 0 ? 'not-configured' : 'ready', routes: registered }
+  runtime.status.ingress = { http: 'ready', routes: registered }
 }
 
 /** One ingress request: verify, normalize, append, answer. Never wakes. */

@@ -8,10 +8,12 @@
 
 机器人页（面板「机器人」tab）的表单控件全部来自宿主实况，不要手输：
 
-- **工具**是勾选网格：名字来自 `remote.tools()` → 宿主 `ctx.tools.definitions()`；这样勾得到的是宿主报告的工具名。没有 tools 服务（headless/极端裁剪）时返回空数组，页面显示「宿主没有报告可用工具」。新机器人默认全部勾选；编辑历史机器人时保留其原有策略，具体保存边界见下方「机器人页的工具勾选」，不提供白名单/黑名单切换。
+- **工具**是勾选网格：名字来自 `remote.tools()`，客户端在 `refresh()` 里先用 `policyTools()` 过滤掉 `mcp__*`（MCP 管理的工具只由 MCP 服务器勾选控制），再用 `toolGroups()` 分组渲染（工作台 `wb_*` / 文件与命令 / 智能体与消息 / 目标与计划 / 后台任务 / MCP 资源 / 技能与插件 / 其他；未知工具落「其他」保持可选）。卡片上有 `roleToolsMcpNote` 说明 MCP 工具不在此列表。**卡片顺序固定为「基本信息 / 工作容量 / MCP 服务器 / Skills / 工具策略 / 操作」**（`RoleBody` 里 MCP 与 Skills 的 `accessCard` 在工具卡之前；用户偏好把 Skills 放工具前面，多数工具不必禁用）。操作条是 `.wb-actions.wb-role-actions`，在 `.wb-role`（即 `.wb-detail-body` 滚动容器）内 `position:sticky;bottom:-20px;z-index:3;margin:8px -20px -20px;padding:10px 20px 12px` + 不透明背景 `var(--dsw-alias-bg-base,${SURFACE})`，保存/删除按钮始终贴底可见；`bottom:0` 会因容器 20px 底部内边距漏出一条缝，必须是 `-20px`。每个 `.wb-tool-group` 的 `.wb-tool-group-head` 有组级按钮：整组都勾着时显示「全不选」清掉整组，否则显示「全选」把整组勾上，只改这一组。**分组规则**（`toolGroups()`）：内置工具按 `TOOL_GROUP_RULES` 的名字/前缀匹配（`wb_`、`team_task_`、`schedule_`、`job_` 是前缀，其余是整名）进 7 个内置组；剩下认不出的工具再按「名字家族」自动成组——取第一个 `_` 之前的一段（含 `_`）当前缀，至少 2 个工具同前缀才建组（如 `jira_create`/`jira_search` → `family:jira_`，展示 label 为 `jira`）；单独一个未知工具进「其他」。宿主 `getAll()` 的 ToolDefinition 只有 name/description/parameters/output/execute 等，没有分类元数据，所以这是按名字而非语义分类；内置规则优先于自动家族。`state.tools` 存的就是过滤后的非 MCP 目录（头像/行摘要的「工具 x/y」也只看这些）。**DSH 0.3.0 的 `ctx.tools` 没有 `definitions()`/`schemas()`，只能 `getAll(scope)`**；再用 `agentPresets.acquireScope(wakePreset)` 拿预设作用域的 key 读 `getAll(key)`，与全局视图合并。原因是 0.3 的预设把 `tool-bash`/`tool-fs` 等本地工具挂在预设作用域里，只看全局视图虽然不空白（有 `wb_*`、`team_task_*`、全局 MCP），却缺少 `bash`/`edit` 等真正要裁剪的工具。没有 tools 服务（headless/极端裁剪）时返回空数组，页面显示「宿主没有报告可用工具」。新机器人默认全部勾选；编辑历史机器人时保留其原有策略，具体保存边界见下方「机器人页的工具勾选」，不提供白名单/黑名单切换。
+- **MCP 服务器**是勾选网格：`remote.mcpServers()` = `ctx.get('mcpManager').list()` 的 name 并上工具名里的 `mcp__<server>__` 命名空间（再用预设作用域的工具列表补齐），所以服务器名可以含单个下划线（解析优先匹配最长已知服务器名）。选择存为 `role.mcp`：`null`/缺省 = 全部，数组（含 `[]`）= 仅这些服务器。**MCP 工具以 MCP 选择为唯一开关，与工具策略无交集/冲突**：`applyRolePolicy` 把 `role.allow` / `role.deny` 里的 `mcp__*` 名字剔除（旧界面写入的历史名字也忽略），在 `role.allow` 非空时把当前 MCP 选择放行的全部 MCP 工具显式并入 `filter.allow`（`[...toolOnly(role.allow), ...allowedMcp]`），否则把未放行的 MCP 工具并入 `filter.deny`（`[...toolOnly(role.deny), ...blocked]`）。不涉及 MCP 时 filter 与原来一致；`role.allow` 非空但剔除 MCP 名后为空时保留 `allow: []`（什么都不放行），不能省略 allow 变成「无限制」。**局限**：只控制宿主全局挂载的 MCP（profile 里的 `mcp-client` 行、connector 行）；`dsh-mcp-autoload` 之类按会话挂到 agent scope 的 MCP 注册属于 scoped tool，宿主 `tools.restrict` 按设计不遮蔽 scoped 注册，本页管不到。
+- **Skills** 是勾选网格：`remote.skills()` 经 `acquireScope(wakePreset)` 用 `ctx.get('skills').list({cwd, scope})` 按 `config.cwd`（**未配置时回退 `process.cwd()`**）与已刷新项目路径并集去重（得到 `{name, description}`）。`config.cwd` 的默认值就是 `undefined`，且启动时 `runtime.projects` 还没加载——只用它们做 cwds 会让目录在启动时返回 `[]`（无异常、无提示，真实 web profile 实测过）；不要删掉 `process.cwd()` 兜底。选择存为 `role.skills`：`null`/缺省 = 全部，数组 = 白名单。生效方式：`applyRoleSkills(sessionId)` 用 `skills.list({cwd, scope: agent})` 取出该会话实际能看到的 skill 名，对不在白名单里的每个名字调用 `agent.ctx.get('skills').register({name, description, content:'', invocation:{modelInvocable:false,userInvocable:false}})`；宿主分层注册表按「同名就近覆盖」让 agent 层条目盖住预设/全局层，于是技能目录（`dsh-tool-skill` 的 pre-step 只列 `modelInvocable`）不显示、`skill` 工具与 `/skill` 因 flag 被拒。所有 disposer 存在 `runtime.roleApplies.get(sessionId).skillDisposers`，绑定/改机器人/`agent/created` 时后台重算（每会话串行链），**每次 wake 前 await 重算**，失败按 `failed` 阻断唤醒；`null`（全部）或解绑时 dispose 全部遮蔽条目。skills 服务不存在而机器人又设了白名单时返回 `failed`（fail-closed）。
 - **模型**是下拉：`remote.models()` → `ctx.get('llm')` 的 `listProviders()` + `listModels(provider.id)`；首项「默认模型」= 空串（跟随会话）。`llm` 是可选服务，缺失时只剩默认项。
 - **正在进行的需求**：不额外请求，直接用面板已有的 `issues` 按 `assignee === role.id && state === 'in_progress'` 过滤；`ready` 的显示为「排队中」。
-- 两个目录都是一次性加载（`state.catalog` 标记），刷新按钮才会重取；工具/模型集合变化不频繁，每次刷新都全量拉会白等两轮 RPC。
+- 目录都是一次性加载（`state.catalog` 标记），刷新按钮才会重取；工具/模型/MCP/skills 集合变化不频繁，每次刷新都全量拉会白等多轮 RPC。`refresh()` 的 `readCatalog` 对 `mcpServers`/`skills` 用函数存在性检查 + try/catch，旧宿主没有这两个 Remote 方法时降级为空数组，不拖垮整个面板。
 
 - 存储：机器人放 `rules` 表的 `role_<id>` 行；会话绑定放 `meta` 的 `roleOf_<sessionId>`。**键会过 per-record 清洗器**（`:` 变哈希后缀），所以按行内容辨别（`row.role` / `row.value.role`），不能按键前缀。
 - 头像 `avatar`：一个 emoji 或一个字，`normalizeAvatar()` 去换行/制表符、trim、截到 16 字符；空串是合法值（表示用名字首字），只有 `undefined` 才被 `seedRoles()` 回填出厂头像（steward `🧭`）。纯函数 `roleAvatarText` / `roleOptionLabel` / `roleCardInfo` 在 `client.js` 并挂在 `core` 上。
@@ -20,9 +22,9 @@
 - 工具限制失败时须报告错误，Baton 自己不唤醒该会话；`agent/created` hook 的失败不能证明外部独立调用会话也被阻止，不能宣称全局权限 fail-closed。
 - 机器人提示词只在**一条会话的第一次唤醒**注入：新会话（`decision.mode === 'fresh'` 的派单，或 `startIssue()` 建好后用 `wake:{mode:'reuse'}` 发的 `issue.started`），以及会话改绑到另一个机器人（`wb_bot_bind`）后的下一次唤醒。之后只发 `wakeMessageText()` 的「为什么唤醒 / 接下来做什么」。是否注入必须在写 `wake:<messageId>` 意图时算好并记进意图（`{ phase:'intent', rolePrompt, role }`）；重放一律用意图里的决定，**不再读绑定**，否则崩溃重投时正文会变、撞上「wake identity collision」。标记 `meta/rolePrompt_<sessionId> = { role, at }` 只在投递成功时与 `delivered:true` 同一个 `store.flush()` 写入；旧记录没有 `rolePrompt` 字段按 false（已投递过）。机器人没提示词或会话未绑定：行为不变。`wake-prompt-once.test.js` 钉死首次注入、改绑、空提示词与崩溃重放。
 - 派单：`wb_task_dispatch` 的 `preset` 可直接填机器人 id——新会话按默认预设（`wakePreset`）打开，机器人的提示词与工具策略绑定到这条会话；填既不是机器人、也不是宿主预设的名字会在写事件前报错（见硬约束 24）。
-- 工具：`wb_bot_list` / `wb_bot_save` / `wb_bot_bind`（工具总数 16）。`wb_bot_save` 的 `load` 缺省取**当前设置里的** `agentLoadDefault`（保存时读 `config.agentLoadDefault`；传 0 或留空同样走默认），`avatar` 可选（空 = 名字首字）。面板新建机器人时并发数留空 = 跟随默认。
+- 工具：`wb_bot_list` / `wb_bot_save` / `wb_bot_bind`（工具总数 19）。`wb_bot_save` 的 `load` 缺省取**当前设置里的** `agentLoadDefault`（保存时读 `config.agentLoadDefault`；传 0 或留空同样走默认），`avatar` 可选（空 = 名字首字）。面板新建机器人时并发数留空 = 跟随默认。`wb_bot_save` 新增可选 `mcp`/`skills` 字符串数组（完整白名单；省略 = 全部，`[]` = 全不允许）。
 - 自动派审（[`REVIEW-NOTIFY.md`](REVIEW-NOTIFY.md)）：`autoReviewer` 填机器人 id 时，每次提交为该机器人新开一个审查会话（预先 `bindRole`，首唤醒注入提示词、套工具策略）。机器人的 `model` **只在审查会话上生效**：在 `llm` 的 provider 里解析成 `{provider, model}`，钉到 `meta/sessionModel_<sessionId>`，`agentOptionsFor(sessionId)` 建会话时覆盖默认模型；其余会话仍不读机器人的 `model`。审查会话不计入机器人的并发 `load`，在它自己的结论之后退役。
-- 局限：MCP 是全局 fleet + 项目级挂载，技能靠目录扫描，**都不按机器人**；要按机器人分必须改 `dsh-mcp-autoload` 与技能加载层。
+- 局限：MCP 现在按机器人收窄的是**宿主全局挂载**的服务器；项目级 `dsh-mcp-autoload` 的会话作用域注册仍不受机器人控制（见上方 MCP 条目）。Skills 已按机器人白名单控制（运行时遮蔽条目，不改技能文件本身）；用户直接手打 `/skill` 也被同一条目拦截。
 
 ### 14. 唤醒会话必须 `select` 预设，`create()` 不会挂载 composition
 
@@ -31,6 +33,14 @@
 ### 15. 泵里绝不等待被唤醒的那个 turn
 
 `wake()` 里 `await agent.whenIdle()` 会等到整轮结束；而这一轮里的任何 `wb_*` 工具都会 `await pumpNow()`，它需要同一个泵把当前事件跑完 —— 两边互等，实例卡死到重启。`wake()` 只做有界等待（`config.wakeFlushTimeoutMs`，默认 2s），只为把唤醒消息落进会话日志。
+
+### 机器人页的 MCP / skills 选择（2026-12-19）
+
+- 存储：`role.mcp` 与 `role.skills` 都是 `null | string[]`（`null`/缺省 = 全部，数组 = 白名单，空数组 = 一个都不允许）。`saveRole()` 归一化去重排序；`listRoles()`/`getRole()` 补齐缺省为 `null`，所以历史机器人与新机器人形状一致。
+- RPC：`botSave`/`roleSave` 末尾各多两个参数 `mcp`、`skills`（JSON 数组字符串；`''` = 全部）；`service.roleSave` 解析前先校验数组+字符串，非法直接抛错，不会调用 `saveRole`。`wire.js` 与 `client.js` 的 `WORKBENCH_SPEC` 必须同步新增两个参数和 `mcpServers`、`skills` 两个方法（`wire-contract.test.js` 钉死 mirror）。
+- 旧宿主降级：热更新后的新 client 可能遇到只有 8 参数旧 `botSave` 的宿主，网关先拒绝（`arguments-invalid` 且消息含 `mcp`/`skills`）。**用户没有改过 MCP/skills 选择**时才用旧 8 参数重试（不会丢信息）；改过则把 `roleAccessNeedsRestart` 显示在抽屉里，不静默丢弃。`draft.originalAccess` 记录加载时的基线用于判断「改过」。
+- 目录接口：`tools()`/`mcpServers()`/`skills()` 都是 async（需要 `acquireScope` 的 await），所以 `service.js` 对应方法也必须 `await api.*()`；`api` 的 `index.js` 包装器已经按 Promise 追踪并等关闭时排空。
+- 客户端纯函数（挂在 `core` 上可单测）：`selectedAccess(value, catalog)`、`roleAccessNext(draft, key, catalog, selected)`、`roleAccessChanged(draft)`、`sameAccess(a,b)`、`staleAccessSignature(error)`。`roleAccessNext` 在目录外保留历史白名单名；可见项全选且无历史隐藏名时折叠回 `null`（全部，含未来新项）。
 
 ### 机器人页的工具勾选（2026-11-21 改版）
 

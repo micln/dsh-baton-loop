@@ -24,6 +24,8 @@ import { parseQuietHours } from './policy.js'
 import { foldIssue, foldTask, commentTail, canTransition, ISSUE_STATES, ISSUE_TRANSITIONS } from './issue.js'
 import { createWorkspaceSync } from './workspace-sync.js'
 import { createRoles } from './roles.js'
+import { mcpServerOfTool } from './tool-catalog.js'
+import { createDshHost } from './host-dsh.js'
 import { createLiveness } from './liveness.js'
 import { createProjects } from './projects.js'
 import { createAgentSessions } from './agent-sessions.js'
@@ -74,6 +76,7 @@ function trace(message) {
 export function apply(ctx, rawConfig, testBackend) {
   trace('apply:enter')
   const config = normalizeConfig(rawConfig)
+  const host = createDshHost(ctx, { trace })
   const quietRanges = parseQuietHours(config.quietHours)
   const emitMutex = new Mutex()
 
@@ -128,7 +131,7 @@ export function apply(ctx, rawConfig, testBackend) {
   })
 
   const workspaceSync = createWorkspaceSync({
-    ctx, runtime, config, trace,
+    workspaces: host.workspaces, sessions: host.sessions, runtime, config, trace,
     issues: () => (runtime.store?.entries('issues') ?? []).map(([, row]) => row.issue),
     // Another machine's session can never be validated against a local workspace.
     issueEligible: issue => issue?.leadSessionId != null && typeof issue.sessionOrigin === 'string' && isLocalOrigin(issue.sessionOrigin),
@@ -165,7 +168,7 @@ export function apply(ctx, rawConfig, testBackend) {
     describeWorkspaceById, describeWorkspace, listRegistryWorkspaces, resolveWorkspace, settingsWorkspace,
     projectDirectoryExists, refreshProjects, prepareProjectWrite, projectAvailable, knownWorkspacePaths,
     refreshProjectSettings, settingsFor, knob,
-  } = createProjects({ ctx, runtime, config, trace, currentRegistry })
+  } = createProjects({ workspaces: host.workspaces, runtime, config, trace, currentRegistry })
   // Optional per-requirement git worktree (off by default): worktree.js, docs/WORKTREE.md.
   const worktrees = createWorktrees({ runtime, config, knob, trace, readIssue: id => runtime.store?.get('issues', id)?.issue, tracked: () => retirement.tracked(), exec: testBackend?.exec })
 
@@ -200,11 +203,11 @@ export function apply(ctx, rawConfig, testBackend) {
     }
   }
 
-  const { listRoles, getRole, saveRole, seedRoles, deleteRole, roleOf, bindRole, applyRolePolicy } = createRoles({
+  const { listRoles, getRole, saveRole, seedRoles, deleteRole, roleOf, bindRole, applyRolePolicy, applyRoleSkills } = createRoles({
     // Read through the config object: applyGlobalSettings() folds the stored
     // Settings value into it after boot, and a bot saved later must see the
     // current default instead of the value frozen at construction time.
-    ctx, runtime, trace, schedulePump, defaultLoad: () => config.agentLoadDefault,
+    agentRuntime: host.agentRuntime, toolPolicy: host.toolPolicy, runtime, config, trace, schedulePump, defaultLoad: () => config.agentLoadDefault,
   })
 
   const emitSerial = createEmitSerial({ runtime, config, localSessionOrigin, refreshProjects, projectAvailable, prepareProjectWrite, autoAssignTarget, schedulePump })
@@ -224,7 +227,7 @@ export function apply(ctx, rawConfig, testBackend) {
   }
 
   const { reuseAgent, agentOptionsFor, createAgent, mountPreset, discardAgent } = createAgentSessions({
-    ctx, runtime, config, trace, retirement, knob, workspaceSync,
+    agentRuntime: host.agentRuntime, runtime, config, trace, retirement, knob, workspaceSync,
   })
 
   /**
@@ -235,28 +238,26 @@ export function apply(ctx, rawConfig, testBackend) {
   function currentRegistry() {
     // `ctx.get` is asked first: an injected scope captured at boot reports
     // "domain is closed" once the app re-composes the registry.
-    const direct = ctx.get('workspaceRegistry')
-    if (direct !== undefined && typeof direct.list === 'function') return direct
-    return runtime.workspaceRegistry
+    return host.workspaces.current()
   }
 
   // Per-project multi-stage requirements (.baton/stages.json): stages.js, docs/STAGES.md.
   const stages = runtime.stages = createStages({ runtime, trace, emit, knob, getRole, bindRole, projectAvailable, refreshProjects, quietRanges, internal: () => internalApi })
   const { pumpAssignments, pumpQueues, startStatus } = createQueue({
     runtime, config, trace, emit, commandKey, localSessionOrigin, refreshProjects, projectAvailable, knob,
-    autoAssignTarget, getRole, bindRole, applyRolePolicy, createAgent, discardAgent, prepareWorktree: worktrees.prepare, stageStart: stages.startPayload,
+    autoAssignTarget, getRole, bindRole, applyRolePolicy, applyRoleSkills, createAgent, discardAgent, prepareWorktree: worktrees.prepare, stageStart: stages.startPayload,
   })
   const { wakePending, reconcileStalledIssues, reconcileStalledTasks } = createLiveness({
-    ctx, runtime, config, trace, emit, commandKey, isLocalOrigin, refreshProjects, projectAvailable, knob, reuseAgent, applyRolePolicy, quietRanges, beforeRecovery: stages.beforeRecovery,
+    agentRuntime: host.agentRuntime, runtime, config, trace, emit, commandKey, isLocalOrigin, refreshProjects, projectAvailable, knob, reuseAgent, applyRolePolicy, applyRoleSkills, quietRanges, beforeRecovery: stages.beforeRecovery,
   })
   const { wake } = createWake({
-    ctx, runtime, config, retirement, refreshProjects, projectAvailable, isLocalOrigin,
-    roleOf, getRole, applyRolePolicy, wakePending, reuseAgent, createAgent,
+    agentRuntime: host.agentRuntime, runtime, config, retirement, refreshProjects, projectAvailable, isLocalOrigin,
+    roleOf, getRole, applyRolePolicy, applyRoleSkills, wakePending, reuseAgent, createAgent,
   })
 
-  const { setupIngress } = createIngressHttp({ ctx, runtime, config, trace, emit })
+  const { setupIngress } = createIngressHttp({ http: host.http, runtime, config, trace, emit })
   const notify = runtime.notify = createNotify({ runtime, config, trace })
-  const autoReview = runtime.autoReview = createAutoReview({ ctx, runtime, trace, emit, knob, getRole, bindRole, agentOptionsFor })
+  const autoReview = runtime.autoReview = createAutoReview({ agentRuntime: host.agentRuntime, models: host.models, runtime, trace, emit, knob, getRole, bindRole, agentOptionsFor })
   const ciLink = runtime.ciLink = createCiLink({ runtime, trace, emit }) // external.received → issue.linked / issue.ci
   const mrLink = runtime.mrLink = createMrLink({
     runtime, trace, emit, knob, getRole, bindRole, reviewerModel: autoReview.reviewerModel,
@@ -270,9 +271,9 @@ export function apply(ctx, rawConfig, testBackend) {
     pumpAssignments, pumpQueues, reconcileStalledIssues, reconcileStalledTasks,
   })
 
-  const queries = createQueries({ ctx, runtime, refreshProjects, listRegistryWorkspaces, describeWorkspace, roleOf, startStatus, stagesForWorkspace: stages.stagesForWorkspace })
+  const queries = createQueries({ agentRuntime: host.agentRuntime, teams: host.teams, runtime, refreshProjects, listRegistryWorkspaces, describeWorkspace, roleOf, startStatus, stagesForWorkspace: stages.stagesForWorkspace })
   const settingsApi = createSettingsApi({
-    ctx, runtime, config, trace, schedulePump, pumpNow: () => api.pumpNow(),
+    agentRuntime: host.agentRuntime, runtime, config, trace, schedulePump, pumpNow: () => api.pumpNow(),
     refreshProjects, refreshProjectSettings, settingsWorkspace, projectDirectoryExists, prepareProjectWrite,
     listRoles, workspaceOptions: () => queries.workspaceOptions(),
   })
@@ -286,16 +287,9 @@ export function apply(ctx, rawConfig, testBackend) {
    * become a new failure.
    */
   async function hostPresetIds() {
-    const presets = ctx.get('agentPresets')
-    if (presets === undefined || typeof presets.list !== 'function') return null
-    try {
-      const list = await presets.list()
-      if (!Array.isArray(list)) return null
-      return list.map(item => item?.id).filter(id => typeof id === 'string' && id !== '')
-    } catch (error) {
-      trace(`presets:list failed ${error?.message ?? error}`)
-      return null
-    }
+    const list = await host.agentRuntime.presets()
+    if (!Array.isArray(list)) return null
+    return list.map(item => item?.id).filter(id => typeof id === 'string' && id !== '')
   }
 
   const commands = createCommands({
@@ -303,33 +297,52 @@ export function apply(ctx, rawConfig, testBackend) {
     resolveWorkspace, describeWorkspace, internal: () => internalApi, knob, stageGate: stages,
   })
 
+  /** Tool names the bot's sessions can see: global view plus the wake preset scope. */
+  function botToolNames() {
+    return host.toolPolicy.catalogNames(typeof config.wakePreset === 'string' && config.wakePreset !== '' ? config.wakePreset : undefined)
+  }
+
   const api = {
     emit,
-    /**
-     * Tool names a role may put in its allow/deny list. Read from the live
-     * registry so the panel never offers a name `tools.restrict()` would reject.
-     */
-    tools() {
+    /** Tool names a role may put in its allow/deny list (live host registry). */
+    async tools() {
+      return botToolNames()
+    },
+    /** MCP server names a bot may be limited to (mcpManager + mcp__ tool namespaces). */
+    async mcpServers() {
+      const names = new Set(host.toolPolicy.mcpServers())
       try {
-        const definitions = ctx.tools?.definitions?.() ?? []
-        return definitions.map(definition => definition.name).filter(name => typeof name === 'string').sort()
+        for (const tool of await botToolNames()) {
+          const server = mcpServerOfTool(tool, [...names])
+          if (server !== null) names.add(server)
+        }
       } catch (error) {
-        trace(`tools:list failed ${error?.message ?? error}`)
-        return []
+        trace(`mcpServers:preset scope failed ${error?.message ?? error}`)
       }
+      return [...names].sort()
+    },
+    /**
+     * Skills a bot may be limited to, as the panel lists them. Presets own
+     * local skill discovery on 0.3, so read through a retained wake-preset
+     * scope when the host offers one; on 0.2 the global layer is enough.
+     */
+    async skills() {
+      const cwds = new Set()
+      // config.cwd is optional (a profile may omit it); the workbench then
+      // works in the host's own cwd. Without this fallback the catalog was
+      // empty on boot because runtime.projects is only filled once issues load.
+      const configuredCwd = typeof config.cwd === 'string' && config.cwd !== '' ? config.cwd : process.cwd()
+      if (configuredCwd !== '') cwds.add(configuredCwd)
+      for (const cwd of runtime.projects?.keys?.() ?? []) if (typeof cwd === 'string' && cwd !== '') cwds.add(cwd)
+      return host.toolPolicy.skillCatalog([...cwds], typeof config.wakePreset === 'string' && config.wakePreset !== '' ? config.wakePreset : undefined)
     },
     /** Provider/model catalog for the role's model picker; [] when llm is absent. */
     async models() {
-      const llm = ctx.get('llm')
-      if (llm === undefined) return []
+      if (!host.models.available()) return []
       const rows = []
-      for (const provider of llm.listProviders()) {
-        try {
-          for (const model of await llm.listModels(provider.id)) {
-            rows.push({ provider: provider.id, model: model.id, name: model.name ?? model.id })
-          }
-        } catch (error) {
-          trace(`models:${provider.id} failed ${error?.message ?? error}`)
+      for (const provider of host.models.providers()) {
+        for (const model of await host.models.list(provider.id)) {
+          rows.push({ provider: provider.id, model: model.id, name: model.name })
         }
       }
       return rows
@@ -339,6 +352,7 @@ export function apply(ctx, rawConfig, testBackend) {
     deleteRole,
     bindRole,
     applyRolePolicy,
+    applyRoleSkills,
     roleOf,
     /**
      * Drain: keep pumping until no pump is in flight and writes are flushed.
@@ -468,7 +482,7 @@ export function apply(ctx, rawConfig, testBackend) {
         // Default: the host's own `baton` storage domain holds machine-local state
         // (bus log, cursors, bots, settings). Project business data lives in
         // `<project>/.baton/` and is protected by its own project owner lock.
-        runtime.store = await openStore(ctx.storageDomain)
+        runtime.store = await openStore(host.storage)
         runtime.domainOwner = { verify: () => true, release: () => {} }
       } else {
         const checkImportIntent = () => {
@@ -511,24 +525,27 @@ export function apply(ctx, rawConfig, testBackend) {
       restartSweep()
       // A bound session must get its tool policy as soon as it exists: hosts
       // restart drop restrictions, and a session may be woken by anything.
-      ctx.on('agent/disposed', (payload) => {
-        const agent = payload?.agent
+      host.agentRuntime.onDisposed((agent) => {
         if (runtime.ownedAgents.get(agent?.id) === agent) runtime.ownedAgents.delete(agent.id)
         if (runtime.roleApplies.get(agent?.id)?.agent === agent) runtime.roleApplies.delete(agent.id)
         retirement.untrack(agent?.id)
       })
-      ctx.on('agent/created', (payload) => {
-        const sessionId = payload?.agent?.id
+      host.agentRuntime.onCreated((agent) => {
+        const sessionId = agent?.id
         if (typeof sessionId !== 'string') return
         try {
           applyRolePolicy(sessionId)
         } catch (error) {
           trace(`role hook failed ${String(error?.message ?? error)}`)
         }
+        // Skill hides are async (discovery reads providers); the wake path
+        // awaits this again before the model step, so this only shortens the
+        // window for sessions opened and woken by something outside Baton.
+        void applyRoleSkills(sessionId)
       })
       setupIngress()
       trace('boot:ingress')
-      runtime.status.tools = registerTools(ctx, api)
+      runtime.status.tools = registerTools(host.toolPolicy, api)
       trace('boot:tools')
       await mountService()
       if (runtime.disposed) return
@@ -544,11 +561,11 @@ export function apply(ctx, rawConfig, testBackend) {
       trace(`boot:ready ${JSON.stringify(runtime.status)}`)
     } catch (error) {
       runtime.status.bootError = String(error?.message ?? error)
-      ctx.logger?.error?.(`workbench: cannot open its store: ${runtime.status.bootError}`)
+      host.logger.error(`workbench: cannot open its store: ${runtime.status.bootError}`)
       stop()
       try { await finish() } catch (cleanupError) {
         runtime.status.cleanupError = String(cleanupError?.message ?? cleanupError)
-        ctx.logger?.error?.(`workbench: cleanup failed: ${runtime.status.cleanupError}`)
+        host.logger.error(`workbench: cleanup failed: ${runtime.status.cleanupError}`)
       }
     }
   })

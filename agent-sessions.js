@@ -11,7 +11,7 @@ import { sessionModelKey } from './auto-review.js'
 
 /**
  * @param {object} deps
- * @param {object} deps.ctx plugin context (`agents`, `get`).
+ * @param {object} deps.agentRuntime host agent port (get/resume/create/selectPreset/defaultModel).
  * @param {object} deps.runtime plugin runtime (`ownedAgents`, `store`, `status`).
  * @param {object} deps.config normalized plugin config.
  * @param {(message: string) => void} deps.trace debug trace sink.
@@ -19,7 +19,7 @@ import { sessionModelKey } from './auto-review.js'
  * @param {(issue: object, key: string) => unknown} deps.knob one setting for one requirement.
  * @param {{attach: Function, detach: Function}} deps.workspaceSync Workspace membership sync.
  */
-export function createAgentSessions({ ctx, runtime, config, trace, retirement, knob, workspaceSync }) {
+export function createAgentSessions({ agentRuntime, runtime, config, trace, retirement, knob, workspaceSync }) {
 /**
  * Live session if possible, otherwise resume the persisted one.
  *
@@ -30,28 +30,14 @@ export function createAgentSessions({ ctx, runtime, config, trace, retirement, k
  * a slot nobody was working on.
  */
 async function reuseAgent(sessionId) {
-  const live = ctx.agents.get(sessionId)
+  const live = agentRuntime.get(sessionId)
   if (live !== undefined) return live
   const owned = runtime.ownedAgents.get(sessionId)
   if (owned !== undefined) return owned
-  const presets = ctx.get('agentPresets')
-  const query = ctx.get('sessionQuery')
-  if (typeof presets?.mount !== 'function' || typeof query?.readSession !== 'function') {
-    throw new Error(`cannot resume ${sessionId}: agentPresets.mount or sessionQuery unavailable`)
-  }
-  const { session, events } = await query.readSession(sessionId)
-  if (session?.id !== sessionId) throw new Error(`cannot resume ${sessionId}: session not found`)
-  let preset = session.agentPreset
-  for (const event of events) if (event.type === 'agent-preset/selected') preset = event.data.agentPreset
-  if (typeof preset !== 'string' || preset === '') throw new Error(`cannot resume ${sessionId}: recorded preset missing`)
   let lastError
   for (let attempt = 0; attempt < config.factoryRetry.attempts; attempt += 1) {
     try {
-      const handle = await ctx.agents.resume({
-        resumeSessionId: sessionId,
-        agentOptions: agentOptionsFor(sessionId),
-        setup: async agentCtx => { await presets.mount(agentCtx, preset) },
-      })
+      const handle = await agentRuntime.resume({ sessionId, agentOptions: agentOptionsFor(sessionId) })
       runtime.ownedAgents.set(sessionId, handle.agent)
       retirement.track(sessionId, handle)
       return handle.agent
@@ -73,7 +59,7 @@ async function reuseAgent(sessionId) {
  * its own model (the auto-review session) carries a pin in `meta` that wins.
  */
 function agentOptionsFor(sessionId) {
-  const selection = ctx.get('agentDefaultModel')?.currentSelection?.()
+  const selection = agentRuntime.defaultModel()
   const fromHarness = selection === undefined ? {} : { provider: selection.provider, model: selection.model, reasoningEffort: selection.reasoningEffort ?? undefined }
   const pinned = typeof sessionId === 'string' ? runtime.store?.get('meta', sessionModelKey(sessionId))?.value : undefined
   const pin = typeof pinned?.provider === 'string' && typeof pinned?.model === 'string' ? { provider: pinned.provider, model: pinned.model, reasoningEffort: undefined } : {}
@@ -100,7 +86,7 @@ async function createAgent(preset, issueId, sessionId = `session-wb-${randomUUID
     try {
       const agentOptions = agentOptionsFor(sessionId)
       if (agentOptions === undefined) throw new Error('no provider/model: set agentDefaultModel or config.agentDefaults')
-      const handle = await ctx.agents.create({
+      const handle = await agentRuntime.create({
         sessionId,
         meta: { cwd, ...(typeof agentPreset === 'string' && agentPreset !== '' ? { agentPreset } : {}) },
         agentOptions,
@@ -184,9 +170,7 @@ async function mountPreset(agent, agentPreset, issueId) {
   const label = `${agentPreset}@${agent.id}${issueId === undefined ? '' : ` (${issueId})`}`
   try {
     if (typeof agentPreset !== 'string' || agentPreset === '') throw new Error('cannot create session: preset missing')
-    const presets = ctx.get('agentPresets')
-    if (presets === undefined || typeof presets.select !== 'function') throw new Error('cannot create session: agentPresets.select unavailable')
-    await presets.select(agent, agentPreset)
+    await agentRuntime.selectPreset(agent, agentPreset)
     // A stale failure must not stay on the panel after a later success.
     runtime.status.lastPresetError = undefined
     trace(`preset ${agentPreset} -> ${agent.id}`)

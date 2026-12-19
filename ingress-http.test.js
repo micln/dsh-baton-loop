@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { Readable } from 'node:stream'
 import test from 'node:test'
 import { createIngressHttp, MAX_INGRESS_BODY_BYTES } from './ingress-http.js'
+import { createDshHost } from './host-dsh.js'
 
 /** Minimal host fixture: anonymous generic route and a recording emit. */
 function harness() {
@@ -13,8 +14,9 @@ function harness() {
   }
   const runtime = { status: {} }
   const emitted = []
+  const host = createDshHost(ctx)
   const { setupIngress } = createIngressHttp({
-    ctx,
+    http: host.http,
     runtime,
     config: { ingress: { generic: {} } },
     trace: () => {},

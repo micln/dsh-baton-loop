@@ -14,13 +14,13 @@ import { readProjectSettings } from './settings.js'
 
 /**
  * @param {object} deps
- * @param {object} deps.ctx plugin context (`get('workspaceRegistry')`).
+ * @param {object} deps.workspaces host workspace port (current).
  * @param {object} deps.runtime plugin runtime (`store`, `projects`, `projectOwners`, `projectSettings`, `status`, `domainOwner`).
  * @param {object} deps.config normalized plugin config.
  * @param {(message: string) => void} deps.trace debug trace sink.
  * @param {() => (object|undefined)} deps.currentRegistry the live workspace registry, if any.
  */
-export function createProjects({ ctx, runtime, config, trace, currentRegistry }) {
+export function createProjects({ workspaces, runtime, config, trace, currentRegistry }) {
 /**
  * Which project a directory belongs to. DSH workspaces are the project unit,
  * so an issue created in `<workspace>/…` belongs to that workspace; a
@@ -30,7 +30,7 @@ export function createProjects({ ctx, runtime, config, trace, currentRegistry })
  * issue must still be creatable there.
  */
 function describeWorkspaceById(id) {
-  const registry = ctx.get('workspaceRegistry')
+  const registry = workspaces.current()
   const owned = registry === undefined ? undefined : registry.list().find(workspace => workspace.id === id)
   if (owned === undefined) return { workspaceId: id, workspaceTitle: null, workspacePath: null }
   return { workspaceId: owned.id, workspaceTitle: owned.title, workspacePath: owned.path }
@@ -39,7 +39,7 @@ function describeWorkspaceById(id) {
 function describeWorkspace(cwd) {
   if (typeof cwd !== 'string' || cwd === '') return { workspaceId: null, workspaceTitle: null, workspacePath: null }
   const fallback = { workspaceId: null, workspaceTitle: basename(cwd), workspacePath: cwd }
-  const registry = ctx.get('workspaceRegistry')
+  const registry = workspaces.current()
   if (registry === undefined) return fallback
   try {
     // Deepest owner wins: a workspace inside another workspace's directory

@@ -22,7 +22,7 @@ import {
 
 /**
  * @param {object} deps
- * @param {object} deps.ctx plugin context (`get('agentPresets')`).
+ * @param {object} deps.agentRuntime host agent port (presets).
  * @param {object} deps.runtime plugin runtime.
  * @param {object} deps.config live plugin config (mutated by `applyGlobalSettings`).
  * @param {(message: string) => void} deps.trace debug trace sink.
@@ -36,7 +36,7 @@ import {
  * @param {() => Array<object>} deps.listRoles every role.
  * @param {() => {items: Array<object>}} deps.workspaceOptions every selectable workspace.
  */
-export function createSettingsApi({ ctx, runtime, config, trace, schedulePump, pumpNow, refreshProjects, refreshProjectSettings, settingsWorkspace, projectDirectoryExists, prepareProjectWrite, listRoles, workspaceOptions }) {
+export function createSettingsApi({ agentRuntime, runtime, config, trace, schedulePump, pumpNow, refreshProjects, refreshProjectSettings, settingsWorkspace, projectDirectoryExists, prepareProjectWrite, listRoles, workspaceOptions }) {
 /** Meta key holding the global settings layer (per-record keys allow no colon). */
 const GLOBAL_SETTINGS_KEY = 'settingsGlobal'
 
@@ -94,21 +94,16 @@ function applyGlobalSettings(values) {
   restartSweep()
 }
 
-/** Preset roster for the settings select; the service is optional. */
+/** Preset roster for the settings select; the port returns null when unavailable. */
 async function presetOptions() {
-  const presets = ctx.get('agentPresets')
-  if (presets === undefined || typeof presets.list !== 'function') return []
-  try {
-    return (await presets.list()).map(preset => ({
-      id: preset.id,
-      name: preset.name ?? preset.id,
-      description: preset.description ?? '',
-      broken: preset.broken ?? null,
-    }))
-  } catch (error) {
-    trace(`settings presets failed: ${error instanceof Error ? error.message : String(error)}`)
-    return []
-  }
+  const presets = await agentRuntime.presets()
+  if (!Array.isArray(presets)) return []
+  return presets.map(preset => ({
+    id: preset.id,
+    name: preset.name ?? preset.id,
+    description: preset.description ?? '',
+    broken: preset.broken ?? null,
+  }))
 }
 
   const methods = {

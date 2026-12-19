@@ -106,21 +106,10 @@ export function reviewBrief(issue, submitted, { humanFinal }) {
   return text.length > MAX_BRIEF ? `${text.slice(0, MAX_BRIEF)}\n…（已截断，完整内容用 wb_issue_get 查看）` : text
 }
 
-/** Last model selection recorded in a session log (`model/selection` or a request header). */
-function modelFromEvents(events) {
-  for (let index = events.length - 1; index >= 0; index -= 1) {
-    const item = events[index]
-    const data = item?.type === 'model/selection' ? item.data
-      : item?.type === 'request/header' ? item.data?.header?.config
-        : undefined
-    if (typeof data?.provider === 'string' && typeof data?.model === 'string') return { provider: data.provider, model: data.model }
-  }
-  return null
-}
-
 /**
  * @param {object} deps
- * @param {object} deps.ctx plugin context (`agents.get`, optional `llm` / `sessionQuery`).
+ * @param {object} deps.agentRuntime host agent port (get, sessionModel).
+ * @param {object} deps.models host model catalog port (available/providers/list).
  * @param {object} deps.runtime plugin runtime (`store`, `ownedAgents`, `status`).
  * @param {(message: string) => void} deps.trace debug sink.
  * @param {(input: object) => Promise<object>} deps.emit append one event.
@@ -129,27 +118,23 @@ function modelFromEvents(events) {
  * @param {(sessionId: string, roleId: (string|null)) => unknown} deps.bindRole bind a bot to a session.
  * @param {() => (object|undefined)} deps.agentOptionsFor the model a new session gets without a pin.
  */
-export function createAutoReview({ ctx, runtime, trace, emit, knob, getRole, bindRole, agentOptionsFor }) {
+export function createAutoReview({ agentRuntime, models, runtime, trace, emit, knob, getRole, bindRole, agentOptionsFor }) {
   /**
    * Effective model of an existing session: the live agent's next-step choice,
    * else the last selection recorded in its log, else its creation options.
    * `null` when none of these is readable.
    */
   async function sessionModel(sessionId) {
-    const agent = ctx.agents.get(sessionId) ?? runtime.ownedAgents.get(sessionId)
+    const agent = agentRuntime.get(sessionId) ?? runtime.ownedAgents.get(sessionId)
     try {
-      const live = agent?.model?.current?.()
-      if (typeof live?.provider === 'string' && typeof live?.model === 'string') return { provider: live.provider, model: live.model }
+      const live = agent?.model?.()
+      if (live !== null && live !== undefined) return live
     } catch (error) { trace(`review:model live ${sessionId}: ${error?.message ?? error}`) }
-    const query = ctx.get('sessionQuery')
-    if (typeof query?.readSession === 'function') {
-      try {
-        const recorded = modelFromEvents((await query.readSession(sessionId))?.events ?? [])
-        if (recorded !== null) return recorded
-      } catch (error) { trace(`review:model log ${sessionId}: ${error?.message ?? error}`) }
-    }
-    const options = agent?.options
-    return typeof options?.provider === 'string' && typeof options?.model === 'string' ? { provider: options.provider, model: options.model } : null
+    try {
+      const recorded = await agentRuntime.sessionModel(sessionId)
+      if (recorded !== null) return recorded
+    } catch (error) { trace(`review:model log ${sessionId}: ${error?.message ?? error}`) }
+    return agent?.creationModel?.() ?? null
   }
 
   /**
@@ -163,17 +148,16 @@ export function createAutoReview({ ctx, runtime, trace, emit, knob, getRole, bin
     const base = agentOptionsFor()
     const fallback = base?.provider && base?.model ? { provider: base.provider, model: base.model } : null
     if (typeof role.model !== 'string' || role.model === '') return { selection: fallback, pinned: false }
-    const llm = ctx.get('llm')
-    if (typeof llm?.listProviders !== 'function' || typeof llm?.listModels !== 'function') {
+    if (!models.available()) {
       return { selection: null, pinned: false, error: `bot model ${role.model}: llm service unavailable` }
     }
-    const providers = [...llm.listProviders()].sort((a, b) => (a.id === fallback?.provider ? -1 : 0) - (b.id === fallback?.provider ? -1 : 0))
+    const providers = models.providers().sort((a, b) => (a.id === fallback?.provider ? -1 : 0) - (b.id === fallback?.provider ? -1 : 0))
     const slash = role.model.indexOf('/')
     for (const provider of providers) {
       try {
-        const models = await llm.listModels(provider.id)
-        if (models.some(model => model.id === role.model)) return { selection: { provider: provider.id, model: role.model }, pinned: true }
-        if (slash > 0 && provider.id === role.model.slice(0, slash) && models.some(model => model.id === role.model.slice(slash + 1))) {
+        const offered = await models.list(provider.id)
+        if (offered.some(model => model.id === role.model)) return { selection: { provider: provider.id, model: role.model }, pinned: true }
+        if (slash > 0 && provider.id === role.model.slice(0, slash) && offered.some(model => model.id === role.model.slice(slash + 1))) {
           return { selection: { provider: provider.id, model: role.model.slice(slash + 1) }, pinned: true }
         }
       } catch (error) { trace(`review:models ${provider.id}: ${error?.message ?? error}`) }

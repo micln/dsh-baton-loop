@@ -65,3 +65,71 @@
 - **`wb_issue_create({assignee})` 自动指派。** trim 后非空的 assignee 才写入 `issue.created.payload.assignee`，并在其后追加 `issue.assigned`（`commandKey` dedupe），需求离开 pool 进入队列并按 assignee 唤醒（preset/role 名均可）；trim 后空白/缺省不写入 assignee 字段，保持旧 pool 行为。
 - **启动失败回滚与 quarantine 保守保留。** `startIssue` 在 `createAgent` 成功后若 role bind / `applyRolePolicy` / 项目可用性 / `issue.started` emit 失败，回滚新建会话（`dispose` + `ownedAgents`/`roleApplies`/role meta/Workspace/retirement 清理；`discardAgent` 由 `agent-sessions.js` 导出并经 `index.js` 显式注入 `createQueue` 依赖，不再挂到共享 runtime，只处理本插件仍持有的 handle，`retirement.handle()`/`untrack()` 同步清理 requests），之后仍走退避/`startRetryLimit`/自动 block。`emit-event.js` 在项目写入歧义失败上带稳定 `code: 'project_write_ambiguous'`（`queue.js` 的 `projectWriteAmbiguous` 优先看 code，保留旧消息 `project write failed at … earlier files may have committed` 前缀 fallback）：命中时保留会话、记录 `gaveUp`「需人工检查」，不自动重试以免再建第二个会话；人工修复项目后 pump 把它 blocked。**未覆盖 `wake.js` fresh 路径的同类失败**，别声称全覆盖。
 - **测试与验证边界。** `wake-concurrency.test.js`（4 个）钉死 settle 重叠、窗口上限与 dispose 槽位等待 1s 内退出；`plugin-start-rollback.test.js`（5 个）钉死回滚、quarantine、稳定 code 与 emit-event code/cause；`wake-budget`（4 种外部 source 伪造 human 被拦、本地人类仍豁免）、`store-json`（`peek` 不深拷贝）、`bus`（`validatedLogIndexEntries` 外部删行/改 seq 重建）、`queries-events`（预热索引后外部删最新 log 行 total 立即正确）等更新；集成分支 `c76ac65` 实测 760 tests / 753 pass / 7 skipped / 0 fail、`node --test size-limit.test.js` 通过、`npm pack --dry-run` 57 files。真实宿主冒烟（`client module /plugins/events` 404 已知失败）、真实 LLM/webhook、重启后乱序重放、`strictStoragePath` 未验证；source 是事件字段而非认证，受信本地 source 自身仍可被伪造；retention 仍未做。
+
+## 2026-12-19 按机器人 MCP/skills 与工具目录修复
+
+- **DSH 0.3 的 `ctx.tools` 没有 `definitions()`/`schemas()`。** 只能用 `getAll(scope)`；机器人工具目录还必须带 wake preset 的 scope（`agentPresets.acquireScope(wakePreset).key`）读 `getAll(key)`，否则只拿到全局部分（实测 23 个），缺 `bash`/`edit`/`apply_patch` 等预设工具（0.3 把本地工具挂在 preset scope）。验证：真实宿主 0.3.0-rc.4 冒烟从「空白」变为 54 个工具（含 `bash`）。
+- **`applyRolePolicy` 保持同步；skills 应用是异步且按会话串行。** `applyRoleSkills(sessionId)` 每次 wake 前 await（`wake.js`/`liveness.js`/`queue.js`），`bindRole`/`saveRole`/`deleteRole`/`agent/created` 只做后台 kick；失败返回 `'failed'`、写 `status.lastRoleError`，且后台 kick 的 Promise 必须永不拒绝（未捕获拒绝会杀宿主进程）。`agent/disposed` 只删除 `roleApplies` 记录（scope 销毁自动清理技能遮蔽），解除绑定/改机器人要在同一条记录上 dispose `skillDisposers`。
+- **按机器人隐藏 skills 用同作用域同名遮蔽，不是改技能文件。** `agent.ctx.get('skills').register({name, description, content:'', invocation:{modelInvocable:false,userInvocable:false}})` 进 agent 层；宿主按「同名就近覆盖」让目录/`skill` 工具/`/skill` 一起失效。注册前先用 `skills.list({cwd, scope: agent})` 枚举该会话可见技能；`skills` 服务不存在而白名单非空时必须 fail-closed。disposer 要边注册边存进记录，注册中途抛错时下次能清掉已注册的。
+- **MCP 白名单只收窄全局工具。** `tools.restrict` 的 deny 只影响继承/全局工具，scoped（`dsh-mcp-autoload` 的 `agent.ctx.plugin(McpClient,...)`）不受影响；别宣称全量控制。服务器名解析优先匹配最长的已知服务器名（服务器名可以含单下划线，`__` 边界有歧义）。`restrict` 同时接受 allow 与 deny（宿主对两者取交集）：`role.allow` 非空时把当前 MCP 选择放行的 MCP 工具显式并入 `filter.allow`（`[...toolOnly(role.allow), ...allowedMcp]`），否则把未放行的 MCP 工具并入 `filter.deny`；`role.allow` 非空但剔除 MCP 名后为空时保留 `allow: []`，不要删掉 allow 变成无限制。
+- **RPC 加参数要保留旧宿主降级。** `botSave`/`roleSave` 从 8 参数变 10 参数（末尾 `mcp`,`skills` 为 JSON 数组字符串，`''`=全部）。client 捕获 `arguments-invalid` 且含新名字：只在与 `originalAccess` 相同（用户没改）时用 8 参数重试，否则显示 `roleAccessNeedsRestart`。`mcpServers`/`skills` 是新 Remote 方法，热更新旧宿主没有它们时 `refresh()` 要按 `typeof remote[method] === 'function'` 降级。
+- **测试用技能登记表是分层遮蔽的模拟。** `bot-access.test.js` 的 `fakeSkillsCatalog` 按 `scope`（agent 对象）合并；插件读出 `skills.list` 拿名称，客户端/宿主真实行为（目录过滤、工具拒绝）在真实宿主没有端到端验证。真实宿主验证只覆盖 `tools()`/`skills()`/`mcpServers()`/`botSave` 往返，不覆盖模型实际加载 skills 与 MCP 拒绝。
+
+## 2026-12-19 跟进：MCP 优先于工具策略、工具列表分组、skills cwd 兜底
+
+- **MCP 工具只由 `role.mcp` 管，工具策略不碰 `mcp__*`。** 前端 `policyTools()` 把 `mcp__*` 从工具网格目录里过滤掉（`refresh()` 存进 `state.tools` 的就是过滤后的列表），`isMcpTool()` 只看 `mcp__` 前缀（`list_mcp_resources` 等 MCP 资源工具不是按服务器管理的 MCP 工具，仍留在工具网格的「MCP 资源」组）。后端 `applyRolePolicy` 用 `hostToolNames(ctx)`（全局视图里的 `mcp__*`）按 `role.mcp` 计算 `allowedMcp`：`role.allow` 非空 → `filter.allow = [...toolOnly(role.allow), ...allowedMcp]`；否则 `filter.deny = [...toolOnly(role.deny), ...blocked]`。旧 allow/deny 里的 `mcp__*` 名被忽略（`saveRole` 仍接受它们，但下次在界面改工具勾选时 `rolePolicyForSave`/`deniedTools` 不再把 MCP 名当 unknown 保留）。
+- **`role.allow` 非空但 `toolOnly(role.allow)` 为空时要保留 `allow: []`**（live 0.3 的 `restrict` 接受空 allow，含义是继承工具全不放行）；别因为 `allow.length === 0` 就把 filter 当空丢掉——那会从「全禁」变成「不限制」。反之 `role.allow === []` 在模型里本来就表示「没有 allow 模式」。
+- **live 0.3 `tools.restrict` 只校验 `allow` 名必须属于继承（restrictable）集合**，`deny` 接受任意名（0.2.2 旧源码两者都校验，别拿旧源码推断 0.3）。`allowedMcp` 来自全局 `getAll()`，属于继承名，安全。
+- **`api.skills()` 的 cwd 必须有兜底。** `config.cwd` 默认 `undefined`（profile 不写 cwd 时），`runtime.projects` 在启动、项目未加载前是空的；只把这两者放进 cwds 会导致 `for (const cwd of cwds)` 一次都不执行、返回 `[]`——**不抛错，所以任何地方都没有报错**。现在 `config.cwd` 缺失时回退 `process.cwd()`（真实 web profile 的隔离回放：0 → 58 个 skills）。空数组不能当「宿主没有技能」的唯一解释而吞掉。
+- **工具列表分组是纯客户端行为。** `core.toolGroups()` 用 `TOOL_GROUP_RULES`（`wb_`、`team_task_`、`schedule_`、`job_` 前缀，其余按整名匹配）分到 7 个内置组 + `toolsGroupOther`；组标题是 `字典键 · 数量`，`core.RoleBody` 可由构图 React stub 直接调用（`tool-groups.test.js`）。新宿主加了未知工具会落「其他」而不是消失；别把品类写进宿主 RPC（`remote.tools()` 仍返回全量名字）。
+- **client.js 行数预算再次上调到 6128**（同一次负责人改动、最终行数，LEGACY 注释已写），没有买余量；`client.styles.js` 增加 `.wb-tool-group` / `.wb-tool-group-title` / `.wb-tool-checks`（组内取消 260px 内滚动，避免多个小滚动框）。
+
+## 2026-12-19 再跟进：卡片顺序、整组勾选、自定义工具按名家族归类
+
+- **`RoleBody` 的卡片顺序是 MCP → 工具 → Skills**（由 JSX 里 `accessCard({field:'mcp'...})` 放在工具卡之前保证，`tool-groups.test.js` 检查 `wb-card-title` 顺序）。改顺序时别只挪 MCP，Skills 也要留在工具后面。
+- **组级按钮是 `toggleToolGroup(group)`**：整组全勾 → 整组取消，否则整组勾上；用 `changeTools(names.filter(...))` 走同一条保存路径（会设置 `toolsChanged`/`toolCatalog`），不要直接改 `draft.allow` 绕过 `rolePolicyForSave` 的并发/allow 边界。按钮文案复用 `roleToolsAll` / `roleToolsClear`。
+- **宿主 ToolDefinition 没有分类元数据**（实测字段：`name/description/parameters/output/execute/...`，无 category/tags/source），所以 `toolGroups()` 只能按名字：内置 `TOOL_GROUP_RULES` 固定映射（`wb_`、`team_task_`、`schedule_`、`job_` 是前缀匹配，其余整名）→ 未知工具按「第一个 `_` 前的名称家族」自动成组，**同前缀至少 2 个才成组**，单个留「其他」；内置规则优先（例如 `job_custom` 仍归「后台任务」）。家族组的 `label` 是字面前缀（去掉 `_`），渲染用 `group.label ?? t(group.id)`，不要再 `t()` 它。别声称按语义/描述分类或能自动看懂任意工具用途。
+
+## 2026-12-19 三跟进：Skills 在工具前、机器人保存条吸底
+
+- **机器人表单最终顺序：基本信息 / 工作容量 → MCP 服务器 → Skills → 工具策略**。用户偏好 Skills 放工具前（大部分工具不必禁用）；`tool-groups.test.js` 钉住 `roleMcp < roleSkills < roleTools`。`roleToolsMcpNote` 说的「上面的 MCP 服务器」仍成立。
+- **`.wb-role-actions` 的 sticky 必须 `bottom:-20px`**：滚动容器 `.wb-role` 同时是 `.wb-detail-body`（`overflow:auto;padding:14px 20px 20px`）。实测 `bottom:0` 时 `scroller.bottom - bar.bottom = 20`（缝隙露出滚过的内容）；`bottom:-20px` 时 gap=0，`scrollTop=0` 与滚动中保存条都贴底可见。`margin:8px -20px -20px` 让条横跨整个内容区并在滚到底时贴底。背景用 `var(--dsw-alias-bg-base,${SURFACE})`（`SURFACE` 自身是 `var(--dsw-alias-bg-base, transparent)`，浅色实测计算值为不透明白色），别改成 transparent。深色主题未实测。
+
+## 2026-12-19 架构边界（ARCH-1…14，全文见 `docs/ARCHITECTURE.md`）
+
+**端口化之后，上文里直接写 `ctx.*` / `agent.*` / 宿主服务名的条目，指的是 `host-dsh.js` 适配器里的等价实现；内核不再直接碰它们。** `agent.followup` 现在是端口句柄 `handle.followup({id,text})`（adapter 转成宿主收件箱消息）；`tools.restrict` 是 `handle.restrictTools(filter)`；`skills.list/register` 是 `handle.listSkills(cwd)` / `handle.hideSkill(stub)`。
+
+- **ARCH-1 内核零宿主标记。** 不在 `arch-boundary.test.js` 的 `ALLOWED` 里的运行时代码，不得出现 `ctx.`、`window.`、`__ModuleLoader__`、`@deepseek-ai/*`、`TypertRemoteService`、DSH 服务名（`agentPresets`、`workspaceRegistry`、`sessionQuery`、`sessionPersistence`、`agentTeams`、`webServer`、`mcpManager`、`workingDirectory`、`storageDomain`）和 DSH 事件名（`agent/created|disposed`）。扫描会剥注释（状态机支持模板嵌套）；注释里写这些词不受限。
+- **ARCH-2 宿主调用只能在适配器，`ALLOWED` 是棘轮。** 允许名单现在是 6 个：`host-dsh.js`、`index.js`、`service.js`、`client.js`、`client.dicts.js`、`client.styles.js`。新增宿主调用 → 加进 `host-dsh.js` 的端口方法，**不改 `ALLOWED`**；把某文件迁出后必须从 `ALLOWED` 删掉（测试要求“名单 == 真实接触面”，还要求登记文件真的仍有宿主标记）。
+- **ARCH-3 单向依赖。** 内核/纯辅助不得 import `host-dsh.js`；`host-dsh.js` 只 import `tool-catalog.js`；只有 `index.js` import `host-dsh.js`。
+- **ARCH-4 显式注入。** 工厂签名 `createXxx({ 端口/回调, … })`，参数里没有 `ctx`；模块顶层不 import 宿主、不建单例。
+- **ARCH-5 端口是能力，不是宿主服务名。** 中立数据进来（`sessionId`、`{id,text}`、`{provider,model}`），宿主对象留在 adapter；`agent` 句柄是 adapter 造的端口句柄（`status()`/`whenIdle()`/`pending()`/`followup()`/`steer()`/`restrictTools()`/`hideSkill()`/`cwd()`/`info()`/`model()`/`creationModel()`），不是 raw DSH agent。
+- **ARCH-6 可选能力显式降级。** 端口用 `undefined`/`false`/`null`/`[]` 表示不可用，内核在固定分支降级并写诊断；失败路径要么抛、要么记可读诊断，不能悄悄变空。
+- **ARCH-7 端口语义 = 文档 + 契约测试。** `docs/ARCHITECTURE.md` §2 写语义（尤其：`followup` 至少一次 + 内核用 durable intent 去重；`flush()===false` 视为未持久化；`dispose()` 只结束不删日志）；`port-contract.test.js` 对 `host-memory.js` 与 `host-dsh.js` 两个实现跑同一套断言。
+- **ARCH-8 持久化形状是对外协议。** store 表、`.baton/*.json`、事件 payload、`wire.js` 形状跨宿主稳定；改形状要 bump version/迁移/兼容读；记录里不得存宿主对象。
+- **ARCH-9 所有入口复用同一命令/查询函数。** 面板、工具、HTTP ingress、未来的 CLI 都只经 `emit`/`commands-api`/`queries`，不直接改 store，不另起业务逻辑。
+- **ARCH-10 `wire.js` 是唯一 RPC 清单。** 新增面板操作：`commands-api`/`queries` → `wire.js` 描述符 → `service.js` 薄包装 → `client.js` 镜像；`service.js` 不放业务逻辑。
+- **ARCH-11 客户端 UI 只认 `props.remote`。** React 组件不读 `ctx`/`slots`/`layout`/`uiSession`/`window.__ModuleLoader__`；这些只属于 client 接入壳（`apply` 那一段）。**未拆分之前靠评审**：client 接入壳还在 `client.js` 里，没有静态测试能把它和 UI 分开。
+- **ARCH-12 宿主版本兼容只写适配器。** `getAll → schemas → definitions`、`acquireScope`、`pendingInteractions` 这类多代兼容住 `host-dsh.js` / client 壳，内核不写 `if (host === 0.2)`。
+- **ARCH-13 不做投机抽象。** 不为“将来可能”引 DI 容器/通用事件层/第二层端口/`if (host === 'x')`。只有真实会变的 6 类：agentRuntime、toolPolicy、workspaces+sessions、models、http、storage。
+- **ARCH-14 文档跟随。** 改端口/边界/规约时同步 `docs/ARCHITECTURE.md`、本文、`AGENTS.md` 结构表与两份 README。
+- **别把“端口化”做成“搬家”。** 只把宿主调用抽进 `host-dsh.js`，不改业务算法与持久化形状；这一步的目标是「换宿主只改一个文件」，改完 `npm test` 的 780+ 用例应原样通过（只允许测试夹具改为通过端口构造）。
+
+## 2026-12-19 四跟进：机器人基本信息 / 工作容量紧凑化
+
+- **窄输入要盖过 `.wb-grid` 的 `auto-fit minmax(180px,1fr)`**：两个字段的卡片在宽编辑区里会被拉成各半屏。用 `.wb-role .wb-grid.wb-role-ident{grid-template-columns:minmax(0,200px) minmax(0,240px);justify-content:start}`（id 200 / 显示名 240）和 `.wb-role .wb-grid.wb-role-capacity{grid-template-columns:minmax(0,100px) minmax(0,260px)}`（并发 100 / 模型 260）。选择器要带 `.wb-grid` 且优先级高于 `.wb-grid`（样式表里 `.wb-grid` 定义在这段规则之后）；窄容器下 `minmax(0, …)` 会自行收缩，不溢出。
+- **卡片/字段间距收紧**：`.wb-role .wb-card{padding:10px 12px;margin:8px 0}`、`.wb-card-title` 下边距 4px、卡片内 `p` 下边距 6px、`.wb-field` `margin-bottom:6px;gap:4px`、输入/下拉/textarea `padding:5px 8px`。这只影响机器人编辑器，其他面板的 `.wb-card` 不变。
+- **头像从单独一块变成一行**：字段改 `wb-avatar-row`（`flex-direction:row;align-items:center;flex-wrap:wrap;gap:6px 10px`），`.wb-avatar-edit{margin-bottom:0}`、hint `flex:1 1 200px`；标签、头像、更换头像、提示都在同一行（窄了自动换行）。
+- **提示词默认高度**：`field()` 的 textarea `rows` 5 → 3（实测 72px 高，仍可 `resize:vertical` 拉大；不要移除 resize 或把 rows 改回 5）。
+- **实测**（1512px 窗口、编辑区约 840px 宽）：id 输入 200px、显示名 240px（改动前各约 400px）；并发 100px、模型 260px；基本信息卡 294px 高、工作容量卡 218px 高；提示词 textarea rows=3 / 72px。改动只涉及 `client.js`（类名、rows）与 `client.styles.js`，`client.js` 行数仍 6166。
+
+## 2026-12-19 五跟进：机器人编辑器重设计（取代四跟进的挤压式紧凑）
+
+- 用户对四跟进（把 200/240px 输入、头像/提示挤一行、全字段 padding 5px 8px）不满：要现代设计而不是扭在一起。四跟进的所有 `.wb-role-ident` / `.wb-role-capacity`（100/260）/`.wb-avatar-row`/`.wb-role .wb-field{padding:5px 8px}` 规则已从 `client.styles.js` 删除；`field()` helper 与 `wb-role-ident`/`wb-avatar-row` 类名也从 `client.js` 移除。别把它们加回来。
+- **空间与层次**：卡片 18px 20px 内边距 / 14px 圆角 / 1px BORDER / RAISED 背景、卡片间距 14px（`.wb-role{gap:14px}` 覆盖旧 2px）；正文 `var(--wb-ui)` (13px)、说明 `var(--wb-meta)` (12px)；`typography.test.js` 只允许字面量 10/12/14/16/18/19px，所以 **不要在 CSS 写 `font-size:13px`**，用 `var(--wb-ui)`。
+- **基本信息 profile hero**：`.wb-role-hero` 横向（头像列 84px：52px 头像 inline style + 徽标 + 文本按钮「更换头像」；右侧 `.wb-role-hero-fields` 竖排 显示名（360px）→ id（230px），`.wb-role-hero-fields .wb-field{margin-bottom:0}`）。`roleAvatarHint` 独占一行在 hero 下（`.wb-role .wb-card .wb-role-avatar-hint`，特异性要盖过 `.wb-role .wb-card p`）。提示词 `rows:4`、min-height 96px、可 resize。**别再把头像/提示与输入排成一行**。
+- **工作容量**：两列固定上限 `minmax(200px,260px) minmax(220px,340px)`、列间 24px；每列 `.wb-role-cap` = field + 自己的 `.wb-hint`（`roleLoadHint` 在并发下、`roleModelHint` 在模型下）；`.wb-role-divider` 后才是正在进行的需求。测试断言 `.wb-role-cap` 两个的 hint 文本顺序 `[roleLoadHint], [roleModelHint]`。
+- **资源卡片标题行**：`accessCard` 与工具卡都是 `.wb-role-sec-head`（左 `.wb-role-sec-title`：`wb-card-title` + `.wb-role-count` pill；右 `.wb-role-toolbar` 批量按钮）。标题文本不再带 `· N`（数量进 pill），`tool-groups.test.js` 的 `roleTools` 顺序断言用 `wb-card-title` 精确文本（`roleBasics/roleCapacity/roleMcp/roleSkills/roleTools`）。角色内的 `wb-role-toolbar`/组按钮是胶囊（999px）、字体 `--wb-meta`。
+- **勾选项**：`.wb-role .wb-checks` 10px padding / 12px 圆角 / max-height 280px；`.wb-role .wb-tool-checks` 仍取消内部滚动（两条选择器同特异性，tool-checks 必须写在 `.wb-role .wb-checks` 之后）；`.wb-role .wb-checks .wb-check` 5px 8px / 圆角 8px / `var(--wb-ui)`，hover HOVER，`[data-on=true]` 字重 500；checkbox `accent-color:ACCENT`、输入 `caret-color:ACCENT`。
+- **输入 focus**：`.wb-role .wb-field input:focus` 用 `outline:none;border-color:ACCENT;box-shadow:0 0 0 3px rgba(88,166,255,.18)`（特异性 0,3,1 盖过 base `.wb-field input:focus` 的 2px outline）。`.wb-role .wb-error` 是淡红提示条；`.wb-role .wb-role-actions` 保持 sticky `bottom:-20px`（前面三跟进的坑），新规则覆盖 margin/padding/阴影但别改 bottom。
+- **实测**（隔离 DSH_HOME fresh smoke host + ego-browser，编辑区约 840px）：卡片 padding 18px 20px / radius 14px；hero display flex gap 20px；头像 54px（52+边框）；显示名输入 360×40、id 230×40；并发 260×38、模型 340×35；提示词 815×110、rows=4；MCP 标题行高 28px、数量 pill 背景 rgba(38,49,72,.06)、圆角 999px；sticky 条 gap=0；正文/说明实际字号 13px/12px。截图 `.build/ui-redesign-top.png`、`ui-redesign-mcp.png`、`ui-redesign-tools.png`、`ui-redesign-final.png`（gitignored）。

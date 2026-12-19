@@ -133,7 +133,8 @@ function eventRow(entry, decision, roleOf) {
 
 /**
  * @param {object} deps
- * @param {object} deps.ctx plugin context (`get('agentTeams')`, `agents`).
+ * @param {object} deps.agentRuntime host agent port (list/get).
+ * @param {object} deps.teams host agent-teams port (optional).
  * @param {object} deps.runtime plugin runtime.
  * @param {() => void} deps.refreshProjects re-read project snapshots.
  * @param {() => (Array<object>|undefined)} deps.listRegistryWorkspaces registered workspaces, if any.
@@ -142,7 +143,7 @@ function eventRow(entry, decision, roleOf) {
  * @param {(issueId: string) => (object|null)} [deps.startStatus] failed-start state for one requirement.
  * @param {(workspace: string) => (Array|null)} [deps.stagesForWorkspace] a project's stage definitions (stages.js).
  */
-export function createQueries({ ctx, runtime, refreshProjects, listRegistryWorkspaces, describeWorkspace, roleOf, startStatus, stagesForWorkspace }) {
+export function createQueries({ agentRuntime, teams, runtime, refreshProjects, listRegistryWorkspaces, describeWorkspace, roleOf, startStatus, stagesForWorkspace }) {
   const methods = {
     listIssues({ state, label, limit, workspace } = {}) {
       refreshProjects()
@@ -281,10 +282,9 @@ export function createQueries({ ctx, runtime, refreshProjects, listRegistryWorks
     },
     /** Live agents (one per running session), with the project and team each belongs to. */
     agents() {
-      const teams = ctx.get('agentTeams')
-      return ctx.agents.list().map(agent => {
-        const header = agent.session?.header ?? {}
-        const project = describeWorkspace(header.cwd)
+      return agentRuntime.list().map(agent => {
+        const info = agent.info()
+        const project = describeWorkspace(info.cwd)
         let team
         try {
           team = teams === undefined ? undefined : teams.isEnabled(agent)
@@ -293,9 +293,9 @@ export function createQueries({ ctx, runtime, refreshProjects, listRegistryWorks
         }
         return {
           sessionId: agent.id,
-          status: agent.status ?? null,
-          preset: header.agentPreset ?? null,
-          cwd: header.cwd ?? null,
+          status: agent.status() ?? null,
+          preset: info.preset ?? null,
+          cwd: info.cwd ?? null,
           workspaceTitle: project.workspaceTitle,
           workspacePath: project.workspacePath,
           role: roleOf(agent.id),
@@ -305,21 +305,12 @@ export function createQueries({ ctx, runtime, refreshProjects, listRegistryWorks
     },
     /** Team board of one lead session; empty when the session is not live or teams are off. */
     teamTasks(sessionId) {
-      const teams = ctx.get('agentTeams')
-      const agent = ctx.agents.get(sessionId)
+      const agent = agentRuntime.get(sessionId)
       if (teams === undefined || agent === undefined) return { enabled: false, items: [] }
       try {
-        return {
-          enabled: teams.isEnabled(agent),
-          items: teams.listTasks(agent).map(task => ({
-            id: task.id,
-            subject: task.subject,
-            status: task.status,
-            owner: task.ownerName ?? task.ownerId ?? null,
-            ready: task.ready,
-            blockedBy: task.blockedBy.length,
-          })),
-        }
+        const items = teams.listTasks(agent)
+        if (items === undefined) return { enabled: false, items: [] }
+        return { enabled: teams.isEnabled(agent), items }
       } catch (error) {
         return { enabled: false, items: [], error: error?.message ?? String(error) }
       }

@@ -1,21 +1,36 @@
 /**
  * Roles (a.k.a. bots): named agent profiles — a prompt, an optional model, a tool
- * policy applied to the sessions bound to them, and a concurrency budget.
+ * policy (including which MCP servers' tools it may use) and a skill selection
+ * applied to the sessions bound to them, plus a concurrency budget.
  *
- * Extracted from index.js; behaviour is unchanged. State lives in `runtime`
- * (`store`, `roleApplies`, `ownedAgents`, `status`), so this module holds none.
+ * State lives in `runtime` (`store`, `roleApplies`, `ownedAgents`, `status`), so
+ * this module holds none.
  */
+
+import { mcpServerOfTool, isMcpToolName } from './tool-catalog.js'
+
+/** One role's MCP/skills selection as stored: an array whitelist, or null = all. */
+export function normalizeSelection(value) {
+  if (!Array.isArray(value)) return null
+  return [...new Set(value.filter(item => typeof item === 'string' && item.trim() !== '').map(item => item.trim()))].sort()
+}
+
+function normalizeRole(role) {
+  return { ...role, mcp: normalizeSelection(role.mcp), skills: normalizeSelection(role.skills) }
+}
 
 /**
  * @param {object} deps
- * @param {object} deps.ctx plugin context (`agents.get`).
+ * @param {object} deps.agentRuntime host agent port (get, session handles).
+ * @param {object} deps.toolPolicy host tool port (names, mcpServers).
  * @param {object} deps.runtime plugin runtime.
+ * @param {object} deps.config normalized plugin config (default cwd fallback).
  * @param {(message: string) => void} deps.trace debug trace sink.
  * @param {() => void} deps.schedulePump re-queue the pump after a role changes.
  * @param {number | (() => number)} deps.defaultLoad concurrency budget for a role that sets none.
  *   An accessor so a settings change applies to bots saved afterwards.
  */
-export function createRoles({ ctx, runtime, trace, schedulePump, defaultLoad }) {
+export function createRoles({ agentRuntime, toolPolicy, runtime, config, trace, schedulePump, defaultLoad }) {
   const fleetLoad = () => {
     const value = typeof defaultLoad === 'function' ? defaultLoad() : defaultLoad
     return Number.isFinite(value) && value >= 1 ? Math.floor(value) : 3
@@ -34,11 +49,12 @@ const BIND_PREFIX = 'roleOf_'
 function listRoles() {
   return runtime.store.entries('rules')
     .filter(([, row]) => row.role !== undefined)
-    .map(([, row]) => row.role)
+    .map(([, row]) => normalizeRole(row.role))
 }
 
 function getRole(id) {
-  return runtime.store.get('rules', `${ROLE_PREFIX}${id}`)?.role
+  const role = runtime.store.get('rules', `${ROLE_PREFIX}${id}`)?.role
+  return role === undefined ? undefined : normalizeRole(role)
 }
 
 /**
@@ -70,14 +86,23 @@ function saveRole(input) {
     load: Number.isFinite(input.load) && input.load >= 1 ? Math.floor(input.load) : fleetLoad(),
     allow,
     deny,
+    // Whitelists: null/absent means every MCP server / skill; an array (even an
+    // empty one) is the complete list the bot may use. Older bots have neither
+    // field and keep their previous unrestricted behaviour.
+    mcp: normalizeSelection(input.mcp),
+    skills: normalizeSelection(input.skills),
     updatedAt: Date.now(),
   }
   runtime.store.put('rules', `${ROLE_PREFIX}${id}`, { role })
   const failures = []
+  const affected = []
   for (const [sessionId] of runtime.roleApplies) {
-    if (roleOf(sessionId) === id && applyRolePolicy(sessionId) === 'failed') failures.push(sessionId)
+    if (roleOf(sessionId) !== id) continue
+    affected.push(sessionId)
+    if (applyRolePolicy(sessionId) === 'failed') failures.push(sessionId)
   }
   if (failures.length) throw new Error(`role saved but policy update failed for ${failures.join(', ')}; inspect sessions`)
+  for (const sessionId of affected) void applyRoleSkills(sessionId)
   schedulePump()
   return role
 }
@@ -135,6 +160,7 @@ function deleteRole(id) {
   }
   const failures = affected.filter(sessionId => applyRolePolicy(sessionId) === 'failed')
   if (failures.length) throw new Error(`role deleted but policy removal failed for ${failures.join(', ')}; inspect sessions`)
+  for (const sessionId of affected) void applyRoleSkills(sessionId)
   return true
 }
 
@@ -149,11 +175,13 @@ function bindRole(sessionId, roleId) {
   if (roleId === null || roleId === undefined || roleId === '') {
     runtime.store.del('meta', `${BIND_PREFIX}${sessionId}`)
     if (applyRolePolicy(sessionId) === 'failed') throw new Error(`role unbound but policy removal failed for ${sessionId}; inspect session`)
+    void applyRoleSkills(sessionId)
     return null
   }
   if (getRole(roleId) === undefined) throw new Error(`no such role: ${roleId}`)
   runtime.store.put('meta', `${BIND_PREFIX}${sessionId}`, { value: { role: roleId, at: Date.now() } })
   if (applyRolePolicy(sessionId) === 'failed') throw new Error(`role bound but policy application failed for ${sessionId}; inspect session`)
+  void applyRoleSkills(sessionId)
   return roleId
 }
 
@@ -170,10 +198,11 @@ function applyRolePolicy(sessionId) {
   const previous = runtime.roleApplies.get(sessionId)
   if (previous?.uncertain) return 'failed'
   const role = roleId === null ? undefined : getRole(roleId)
-  const agent = ctx.agents.get(sessionId) ?? runtime.ownedAgents.get(sessionId)
+  const agent = agentRuntime.get(sessionId) ?? runtime.ownedAgents.get(sessionId)
   if (roleId === null || role === undefined) {
     try {
       previous?.dispose?.()
+      disposeSkillHides(previous)
       runtime.roleApplies.delete(sessionId)
       return roleId === null ? 'unbound' : 'missing'
     } catch (error) {
@@ -186,13 +215,31 @@ function applyRolePolicy(sessionId) {
   const filter = {}
   const renamed = { wb_role_list: 'wb_bot_list', wb_role_save: 'wb_bot_save', wb_role_bind: 'wb_bot_bind' }
   const normalizeTools = names => [...new Set(names.map(name => Object.hasOwn(renamed, name) ? renamed[name] : name))]
-  if (role.allow.length > 0) filter.allow = normalizeTools(role.allow)
-  if (role.deny.length > 0) filter.deny = normalizeTools(role.deny)
+  // The tool policy covers non-MCP tools only. MCP-managed tools
+  // (`mcp__<server>__<tool>`) follow the bot's MCP server selection instead:
+  // any MCP names a legacy allow/deny list still carries are dropped so the
+  // two selections can never disagree, and the allowed MCP tools are admitted
+  // explicitly when an allow list is in effect.
+  const toolOnly = names => normalizeTools(names.filter(name => !isMcpToolName(name)))
+  const allTools = toolPolicy.names()
+  const knownServers = toolPolicy.mcpServers()
+  const mcpTools = allTools.filter(name => isMcpToolName(name))
+  const allowedMcp = mcpTools.filter(name => !Array.isArray(role.mcp) || role.mcp.includes(mcpServerOfTool(name, knownServers)))
+  if (role.allow.length > 0) {
+    // An allow list whose non-MCP part is empty stays an explicit empty allow
+    // (nothing inherited is admitted) — do not drop it, or the host would
+    // read it as "no allow restriction".
+    filter.allow = [...new Set([...toolOnly(role.allow), ...allowedMcp])]
+  } else {
+    const deny = toolOnly(role.deny)
+    const blocked = mcpTools.filter(name => !allowedMcp.includes(name))
+    if (deny.length > 0 || blocked.length > 0) filter.deny = [...new Set([...deny, ...blocked])]
+  }
   const empty = filter.allow === undefined && filter.deny === undefined
   const signature = JSON.stringify([roleId, filter])
   if (previous?.agent === agent && previous.signature === signature) return empty ? 'empty' : 'applied'
   try {
-    const dispose = empty ? undefined : agent.ctx.tools.restrict(filter)
+    const dispose = empty ? undefined : agent.restrictTools(filter)
     // Install the replacement first: filters combine by intersection.
     // If disposal throws its actual effect is unknown; keep a sticky failure.
     runtime.roleApplies.set(sessionId, { agent, dispose, signature })
@@ -211,5 +258,119 @@ function applyRolePolicy(sessionId) {
   }
 }
 
-  return { listRoles, getRole, normalizeAvatar, saveRole, seedRoles, deleteRole, roleOf, bindRole, applyRolePolicy }
+  /** Dispose the hidden-skill stubs previously registered on this session. */
+  function disposeSkillHides(record) {
+    const disposers = record?.skillDisposers
+    if (!Array.isArray(disposers)) return
+    record.skillDisposers = []
+    record.skillSignature = undefined
+    for (const dispose of disposers.splice(0)) {
+      try { dispose?.() } catch (error) { trace(`skill hide dispose failed ${error?.message ?? error}`) }
+    }
+  }
+
+  /** Working directory the session's skill discovery would see. */
+  function sessionCwd(agent) {
+    const cwd = agent?.cwd?.()
+    return typeof cwd === 'string' && cwd !== '' ? cwd : (config.cwd ?? process.cwd())
+  }
+
+  /**
+   * Per-bot skill availability. The host's skill registry merges layers and the
+   * nearest same-name entry wins, so an excluded skill is shadowed in the
+   * agent's own scope by a runtime entry with both invocation flags off. That
+   * removes it from the model's catalog, refuses the `skill` tool call, and
+   * hides it from `/skill` completion — without touching other bots' sessions.
+   */
+  async function applyRoleSkillsNow(sessionId) {
+    const roleId = roleOf(sessionId)
+    const role = roleId === null ? undefined : getRole(roleId)
+    const record = runtime.roleApplies.get(sessionId)
+    if (record?.uncertain) return 'failed'
+    const agent = agentRuntime.get(sessionId) ?? runtime.ownedAgents.get(sessionId)
+    if (roleId === null || role === undefined) {
+      disposeSkillHides(record)
+      return roleId === null ? 'unbound' : 'missing'
+    }
+    if (agent === undefined) return 'no-agent'
+    // No explicit whitelist = every skill stays available.
+    if (!Array.isArray(role.skills)) {
+      disposeSkillHides(record)
+      return 'all'
+    }
+    if (!agent.skillsAvailable()) {
+      runtime.status.lastRoleError = `${roleId}@${sessionId}: skills service unavailable; cannot apply the bot's skill selection`
+      return 'failed'
+    }
+    const cwd = sessionCwd(agent)
+    let listed
+    try {
+      listed = await agent.listSkills(cwd)
+    } catch (error) {
+      runtime.status.lastRoleError = `${roleId}@${sessionId}: skill discovery failed: ${error?.message ?? String(error)}`
+      trace(`role skills list failed ${runtime.status.lastRoleError}`)
+      return 'failed'
+    }
+    // The binding or the role may have changed while skill discovery awaited:
+    // `applyRolePolicy` runs synchronously outside this per-session chain and
+    // can delete/replace the record. Re-evaluate against the current state
+    // instead of registering stubs for a policy that no longer holds.
+    if (roleOf(sessionId) !== roleId || runtime.roleApplies.get(sessionId) !== record) {
+      return applyRoleSkillsNow(sessionId)
+    }
+    const allowed = new Set(role.skills)
+    const hidden = [...new Set((Array.isArray(listed) ? listed : [])
+      .map(skill => skill?.name)
+      .filter(name => typeof name === 'string' && name !== '' && !allowed.has(name)))].sort()
+    const signature = JSON.stringify([roleId, role.skills, hidden])
+    if (record === undefined) {
+      runtime.status.lastRoleError = `${roleId}@${sessionId}: role policy record missing; cannot apply the bot's skill selection`
+      return 'failed'
+    }
+    if (record.agent === agent && record.skillSignature === signature && Array.isArray(record.skillDisposers)) return 'applied'
+    try {
+      disposeSkillHides(record)
+      const disposers = []
+      // Keep every disposer we obtained even if a later registration throws,
+      // so the next application can clean up instead of leaking a stub.
+      record.skillDisposers = disposers
+      for (const name of hidden) {
+        disposers.push(agent.hideSkill({
+          name,
+          description: 'Not enabled for this bot.',
+          content: '',
+          invocation: { modelInvocable: false, userInvocable: false },
+        }))
+      }
+      record.skillSignature = signature
+      return 'applied'
+    } catch (error) {
+      runtime.status.lastRoleError = `${roleId}@${sessionId}: skill selection apply failed: ${error?.message ?? String(error)}`
+      trace(`role skills apply failed ${runtime.status.lastRoleError}`)
+      return 'failed'
+    }
+  }
+
+  // Serialize per-session skill application: bind/save kick it in the background
+  // while the wake path awaits it, and interleaved hides would otherwise leak.
+  const skillChains = new Map()
+  function applyRoleSkills(sessionId) {
+    const prior = skillChains.get(sessionId) ?? Promise.resolve()
+    const next = prior.catch(() => undefined).then(() => applyRoleSkillsNow(sessionId)).catch(error => {
+      // Never reject: bind/save kick this without awaiting, and an unhandled
+      // rejection would take down the host process. Report it instead.
+      runtime.status.lastRoleError = `${roleOf(sessionId) ?? 'unbound'}@${sessionId}: skill selection apply failed: ${error?.message ?? String(error)}`
+      trace(`role skills apply failed ${runtime.status.lastRoleError}`)
+      return 'failed'
+    })
+    skillChains.set(sessionId, next)
+    next.then(() => {
+      if (skillChains.get(sessionId) === next) skillChains.delete(sessionId)
+    }, () => {
+      if (skillChains.get(sessionId) === next) skillChains.delete(sessionId)
+    })
+    return next
+  }
+
+  return { listRoles, getRole, normalizeAvatar, saveRole, seedRoles, deleteRole, roleOf, bindRole, applyRolePolicy, applyRoleSkills }
 }

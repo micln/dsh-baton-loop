@@ -102,8 +102,13 @@ export async function loadWorkbenchService(api) {
     }
 
     /** Global tool names a role policy may name. */
-    tools() {
-      return { items: api.tools() }
+    async tools() {
+      return { items: await api.tools() }
+    }
+
+    /** MCP server names a bot may be limited to. */
+    async mcpServers() {
+      return { items: await api.mcpServers() }
     }
 
     /** Provider/model catalog for the role picker. */
@@ -111,11 +116,16 @@ export async function loadWorkbenchService(api) {
       return { items: await api.models() }
     }
 
+    /** Skills a bot may be limited to (name + description), from the host's skill registry. */
+    async skills() {
+      return { items: await api.skills() }
+    }
+
     /** Bot methods share the existing role registry and session bindings. */
     bots() { return this.roles() }
 
-    botSave(id, name, prompt, allow, deny, model, load, avatar) {
-      return { bot: this.roleSave(id, name, prompt, allow, deny, model, load, avatar).role }
+    botSave(id, name, prompt, allow, deny, model, load, avatar, mcp, skills) {
+      return { bot: this.roleSave(id, name, prompt, allow, deny, model, load, avatar, mcp, skills).role }
     }
 
     botDelete(id) { return this.roleDelete(id) }
@@ -131,11 +141,21 @@ export async function loadWorkbenchService(api) {
       return { items, total: items.length }
     }
 
-    /** Create or replace a role; tools arrive as comma separated names. */
-    roleSave(id, name, prompt, allow, deny, model, load, avatar) {
+    /**
+     * Create or replace a role; tools arrive as comma separated names, and the
+     * MCP/skills selections as a JSON array of names, or '' for "all".
+     */
+    roleSave(id, name, prompt, allow, deny, model, load, avatar, mcp, skills) {
       const split = text => typeof text === 'string' ? text.split(',').map(part => part.trim()).filter(part => part !== '') : []
+      const parseSelection = text => {
+        if (typeof text !== 'string' || text.trim() === '') return null
+        let parsed
+        try { parsed = JSON.parse(text) } catch { throw new Error('mcp/skills selection must be a JSON array of names') }
+        if (!Array.isArray(parsed) || parsed.some(item => typeof item !== 'string')) throw new Error('mcp/skills selection must be a JSON array of names')
+        return parsed
+      }
       const budget = Number.isFinite(load) && load >= 1 ? Math.floor(load) : 3
-      const role = api.saveRole({ id, name, avatar, prompt, allow: split(allow), deny: split(deny), model, load: budget })
+      const role = api.saveRole({ id, name, avatar, prompt, allow: split(allow), deny: split(deny), model, load: budget, mcp: parseSelection(mcp), skills: parseSelection(skills) })
       return { role }
     }
 

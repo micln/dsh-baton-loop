@@ -106,7 +106,7 @@ test('bot RPC wrappers preserve the existing role registry and bindings', async 
   const service = Object.create(Service.prototype)
   assert.deepEqual(service.bots(), { items: [{ id: 'old-id', name: 'Existing' }], total: 1 })
   const saved = service.botSave('old-id', 'Bot', 'prompt', 'a, b', 'c', 'model', 4, '🤖')
-  assert.deepEqual(saved, { bot: { id: 'old-id', name: 'Bot', avatar: '🤖', prompt: 'prompt', allow: ['a', 'b'], deny: ['c'], model: 'model', load: 4 } })
+  assert.deepEqual(saved, { bot: { id: 'old-id', name: 'Bot', avatar: '🤖', prompt: 'prompt', allow: ['a', 'b'], deny: ['c'], model: 'model', load: 4, mcp: null, skills: null } })
   assert.deepEqual(service.botBind('session', 'old-id'), { sessionId: 'session', botId: 'old-id', applied: true })
   assert.deepEqual(service.botDelete('old-id'), { removed: true })
   assert.deepEqual(calls.map(call => call[0]), ['save', 'bind', 'apply', 'delete'])
@@ -123,7 +123,7 @@ test('bot bind reports failed and unavailable policy application to the caller',
     roleOf: () => 'bot',
     pumpNow: async () => {},
   }
-  registerTools({ tools: { register: definition => definitions.push(definition) } }, api)
+  registerTools({ register: definition => definitions.push(definition) }, api)
   const bind = definitions.find(definition => definition.name === 'wb_bot_bind')
   assert.match(bind.description, /`failed`/)
   assert.match(bind.description, /`no-agent`/)
@@ -224,4 +224,33 @@ test('the criteria argument decodes a JSON array and refuses anything else', () 
   assert.deepEqual(parseCriteriaJson('[{"text":"x"}]'), [{ text: 'x' }])
   assert.throws(() => parseCriteriaJson('{'), /criteria must be a JSON array/)
   assert.throws(() => parseCriteriaJson('{"text":"x"}'), /criteria must be a JSON array/)
+})
+
+test('bot RPC carries JSON mcp/skills selections and rejects malformed ones', async t => {
+  const calls = []
+  const api = {
+    saveRole: role => { calls.push(role); return role },
+    tools: () => ['bash'],
+    mcpServers: () => ['codegraph'],
+    skills: async () => [{ name: 'alpha', description: 'a skill' }],
+  }
+  const Service = await loadWorkbenchService(api)
+  if (!Service) return t.skip('optional Typert peer is absent')
+  const service = Object.create(Service.prototype)
+  assert.deepEqual(await service.tools(), { items: ['bash'] })
+  assert.deepEqual(await service.mcpServers(), { items: ['codegraph'] })
+  assert.deepEqual(await service.skills(), { items: [{ name: 'alpha', description: 'a skill' }] })
+
+  const saved = service.roleSave('bot', 'Bot', 'prompt', '', '', '', 1, '', JSON.stringify(['codegraph']), JSON.stringify(['alpha']))
+  assert.deepEqual(saved.role.mcp, ['codegraph'])
+  assert.deepEqual(saved.role.skills, ['alpha'])
+  const all = service.roleSave('bot', 'Bot', 'prompt', '', '', '', 1, '', '', '')
+  assert.equal(all.role.mcp, null)
+  assert.equal(all.role.skills, null)
+
+  for (const bad of ['not-json', '{}', '[1]']) {
+    assert.throws(() => service.roleSave('bot', 'Bot', 'prompt', '', '', '', 1, '', bad, ''), /JSON array of names/)
+    assert.throws(() => service.roleSave('bot', 'Bot', 'prompt', '', '', '', 1, '', '', bad), /JSON array of names/)
+  }
+  assert.equal(calls.length, 2, 'malformed selections never reach saveRole')
 })

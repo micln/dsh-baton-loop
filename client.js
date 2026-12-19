@@ -84,8 +84,30 @@ window.__ModuleLoader__.load({
         },
       },
       {
+        method: 'mcpServers',
+        description: 'MCP server names a bot may be limited to (mcpManager plus mcp__ tool namespaces).',
+        params: [],
+        result: {
+          type: 'object',
+          properties: { items: { type: 'array', items: STRING } },
+          required: ['items'],
+          additionalProperties: false,
+        },
+      },
+      {
         method: 'models',
         description: 'Provider/model catalog for the bot model picker; empty when the host has no llm service.',
+        params: [],
+        result: {
+          type: 'object',
+          properties: { items: { type: 'array', items: RECORD } },
+          required: ['items'],
+          additionalProperties: false,
+        },
+      },
+      {
+        method: 'skills',
+        description: 'Skills a bot may be limited to: name and description, from the host skill registry.',
         params: [],
         result: {
           type: 'object',
@@ -117,6 +139,8 @@ window.__ModuleLoader__.load({
           arg('model', STRING, 'Optional provider/model override; empty for the default.'),
           arg('load', NUMBER, 'How many requirements this agent may run at once; 0 keeps the default.'),
           arg('avatar', STRING, 'One emoji or character for compact places; empty uses the name\'s first character.'),
+          arg('mcp', STRING, 'JSON array of MCP server names this bot may use; empty means every server.'),
+          arg('skills', STRING, 'JSON array of skill names this bot may use; empty means every skill.'),
         ],
         result: {
           type: 'object',
@@ -173,6 +197,8 @@ window.__ModuleLoader__.load({
           arg('model', STRING, 'Optional provider/model override; empty for the default.'),
           arg('load', NUMBER, 'How many requirements this agent may run at once; 0 keeps the default.'),
           arg('avatar', STRING, 'One emoji or character for compact places; empty uses the name\'s first character.'),
+          arg('mcp', STRING, 'JSON array of MCP server names this bot may use; empty means every server.'),
+          arg('skills', STRING, 'JSON array of skill names this bot may use; empty means every skill.'),
         ],
         result: {
           type: 'object',
@@ -491,6 +517,68 @@ window.__ModuleLoader__.load({
       return (Object.hasOwn(BOT_TOOL_ALIASES, a) ? BOT_TOOL_ALIASES[a] : a) === (Object.hasOwn(BOT_TOOL_ALIASES, b) ? BOT_TOOL_ALIASES[b] : b)
     }
 
+    /** Tool names the tool policy edits: MCP-managed tools follow MCP selection. */
+    function isMcpTool(name) {
+      return typeof name === 'string' && name.startsWith('mcp__')
+    }
+
+    /** The ordinary (non-MCP) tools a bot's allow/deny list applies to. */
+    function policyTools(tools) {
+      return (Array.isArray(tools) ? tools : [])
+        .filter(name => typeof name === 'string' && name !== '' && !isMcpTool(name))
+    }
+
+    // Explicit buckets for the built-in tools so the list is readable without
+    // showing an option it does not control (MCP tools are never listed here).
+    const TOOL_GROUP_RULES = [
+      ['toolsGroupWorkbench', ['wb_']],
+      ['toolsGroupFiles', ['bash', 'edit', 'write', 'read', 'read_image', 'apply_patch', 'glob', 'grep', 'enter_worktree', 'exit_worktree']],
+      ['toolsGroupAgents', ['subagent', 'subagent_fork', 'send_message', 'list_agents', 'wait_agent', 'list_subagent_models', 'workflow', 'team_task_']],
+      ['toolsGroupPlanning', ['create_goal', 'get_goal', 'update_goal', 'todo_write', 'schedule_']],
+      ['toolsGroupJobs', ['job_']],
+      ['toolsGroupMcpResources', ['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource']],
+      ['toolsGroupMisc', ['skill', 'present', 'ask_user_question', 'plugin_manager', 'cordis_inspect']],
+    ]
+
+    /**
+     * Group the ordinary tool names for the bot editor. Tokens ending in `_`
+     * are prefixes (`wb_`, `team_task_`, `schedule_`, `job_`); the rest match a
+     * whole name. Anything unknown lands in "other", so new host tools stay
+     * selectable even before the rules know about them.
+     */
+    function toolGroups(tools) {
+      const names = [...new Set(policyTools(tools))].sort()
+      const groups = []
+      const rest = new Set(names)
+      for (const [id, tokens] of TOOL_GROUP_RULES) {
+        const matched = names.filter(name => tokens.some(token => token.endsWith('_') ? name.startsWith(token) : name === token))
+        if (matched.length === 0) continue
+        for (const name of matched) rest.delete(name)
+        groups.push({ id, tools: matched })
+      }
+      // The host exposes no category metadata (a tool definition is only
+      // name/description/parameters/...), so tools the built-in rules do not
+      // know are grouped by their name family: the first `_`-separated token
+      // when at least two of them share it (e.g. jira_create + jira_search ->
+      // "jira"). A lone unknown tool is not a family and stays in "other".
+      const families = new Map()
+      for (const name of rest) {
+        const cut = name.indexOf('_')
+        if (cut <= 0) continue
+        const prefix = name.slice(0, cut + 1)
+        if (!families.has(prefix)) families.set(prefix, [])
+        families.get(prefix).push(name)
+      }
+      for (const prefix of [...families.keys()].sort()) {
+        const family = families.get(prefix)
+        if (family.length < 2) continue
+        for (const name of family) rest.delete(name)
+        groups.push({ id: `family:${prefix}`, label: prefix.slice(0, -1), tools: family })
+      }
+      if (rest.size > 0) groups.push({ id: 'toolsGroupOther', tools: [...rest] })
+      return groups
+    }
+
     function selectedTools(role, tools) {
       const allow = Array.isArray(role?.allow) ? role.allow : []
       const deny = Array.isArray(role?.deny) ? role.deny : []
@@ -502,11 +590,13 @@ window.__ModuleLoader__.load({
     function deniedTools(draft, tools) {
       const selected = Array.isArray(draft?.allow) ? draft.allow : []
       const unknown = (Array.isArray(draft?.deny) ? draft.deny : [])
-        .filter(name => !tools.some(item => sameBotTool(item, name)))
+        .filter(name => !tools.some(item => sameBotTool(item, name)) && !isMcpTool(name))
       return [...new Set([...unknown, ...tools.filter(name => !selected.some(item => sameBotTool(item, name)))])]
     }
 
     function roleDraftPolicy(role, tools) {
+      const mcp = Array.isArray(role?.mcp) ? [...role.mcp] : null
+      const skills = Array.isArray(role?.skills) ? [...role.skills] : null
       return {
         allow: selectedTools(role, tools),
         deny: Array.isArray(role?.deny) ? [...role.deny] : [],
@@ -516,7 +606,55 @@ window.__ModuleLoader__.load({
           deny: Array.isArray(role?.deny) ? [...role.deny] : [],
         },
         toolsChanged: false,
+        // Bot access selections: null = every server/skill, an array (even [])
+        // is the complete whitelist. The original is kept for two reasons:
+        // detecting a concurrent edit, and knowing whether the old host
+        // signature (without these two arguments) would lose a user change.
+        mcp,
+        skills,
+        originalAccess: {
+          mcp: mcp === null ? null : [...mcp],
+          skills: skills === null ? null : [...skills],
+        },
       }
+    }
+
+    /** Names ticked for a bot's MCP/skills selection given the current catalog. */
+    function selectedAccess(value, catalog) {
+      return !Array.isArray(value) ? [...catalog] : catalog.filter(name => value.includes(name))
+    }
+
+    /**
+     * Tick state for an access catalog. `selected` is the visible ticked names;
+     * names a stored whitelist carries but the catalog cannot show stay allowed
+     * (same preservation rule as the tool allow list). Ticking every visible
+     * item with no hidden names becomes null = all (future items included).
+     */
+    function roleAccessNext(draft, key, catalog, selected) {
+      const unknown = Array.isArray(draft?.[key]) ? draft[key].filter(name => !catalog.includes(name)) : []
+      const next = [...new Set([...unknown, ...catalog.filter(name => selected.includes(name))])]
+      const all = unknown.length === 0 && catalog.every(name => next.includes(name))
+      return all ? null : next
+    }
+
+    function sameAccess(left, right) {
+      const norm = value => Array.isArray(value) ? [...new Set(value)].sort() : null
+      return JSON.stringify(norm(left)) === JSON.stringify(norm(right))
+    }
+
+    function roleAccessChanged(draft) {
+      const original = draft?.originalAccess
+      if (original === null || original === undefined) {
+        // A draft restored from before this feature: no basis to claim unchanged.
+        return !(draft?.mcp === null || draft?.mcp === undefined) || !(draft?.skills === null || draft?.skills === undefined)
+      }
+      return !sameAccess(draft?.mcp, original.mcp) || !sameAccess(draft?.skills, original.skills)
+    }
+
+    /** The running host predates the bot's mcp/skills arguments. */
+    function staleAccessSignature(error) {
+      const text = messageOf(error)
+      return text.includes('arguments-invalid') && (text.includes('mcp') || text.includes('skills'))
     }
 
     function changeRoleTools(draft, selected, tools) {
@@ -531,7 +669,9 @@ window.__ModuleLoader__.load({
       if (draft.toolsChanged === true) {
         if (tools.length === 0 || !Array.isArray(draft.toolCatalog) || tools.length !== draft.toolCatalog.length || !tools.every(name => draft.toolCatalog.includes(name))) return null
         if (original.allow.length > 0) {
-          const unknown = original.allow.filter(name => !tools.some(item => sameBotTool(item, name)))
+          // MCP names a legacy allow list carries are dropped here: the MCP
+          // selection decides those tools, and a non-MCP allow list cannot name them.
+          const unknown = original.allow.filter(name => !tools.some(item => sameBotTool(item, name)) && !isMcpTool(name))
           const selected = (Array.isArray(draft.allow) ? draft.allow : []).map(name => original.allow.find(item => sameBotTool(item, name)) ?? name)
           const allow = [...new Set([...unknown, ...selected])]
           // An empty visible selection would not deny unknown allowed names, and
@@ -1054,6 +1194,14 @@ window.__ModuleLoader__.load({
             toolsChanged: parsed.toolsChanged === true,
             toolCatalog: Array.isArray(parsed.toolCatalog) ? parsed.toolCatalog.filter(name => typeof name === 'string') : undefined,
           } : {}),
+          mcp: Array.isArray(parsed.mcp) ? parsed.mcp.filter(name => typeof name === 'string').slice(0, 400) : null,
+          skills: Array.isArray(parsed.skills) ? parsed.skills.filter(name => typeof name === 'string').slice(0, 400) : null,
+          ...(parsed.originalAccess !== undefined && parsed.originalAccess !== null ? {
+            originalAccess: {
+              mcp: Array.isArray(parsed.originalAccess.mcp) ? parsed.originalAccess.mcp.filter(name => typeof name === 'string') : null,
+              skills: Array.isArray(parsed.originalAccess.skills) ? parsed.originalAccess.skills.filter(name => typeof name === 'string') : null,
+            },
+          } : {}),
           model: textOf(parsed.model),
           load: Number.isFinite(Number(parsed.load)) && Number(parsed.load) >= 1 ? Math.floor(Number(parsed.load)) : '',
         }
@@ -1086,6 +1234,14 @@ window.__ModuleLoader__.load({
             },
             toolsChanged: draft.toolsChanged === true,
             toolCatalog: Array.isArray(draft.toolCatalog) ? draft.toolCatalog.filter(value => typeof value === 'string') : undefined,
+          } : {}),
+          mcp: Array.isArray(draft.mcp) ? draft.mcp.filter(name => typeof name === 'string').slice(0, 400) : null,
+          skills: Array.isArray(draft.skills) ? draft.skills.filter(name => typeof name === 'string').slice(0, 400) : null,
+          ...(draft.originalAccess !== undefined && draft.originalAccess !== null ? {
+            originalAccess: {
+              mcp: Array.isArray(draft.originalAccess.mcp) ? draft.originalAccess.mcp.filter(name => typeof name === 'string') : null,
+              skills: Array.isArray(draft.originalAccess.skills) ? draft.originalAccess.skills.filter(name => typeof name === 'string') : null,
+            },
           } : {}),
           model: textOf(draft.model),
           load: Number.isFinite(Number(draft.load)) && Number(draft.load) >= 1 ? Math.floor(Number(draft.load)) : '',
@@ -1415,6 +1571,8 @@ window.__ModuleLoader__.load({
       roleDraft: restoreRoleDraft ?? { id: '', name: '', avatar: '', prompt: '', ...roleDraftPolicy(null, []), model: '', load: '' },
       tools: [],
       models: [],
+      mcpServers: [],
+      skills: [],
       catalog: false,
       roleError: undefined,
       notice: undefined,
@@ -2275,13 +2433,38 @@ window.__ModuleLoader__.load({
         const agents = await callRpc(remote.agents())
         const status = await callRpc(remote.status())
         let roles = await botRpc(remote, 'bots', 'roles')
-        // The catalog is best-effort: a host that predates these two RPCs, or
-        // one without an llm service, must still render the rest of the panel.
+        // The catalog is best-effort: a host that predates a catalog RPC, or
+        // one without an llm/skills service, must still render the rest of the
+        // panel. `mcpServers` and `skills` are newer, so a hot-swapped client
+        // can meet a host whose remote namespace lacks them entirely.
+        const readCatalog = async method => {
+          try {
+            if (typeof remote[method] !== 'function') return []
+            const result = await callRpc(remote[method]())
+            return Array.isArray(result?.items) ? result.items : []
+          } catch (error) {
+            return []
+          }
+        }
+        // The tool policy grid lists ordinary tools only; MCP tools are
+        // governed by the MCP server selection and are filtered out here so no
+        // later policy reader can count or tick them (the cached branch was
+        // already filtered when first loaded).
+        const toolCatalog = current.catalog === true
+          ? (current.tools ?? [])
+          : policyTools(await readCatalog('tools'))
         const catalog = current.catalog === true
-          ? { tools: current.tools ?? [], models: current.models ?? [] }
+          ? {
+            tools: toolCatalog,
+            models: current.models ?? [],
+            mcpServers: current.mcpServers ?? [],
+            skills: current.skills ?? [],
+          }
           : {
-            tools: await callRpc(remote.tools()).then(result => result.items).catch(() => []),
-            models: await callRpc(remote.models()).then(result => result.items).catch(() => []),
+            tools: toolCatalog,
+            models: await readCatalog('models'),
+            mcpServers: await readCatalog('mcpServers'),
+            skills: await readCatalog('skills'),
           }
         const missing = ROLE_SEEDS.filter(seed => !roles.items.some(role => role.id === seed.id))
         if (missing.length > 0 && seeded === false) {
@@ -2298,6 +2481,8 @@ window.__ModuleLoader__.load({
           roles: roles.items,
           tools: catalog.tools,
           models: catalog.models,
+          mcpServers: catalog.mcpServers,
+          skills: catalog.skills,
           ...(!current.catalog && panel.get().roleDraft?.originalPolicy?.id === '' && panel.get().roleDraft.toolsChanged !== true
             ? { roleDraft: { ...panel.get().roleDraft, allow: selectedTools(panel.get().roleDraft.originalPolicy, catalog.tools) } }
             : {}),
@@ -4989,8 +5174,8 @@ window.__ModuleLoader__.load({
                             onClick: () => { void sendComment() },
                           }, t('sendShort')),
                         ],
-                      }) : null))),
-          state.composing ? h(ComposeCard, { t, state, remote, panel }) : null))
+                      }) : null)))),
+          state.composing ? h(ComposeCard, { t, state, remote, panel }) : null)
     }
 
     // ---- settings tab -------------------------------------------------------
@@ -5292,12 +5477,29 @@ window.__ModuleLoader__.load({
             return
           }
           const { allow, deny } = policy
-          const result = await botRpc(remote, 'botSave', 'roleSave',
+          const args = [
             draft.id.trim(), draft.name.trim(), draft.prompt,
             allow.join(','), deny.join(','), (draft.model ?? '').trim(),
             Number(draft.load) >= 1 ? Math.floor(Number(draft.load)) : 0,
             (draft.avatar ?? '').trim(),
-          )
+            draft.mcp === null || draft.mcp === undefined ? '' : JSON.stringify(draft.mcp),
+            draft.skills === null || draft.skills === undefined ? '' : JSON.stringify(draft.skills),
+          ]
+          let result
+          try {
+            result = await botRpc(remote, 'botSave', 'roleSave', ...args)
+          } catch (error) {
+            // A hot-swapped client can meet a host whose descriptor still has
+            // eight arguments. If the user did not change the MCP/skills
+            // selection the old call loses nothing; otherwise say so in the
+            // drawer instead of silently dropping a selection.
+            if (!staleAccessSignature(error)) throw error
+            if (roleAccessChanged(draft)) {
+              panel.set({ busy: false, roleError: t('roleAccessNeedsRestart') })
+              return
+            }
+            result = await botRpc(remote, 'botSave', 'roleSave', ...args.slice(0, 8))
+          }
           const saved = result.bot ?? result.role
           if (panel.get().roleDraft === draft) {
             panel.set({ roleDraft: rebaseSavedRoleDraft(draft, saved, names) })
@@ -5309,18 +5511,13 @@ window.__ModuleLoader__.load({
         }
       }
       const remove = () => removeRoleDraft(remote, t, draft)
-      const field = (key, label, multi) => h('label', { className: 'wb-field' },
-        h('span', null, label),
-        multi === true
-          ? h('textarea', { rows: 5, value: draft[key] ?? '', onChange: event => set(key, event.target.value) })
-          : h('input', { type: 'text', value: draft[key] ?? '', onChange: event => set(key, event.target.value) }))
 
       // Tool policy: the picker is driven by the host's live registry, so a
       // ticked name is always one `tools.restrict()` accepts. Everything is
       // ticked by default — a role that does not restrict anything is the norm,
       // and "untick what it must not do" is one gesture instead of an allow/deny
       // mode switch the user found confusing.
-      const names = Array.isArray(state.tools) ? state.tools : []
+      const names = policyTools(state.tools)
       const ticked = new Set(Array.isArray(draft.allow) ? draft.allow : [])
       const changeTools = selected => panel.set({ roleDraft: changeRoleTools(draft, selected, names), roleError: undefined })
       const toggleTool = name => {
@@ -5329,6 +5526,72 @@ window.__ModuleLoader__.load({
         else next.add(name)
         changeTools(names.filter(item => next.has(item)))
       }
+      // One button per group: when the whole group is ticked it clears the
+      // group, otherwise it ticks every tool in it. Other groups are untouched.
+      const toggleToolGroup = group => {
+        const allOn = group.tools.every(name => ticked.has(name))
+        const next = new Set(ticked)
+        for (const name of group.tools) {
+          if (allOn) next.delete(name)
+          else next.add(name)
+        }
+        changeTools(names.filter(item => next.has(item)))
+      }
+
+      // MCP/skills: null = every item, an array is a whitelist. Same tick-grid
+      // gesture as tools, but without the allow/deny mode split.
+      const mcpCatalog = Array.isArray(state.mcpServers) ? state.mcpServers : []
+      const skillCatalog = Array.isArray(state.skills)
+        ? state.skills.map(skill => skill?.name).filter(name => typeof name === 'string' && name !== '')
+        : []
+      const skillDescriptions = new Map((Array.isArray(state.skills) ? state.skills : [])
+        .filter(skill => typeof skill?.name === 'string')
+        .map(skill => [skill.name, typeof skill.description === 'string' ? skill.description : '']))
+      const mcpTicked = new Set(selectedAccess(draft.mcp, mcpCatalog))
+      const skillTicked = new Set(selectedAccess(draft.skills, skillCatalog))
+      const accessCard = ({ field, catalog, ticked: on, title, hint, empty, descriptions }) => h('div', { className: 'wb-card' },
+        h('div', { className: 'wb-role-sec-head' },
+          h('div', { className: 'wb-role-sec-title' },
+            h('div', { className: 'wb-card-title' }, t(title)),
+            h('span', { className: 'wb-role-count' }, on.size === 0 ? t('roleToolsNone') : String(on.size))),
+          h('div', { className: 'wb-role-toolbar' },
+            h('button', {
+              type: 'button',
+              className: 'wb-btn',
+              disabled: state.busy || catalog.length === 0,
+              onClick: () => panel.set({ roleDraft: { ...draft, [field]: null }, roleError: undefined }),
+            }, t('roleToolsAll')),
+            h('button', {
+              type: 'button',
+              className: 'wb-btn',
+              'data-tone': 'muted',
+              disabled: state.busy || catalog.length === 0,
+              onClick: () => panel.set({ roleDraft: { ...draft, [field]: [] }, roleError: undefined }),
+            }, t('roleToolsClear')))),
+        h('p', { className: 'wb-hint wb-role-lead' }, t(hint)),
+        catalog.length === 0
+          ? h('p', { className: 'wb-hint' }, t(empty))
+          : h('div', { className: 'wb-checks' },
+            catalog.map(name => h('label', {
+              key: name,
+              className: 'wb-check',
+              'data-on': on.has(name),
+              title: descriptions === undefined ? undefined : descriptions.get(name) ?? undefined,
+            },
+            h('input', {
+              type: 'checkbox',
+              checked: on.has(name),
+              onChange: () => {
+                const next = new Set(on)
+                if (next.has(name)) next.delete(name)
+                else next.add(name)
+                panel.set({
+                  roleDraft: { ...draft, [field]: roleAccessNext(draft, field, catalog, catalog.filter(item => next.has(item))) },
+                  roleError: undefined,
+                })
+              },
+            }),
+            h('span', null, name)))))
 
       const running = (state.issues ?? []).filter(issue => issue.assignee === draft.id && issue.state === 'in_progress')
       const queued = (state.issues ?? []).filter(issue => issue.assignee === draft.id && issue.state === 'ready')
@@ -5384,17 +5647,13 @@ window.__ModuleLoader__.load({
           }, t('roleAvatarUseName'))))))
 
       return h('div', { className: 'wb-detail-body wb-role' },
-        h('div', { className: 'wb-card' },
+        h('div', { className: 'wb-card wb-role-basics' },
           h('div', { className: 'wb-card-title' }, t('roleBasics')),
-          h('p', { className: 'wb-hint' }, t('roleHint')),
-          h('div', { className: 'wb-grid' },
-            field('id', t('roleId'), false),
-            field('name', t('roleName'), false)),
-          // The avatar is the role's identity wherever the name does not fit;
-          // the preview is the same component the issue list and rows use.
-          h('div', { className: 'wb-field' },
-            h('span', null, t('roleAvatar')),
-            h('div', { className: 'wb-avatar-edit' },
+          h('p', { className: 'wb-hint wb-role-lead' }, t('roleHint')),
+          // Profile hero: the avatar anchors the identity and the two identity
+          // fields stack beside it; the prompt keeps a field of its own below.
+          h('div', { className: 'wb-role-hero' },
+            h('div', { className: 'wb-role-hero-avatar' },
               h('button', {
                 type: 'button',
                 className: 'wb-avatar-pick',
@@ -5408,53 +5667,65 @@ window.__ModuleLoader__.load({
                 ? h('span', {
                   className: 'wb-avatar',
                   style: {
-                    width: '30px',
-                    height: '30px',
-                    fontSize: '14px',
+                    width: '52px',
+                    height: '52px',
+                    fontSize: '22px',
                     background: `hsl(${previewHue} 70% 92%)`,
                     color: `hsl(${previewHue} 55% 32%)`,
                   },
                 }, roleAvatarText(preview))
                 : h('span', {
                   className: 'wb-avatar wb-avatar-empty',
-                  style: { width: '30px', height: '30px' },
+                  style: { width: '52px', height: '52px' },
                   'aria-hidden': true,
                 }),
               h('span', { className: 'wb-avatar-badge', 'aria-hidden': 'true' },
                 h(Glyph, { name: 'edit', size: 8 }))),
-              h('button', { type: 'button', className: 'wb-btn', onClick: openPicker }, t('roleAvatarChange'))),
-            h('p', { className: 'wb-hint' }, t('roleAvatarHint'))),
-          field('prompt', t('rolePrompt'), true)),
+              h('button', { type: 'button', className: 'wb-btn wb-role-avatar-change', onClick: openPicker }, t('roleAvatarChange'))),
+            h('div', { className: 'wb-role-hero-fields' },
+              h('label', { className: 'wb-field' },
+                h('span', null, t('roleName')),
+                h('input', { type: 'text', value: draft.name ?? '', onChange: event => set('name', event.target.value) })),
+              h('label', { className: 'wb-field wb-role-id' },
+                h('span', null, t('roleId')),
+                h('input', { type: 'text', value: draft.id ?? '', onChange: event => set('id', event.target.value), spellCheck: false, autoComplete: 'off' })))),
+          h('p', { className: 'wb-hint wb-role-avatar-hint' }, t('roleAvatarHint')),
+          h('label', { className: 'wb-field wb-role-prompt' },
+            h('span', null, t('rolePrompt')),
+            h('textarea', { rows: 4, value: draft.prompt ?? '', onChange: event => set('prompt', event.target.value) }))),
 
-        h('div', { className: 'wb-card' },
+        h('div', { className: 'wb-card wb-role-capacity-card' },
           h('div', { className: 'wb-card-title' }, t('roleCapacity')),
-          h('div', { className: 'wb-grid' },
-            h('label', { className: 'wb-field' },
-              h('span', null, t('roleLoad')),
-              h('input', {
-                type: 'number',
-                min: 1,
-                step: 1,
-                value: draft.load ?? '',
-                placeholder: t('roleLoadAuto'),
-                onChange: event => set('load', event.target.value === '' ? '' : Number(event.target.value)),
-              })),
-            h('label', { className: 'wb-field' },
-              h('span', null, t('roleModel')),
-              h('select', {
-                value: draft.model ?? '',
-                onChange: event => set('model', event.target.value),
-              },
-              h('option', { value: '' }, t('roleModelDefault')),
-              models.map(model => h('option', {
-                key: `${model.provider}/${model.model}`,
-                value: model.model,
-              }, `${model.name ?? model.model} · ${model.provider}`))))),
-          h('p', { className: 'wb-hint' }, t('roleLoadHint')),
-          h('p', { className: 'wb-hint' }, draft.model === '' ? t('roleModelHint') : `${t('roleModel')}: ${draft.model}`),
+          h('div', { className: 'wb-grid wb-role-capacity' },
+            h('div', { className: 'wb-role-cap' },
+              h('label', { className: 'wb-field' },
+                h('span', null, t('roleLoad')),
+                h('input', {
+                  type: 'number',
+                  min: 1,
+                  step: 1,
+                  value: draft.load ?? '',
+                  placeholder: t('roleLoadAuto'),
+                  onChange: event => set('load', event.target.value === '' ? '' : Number(event.target.value)),
+                })),
+              h('p', { className: 'wb-hint' }, t('roleLoadHint'))),
+            h('div', { className: 'wb-role-cap' },
+              h('label', { className: 'wb-field' },
+                h('span', null, t('roleModel')),
+                h('select', {
+                  value: draft.model ?? '',
+                  onChange: event => set('model', event.target.value),
+                },
+                h('option', { value: '' }, t('roleModelDefault')),
+                models.map(model => h('option', {
+                  key: `${model.provider}/${model.model}`,
+                  value: model.model,
+                }, `${model.name ?? model.model} · ${model.provider}`)))),
+              h('p', { className: 'wb-hint' }, draft.model === '' ? t('roleModelHint') : `${t('roleModel')}: ${draft.model}`))),
+          h('div', { className: 'wb-role-divider' }),
           h('h4', { className: 'wb-subhead' }, `${t('roleRunning')} · ${running.length}`),
           running.length === 0 && queued.length === 0
-            ? h('p', { className: 'wb-hint' }, t('roleNoRunning'))
+            ? h('p', { className: 'wb-hint wb-role-no-running' }, t('roleNoRunning'))
             : h('ul', { className: 'wb-role-list' },
               running.map(issue => h('li', { key: issue.id },
                 h('span', { className: 'wb-dot', 'data-tone': 'live' }),
@@ -5465,40 +5736,57 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'wb-role-list-title' }, issue.title),
                 h('span', { className: 'wb-pill' }, t('roleQueued')))))),
 
+        accessCard({ field: 'mcp', catalog: mcpCatalog, ticked: mcpTicked, title: 'roleMcp', hint: 'roleMcpHint', empty: 'roleMcpEmpty' }),
+        accessCard({ field: 'skills', catalog: skillCatalog, ticked: skillTicked, title: 'roleSkills', hint: 'roleSkillsHint', empty: 'roleSkillsEmpty', descriptions: skillDescriptions }),
         h('div', { className: 'wb-card' },
-          h('div', { className: 'wb-card-title' }, `${t('roleTools')} · ${ticked.size === 0 ? t('roleToolsNone') : `${ticked.size}`}`),
-          h('p', { className: 'wb-hint' }, t('roleToolsHint')),
-          h('div', { className: 'wb-role-toolbar' },
-            h('button', {
-              type: 'button',
-              className: 'wb-btn',
-              disabled: state.busy || names.length === 0,
-              onClick: () => changeTools([...names]),
-            }, t('roleToolsAll')),
-            h('button', {
-              type: 'button',
-              className: 'wb-btn',
-              'data-tone': 'muted',
-              disabled: state.busy || names.length === 0,
-              onClick: () => changeTools([]),
-            }, t('roleToolsClear'))),
+          h('div', { className: 'wb-role-sec-head' },
+            h('div', { className: 'wb-role-sec-title' },
+              h('div', { className: 'wb-card-title' }, t('roleTools')),
+              h('span', { className: 'wb-role-count' }, ticked.size === 0 ? t('roleToolsNone') : String(ticked.size))),
+            h('div', { className: 'wb-role-toolbar' },
+              h('button', {
+                type: 'button',
+                className: 'wb-btn',
+                disabled: state.busy || names.length === 0,
+                onClick: () => changeTools([...names]),
+              }, t('roleToolsAll')),
+              h('button', {
+                type: 'button',
+                className: 'wb-btn',
+                'data-tone': 'muted',
+                disabled: state.busy || names.length === 0,
+                onClick: () => changeTools([]),
+              }, t('roleToolsClear')))),
+          h('p', { className: 'wb-hint wb-role-lead' }, t('roleToolsHint')),
+          h('p', { className: 'wb-hint wb-role-lead' }, t('roleToolsMcpNote')),
           names.length === 0
             ? h('p', { className: 'wb-hint' }, t('roleToolsEmpty'))
-            : h('div', { className: 'wb-checks' },
-              names.map(name => h('label', {
-                key: name,
-                className: 'wb-check',
-                'data-on': ticked.has(name),
-              },
-              h('input', {
-                type: 'checkbox',
-                checked: ticked.has(name),
-                onChange: () => toggleTool(name),
-              }),
-              h('span', null, name))))),
+            : toolGroups(names).map(group => h('div', { key: group.id, className: 'wb-tool-group' },
+              h('div', { className: 'wb-tool-group-head' },
+                h('div', { className: 'wb-tool-group-title' }, `${group.label ?? t(group.id)} · ${group.tools.length}`),
+                h('button', {
+                  type: 'button',
+                  className: 'wb-btn',
+                  'data-tone': 'muted',
+                  disabled: state.busy,
+                  onClick: () => toggleToolGroup(group),
+                }, t(group.tools.every(name => ticked.has(name)) ? 'roleToolsClear' : 'roleToolsAll'))),
+              h('div', { className: 'wb-checks wb-tool-checks' },
+                group.tools.map(name => h('label', {
+                  key: name,
+                  className: 'wb-check',
+                  'data-on': ticked.has(name),
+                },
+                h('input', {
+                  type: 'checkbox',
+                  checked: ticked.has(name),
+                  onChange: () => toggleTool(name),
+                }),
+                h('span', null, name))))))),
+
 
         state.roleError === undefined ? null : h('div', { className: 'wb-error' }, state.roleError),
-        h('div', { className: 'wb-actions' },
+        h('div', { className: 'wb-actions wb-role-actions' },
           h('button', { type: 'button', className: 'wb-btn', 'data-primary': true, disabled: state.busy, onClick: () => { void save() } }, t('roleSave')),
           draft.id.trim() === '' ? null : h('button', {
             type: 'button',
@@ -5512,7 +5800,7 @@ window.__ModuleLoader__.load({
     // ---- pure helpers exposed for node --test ----
 
     const core = {
-      HeadBar,
+      HeadBar, WorkbenchPage, ComposeCard,
       /** Whether the runtime mirror matches the host manifest (drift detector). */
       descriptorDrift(hostDescriptors) {
         // A RemoteNamespaceService exposes no public `descriptors`, so an empty or
@@ -5680,11 +5968,20 @@ window.__ModuleLoader__.load({
       selectedTools,
       deniedTools,
       roleDraftPolicy,
+      isMcpTool,
+      policyTools,
+      toolGroups,
+      RoleBody,
       changeRoleTools,
       rolePolicyForSave,
       roleSavePolicy,
       rebaseSavedRoleDraft,
       removeRoleDraft,
+      selectedAccess,
+      roleAccessNext,
+      roleAccessChanged,
+      sameAccess,
+      staleAccessSignature,
       /** Role identity: avatar fallback, select label, and the hover-card facts. */
       roleAvatarText,
       avatarPresets: AVATAR_PRESETS,

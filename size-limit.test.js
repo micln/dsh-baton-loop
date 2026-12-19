@@ -27,7 +27,16 @@ const LEGACY = {
   // outputs fold, the read-only progress block, CI/PR links, machine-review and
   // stage-gate wording on the review card, block needs. Its strings and CSS went
   // to the chunks and the glyph path table moved to client.styles.js (-14).
-  'client.js': 5878,
+  // 6069 (2026-12-19) added the per-bot MCP server / skills cards, their draft
+  // fields and the old-host signature fallback. 6128 (same day, follow-up) adds
+  // the MCP-aware tool catalog: mcp__ tools are excluded from the tool grid and
+  // the ordinary tools are rendered in named groups. 6166 (same day, next
+  // follow-up) reorders the cards (MCP, tools, skills), adds a whole-group
+  // tick button per group and auto-groups user tools by their name family.
+  // 6175 (same day) is the bot-editor redesign: profile hero for identity,
+  // captions under their controls, section headers with count pills. Final
+  // count, no headroom.
+  'client.js': 6175,
 }
 
 const dir = new URL('.', import.meta.url)

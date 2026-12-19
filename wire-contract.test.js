@@ -22,6 +22,10 @@ test('bot RPCs retain legacy descriptors for hot-reloaded clients', () => {
   }
   assert.deepEqual(methods.get('botBind').parameters.map(item => item.name), ['sessionId', 'botId'])
   assert.deepEqual(methods.get('roleBind').parameters.map(item => item.name), ['sessionId', 'roleId'])
+  for (const name of ['botSave', 'roleSave']) {
+    assert.deepEqual(methods.get(name).parameters.map(item => item.name).slice(-2), ['mcp', 'skills'])
+  }
+  assert.deepEqual(methods.get('mcpServers').parameters.map(item => item.name), [])
 })
 
 test('bot RPC falls back only when the gateway rejects before invocation', async () => {
@@ -194,4 +198,39 @@ test('descriptor drift is reported, not silently ignored', () => {
   assert.equal(report.theirs.length, 2)
   assert.equal(client.core.descriptorDrift([]), null, 'an unpublished list is not drift')
   assert.equal(client.core.descriptorDrift(undefined), null)
+})
+
+test('bot MCP and skills selections use null for all and an array for a whitelist', () => {
+  const { roleDraftPolicy, selectedAccess, roleAccessNext, roleAccessChanged, sameAccess, staleAccessSignature, persistRoleDraft, readRoleDraft } = client.core
+  const catalog = ['alpha', 'beta', 'gamma']
+  assert.deepEqual(selectedAccess(null, catalog), catalog, 'null ticks every item')
+  assert.deepEqual(selectedAccess(['gamma', 'unknown'], catalog), ['gamma'])
+  assert.deepEqual(roleAccessNext({ mcp: null }, 'mcp', catalog, ['alpha']), ['alpha'])
+  assert.equal(roleAccessNext({ mcp: null }, 'mcp', catalog, [...catalog]), null, 'all visible ticked with no hidden names means unrestricted')
+  assert.deepEqual(roleAccessNext({ mcp: ['legacy'] }, 'mcp', catalog, []), ['legacy'], 'names outside the catalog are preserved')
+  assert.deepEqual(roleAccessNext({ mcp: ['alpha'] }, 'mcp', catalog, ['alpha', 'beta', 'gamma']), null)
+  assert.deepEqual(roleAccessNext({ mcp: ['alpha'] }, 'mcp', catalog, ['alpha']), ['alpha'])
+  assert.deepEqual(roleAccessNext({ skills: null }, 'skills', catalog, []), [], 'unticking everything is an explicit empty whitelist')
+
+  const role = { id: 'dev', mcp: ['alpha'], skills: null }
+  const draft = { id: 'dev', ...roleDraftPolicy(role, []) }
+  assert.deepEqual(draft.mcp, ['alpha'])
+  assert.equal(draft.skills, null)
+  assert.equal(roleAccessChanged(draft), false)
+  assert.equal(roleAccessChanged({ ...draft, mcp: ['beta'] }), true)
+  assert.equal(roleAccessChanged({ ...draft, skills: [] }), true, 'null to empty is a real change')
+  assert.equal(roleAccessChanged({ id: 'new', mcp: undefined, skills: undefined }), false)
+  assert.equal(sameAccess(['b', 'a'], ['a', 'b']), true)
+  assert.equal(sameAccess(null, []), false)
+  assert.equal(staleAccessSignature(new Error('gateway/arguments-invalid: unexpected "mcp"')), true)
+  assert.equal(staleAccessSignature(new Error('gateway/arguments-invalid: unexpected "skills"')), true)
+  assert.equal(staleAccessSignature(new Error('gateway/arguments-invalid: unexpected "autoAssign"')), false)
+
+  const storage = memoryStorage()
+  persistRoleDraft(storage, draft)
+  const restored = readRoleDraft(storage)
+  assert.deepEqual(restored.mcp, ['alpha'])
+  assert.equal(restored.skills, null)
+  assert.deepEqual(restored.originalAccess, { mcp: ['alpha'], skills: null })
+  assert.equal(roleAccessChanged(restored), false)
 })

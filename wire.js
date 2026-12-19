@@ -76,8 +76,30 @@ export const WORKBENCH_SPEC = Object.freeze([
     },
   },
   {
+    method: 'mcpServers',
+    description: 'MCP server names a bot may be limited to (mcpManager plus mcp__ tool namespaces).',
+    params: [],
+    result: {
+      type: 'object',
+      properties: { items: { type: 'array', items: STRING } },
+      required: ['items'],
+      additionalProperties: false,
+    },
+  },
+  {
     method: 'models',
     description: 'Provider/model catalog for the bot model picker; empty when the host has no llm service.',
+    params: [],
+    result: {
+      type: 'object',
+      properties: { items: { type: 'array', items: RECORD } },
+      required: ['items'],
+      additionalProperties: false,
+    },
+  },
+  {
+    method: 'skills',
+    description: 'Skills a bot may be limited to: name and description, from the host skill registry.',
     params: [],
     result: {
       type: 'object',
@@ -109,6 +131,8 @@ export const WORKBENCH_SPEC = Object.freeze([
       arg('model', STRING, 'Optional provider/model override; empty for the default.'),
       arg('load', NUMBER, 'How many requirements this agent may run at once; 0 keeps the default.'),
       arg('avatar', STRING, 'One emoji or character for compact places; empty uses the name\'s first character.'),
+      arg('mcp', STRING, 'JSON array of MCP server names this bot may use; empty means every server.'),
+      arg('skills', STRING, 'JSON array of skill names this bot may use; empty means every skill.'),
     ],
     result: {
       type: 'object',
@@ -165,6 +189,8 @@ export const WORKBENCH_SPEC = Object.freeze([
       arg('model', STRING, 'Optional provider/model override; empty for the default.'),
       arg('load', NUMBER, 'How many requirements this agent may run at once; 0 keeps the default.'),
       arg('avatar', STRING, 'One emoji or character for compact places; empty uses the name\'s first character.'),
+      arg('mcp', STRING, 'JSON array of MCP server names this bot may use; empty means every server.'),
+      arg('skills', STRING, 'JSON array of skill names this bot may use; empty means every skill.'),
     ],
     result: {
       type: 'object',

@@ -4,6 +4,84 @@
 结论的时效性以小节标题里的日期为准，最新一条在最上面。**未验证项不要当成已完成。**
 
 
+**最新一条（优先看）：机器人编辑器重设计——现代设置界面（2026-12-19，未提交工作树）**
+
+| 项目 | 结果 |
+|---|---|
+| 背景 | 上一轮「紧凑化」把输入压到 200/240px、头像+提示挤一行、所有控件 padding 5px 8px，用户评价「扭在一起、没有设计感」，要求现代设计风格的交互设计。本轮撤销那套挤压规则，按 Operate 模式（设置/编辑器）重做 `RoleBody` 的视觉与交互层次 |
+| 改动 | ① 卡片 18px 20px 内边距、14px 圆角、1px BORDER、卡片间距 14px；标题 14px/600；正文 `var(--wb-ui)`，说明 `var(--wb-meta)`。② 基本信息改 profile hero：左列 52px 头像（空态虚线圆）+ 18px 徽标 + 文本按钮「更换头像」；右列竖排 显示名（360px 宽输入）→ id（230px）；头像说明独占一行；提示词 textarea rows=4 / min-height 96px / 可拉伸。③ 工作容量：两列 `minmax(200px,260px)` / `minmax(220px,340px)`（间距 24px），每列 `.wb-role-cap` 自己带说明（并发说明在其控件下、模型说明在模型下拉下），分隔线后才是「正在进行的需求」。④ MCP 服务器 / Skills / 工具策略共用 `.wb-role-sec-head`：标题 + 数量 pill（`.wb-role-count`）在左，批量「全选/全不选」移到标题行右侧；描述 `.wb-role-lead` 限宽 70ch；工具分组标题行保留组级胶囊按钮。⑤ 勾选项变 8px 圆角 hover 行、字号 `var(--wb-ui)`、字重 500；checkbox `accent-color`、输入 `caret-color` 取主题 ACCENT；输入 focus 换成 ACCENT 边框 + 3px 浅色 ring；错误改成淡红提示条；sticky 保存条保留（bottom:-20px）并加顶部软阴影。⑥ 删掉 `field()` helper 与旧的 `wb-role-ident` / `wb-avatar-row` 类名 |
+| 单测（本工作树实测） | `npm test` **799 tests / 799 pass / 0 fail**（一次全量曾挂在 `typography.test.js` 的 13px 阶梯检查：把新规则里的字面量 13px 改为 `var(--wb-ui)` 后通过）；`tool-groups.test.js` 仍 6 个（RoleBody：hero 2 input + avatar-pick + 更换头像、两个 `wb-role-cap` 的说明文本 `[roleLoadHint]/[roleModelHint]`、divider、3 个 `wb-role-sec-head`、count pill 文本 `['2','roleToolsNone','20']`、textarea rows=4；stylesheet：18px 20px 卡片/14px 圆角、hero gap 20、hero fields max-width 360、容量列、sec-head、checkbox 圆角、sticky）；`typography.test.js` 通过；`node --test size-limit.test.js` 通过（`client.js` 6175 行，LEGACY 同步 6175；`client.styles.js` 524 行）；`npm pack --dry-run` 59 files |
+| 真实渲染（DSH 0.3.0-rc.4，隔离 DSH_HOME fresh smoke profile，当前仓库 checkout，ego-browser） | 编辑区约 840px：卡片 padding 18px 20px、radius 14px、背景 rgb(255,255,255)；hero display flex gap 20px；头像 54px（52+边框）；显示名输入 360×40、id 230×40；并发 260×38、模型 340×35；提示词 815×110、rows=4；`wb-role-sec-head` 高 28px、数量 pill 圆角 999px、背景 rgba(38,49,72,.06)；MCP 卡高 152 / Skills 426 / 工具策略 936（内含独立滚动的勾选列表）；滚动中 sticky bar gap=0；计算字号 标签 12px。截图 `.build/ui-redesign-top.png`、`.build/ui-redesign-mcp.png`、`.build/ui-redesign-tools.png`、`.build/ui-redesign-final.png`（gitignored）人工核对：profile hero、字段各自带说明、卡片标题行数量 pill + 右侧批量操作、勾选项 hover 行样式 |
+| 未验证 | 深色主题下的卡片背景/焦点 ring/阴影；窄容器（<520px）下 hero 的换行（未缩窗实测）；真实浏览器点保存/删除/批量按钮（单测覆盖 onClick 与草稿变化；本轮没有在页面里点）；真实用户运行中的 web host 3080 未重启——只改 client，刷新页面加载新 client.js + styles 即可 |
+
+**机器人「基本信息」「工作容量」紧凑化（2026-12-19，未提交工作树；已被同日编辑器重设计取代）**
+
+| 项目 | 结果 |
+|---|---|
+| 改动 | `RoleBody`：id/显示名网格加 `wb-role-ident`（`minmax(0,200px) minmax(0,240px)`，原来各半屏约 400px）；并发/模型网格加 `wb-role-capacity`（`100px / 260px`）；头像字段加 `wb-avatar-row` 变成一行（label + 头像 + 更换头像 + hint，可换行）；提示词 textarea 默认 `rows: 3`（72px，仍可手动拉伸）。`client.styles.js` 在 `.wb-role-actions` 后加一组 `.wb-role .…` 紧凑规则（卡片 padding 10px 12px / margin 8px 0、title 下边距 4px、卡片内 p 6px、field margin-bottom 6px / gap 4px、输入/下拉/textarea padding 5px 8px）。`.wb-grid` 定义在后面，窄列规则必须带 `.wb-role .wb-grid.wb-role-…` 才盖得住 |
+| 单测（本工作树实测） | `npm test` **799 tests / 799 pass / 0 fail**（含另一会话架构端口化后的基线）；`tool-groups.test.js` 增至 **6** 个（新增 RoleBody 的 `wb-role-ident`（2 个 input）/`wb-role-capacity`/`wb-avatar-row`/textarea rows=3 断言 + stylesheet 的固定列宽/头像横排/吸底规则断言）；client 相关 10 个测试文件 75 pass；`node --test size-limit.test.js` 通过（`client.js` 仍 6166 行，LEGACY 不变）；`npm pack --dry-run` 59 files |
+| 真实宿主（DSH 0.3.0-rc.4，隔离 DSH_HOME 的 fresh smoke profile，当前仓库 checkout，ego-browser） | 编辑区约 840px 宽：`#` id 输入 **200px**、显示名 **240px**（改动前各约 400px）；并发输入 **100px**、模型下拉 **260px**；基本信息卡 **294px** 高、工作容量卡 **218px** 高；textarea rows=3（72px）；`wb-avatar-row` 存在且头像/更换头像/hint 同一行；标题顺序仍是 基本信息 / 工作容量 / MCP 服务器 · 未勾选 / Skills · 57 / 工具策略 · 54；保存条仍贴底。截图 `.build/ui-compact.png`（gitignored）人工核对 |
+| 未验证 | 深色主题下的紧凑卡片/吸底条配色；真实浏览器点保存/删除。本轮先跑的真实 web profile 隔离副本宿主在并发架构重构进行中启动失败（`workbench/status: active Service "workbench" is unavailable`，同时多个插件报 `@deepseek-ai/dsh-*` module not found），改用 fresh smoke profile 验证，未重试真实 web profile 副本 |
+
+**最新一条（优先看）：架构端口化（2026-12-19，未提交工作树）**
+
+| 项目 | 结果 |
+|---|---|
+| 改动 | 新增 `docs/ARCHITECTURE.md`、`host-dsh.js`（唯一 DSH 适配器：6 类端口 + raw agent→句柄 + 收件箱消息 ↔ `{id,text}` + DSH 事件/版本兼容）、`tool-catalog.js`、`host-memory.js`（契约测试用内存实现）、`arch-boundary.test.js`、`port-contract.test.js`；`index.js` 变组合根（594 行）；13 个业务模块去 `ctx` 改端口注入；`wake` 消息 `{id,text}`、`agent.status()` 方法 |
+| 单测（本工作树实测） | `npm test` **799 tests / 799 pass / 0 fail**（含 `arch-boundary.test.js` 5：内核零宿主标记、`ALLOWED` 棘轮、依赖方向、名单==真实接触面；`port-contract.test.js` 14：同一套语义跑 `host-memory` 与 `host-dsh` 两实现）。`node --test size-limit.test.js` 通过（新文件都 <800 行）；`npm pack --dry-run` **59 files**（含 `host-dsh.js`、`tool-catalog.js`，不含测试用的 `host-memory.js`） |
+| 边界 | `arch-boundary.test.js` 的 `ALLOWED` 现在只剩 6 个宿主接触面：`host-dsh.js`、`index.js`、`service.js`、`client.js`、`client.dicts.js`、`client.styles.js`；其余运行时 `.js` 均零宿主标记（剥注释后扫描，状态机支持模板嵌套） |
+| 真实宿主冒烟（0.3.0-rc.4，`node scripts/host-smoke.mjs`） | profile / plugin add / dump-config / host start / startup log 全 PASS；在基线已存在的 `client module /plugins/events` 404 处 FAIL（未通过，不是本次回归）；未获得完整 PASS |
+| 未验证 | 真实模型会话行为（本次只重构调用方式，未改业务算法）；`client.js` 接入壳未拆（见 `docs/HANDOFF-2026-12-19-architecture-ports.md`）；无第二个正式适配器 |
+
+**最新一条（优先看）：Skills 挪到工具前 + 机器人保存条吸底（2026-12-19，未提交工作树）**
+
+| 项目 | 结果 |
+|---|---|
+| 改动 | 卡片顺序再改为 基本信息 → 工作容量 → MCP 服务器 → **Skills → 工具策略**（多数工具不必禁用）；机器人操作条（保存/删除）加 `wb-role-actions`，`position:sticky;bottom:-20px;z-index:3;margin:8px -20px -20px;padding:10px 20px 12px;border-top;background:var(--dsw-alias-bg-base,${SURFACE})`，在 `.wb-role` 滚动容器里始终贴底，长页面无需滚到底。`bottom:0` 会因滚动容器 20px 底部内边距漏出 20px 内容（实测 gap=20），必须 `bottom:-20px`（gap=0） |
+| 单测（本工作树实测） | `npm test` **779 tests / 779 pass / 0 fail**；`tool-groups.test.js` 仍 5 个：顺序断言改为 `roleMcp < roleSkills < roleTools`，并新增 `.wb-actions wb-role-actions` 存在且含按钮的断言；`node --test size-limit.test.js` 通过（`client.js` 6166 行不变——只移动一行并加类名，LEGACY 不变）；`npm pack --dry-run` 57 files |
+| 真实宿主（0.3.0-rc.4，隔离 DSH_HOME + 真实 web profile 拷贝，临时脚本/截图 `.build/*` gitignored） | ego-browser 实测 `.wb-card-title` 顺序：基本信息 / 工作容量 / MCP 服务器 · 3 / Skills · 58 / 工具策略 · 59。`.wb-role-actions` 在 `scrollTop=0` 时已可见（barBottom=873=scrollerBottom，gap=0），滚到 55%（scrollTop 1317 / scrollHeight 2394）仍贴底可见；计算背景 `rgb(255,255,255)`（不透明）；浅色主题截图 `.build/ui-real-sticky-top.png`、`.build/ui-real-sticky.png` 人工核对过 |
+| 未验证 | 深色主题下的吸底条背景（`--dsw-alias-bg-base` 取自面板作用域，浅色实测不透明白色；深色未测）；真实浏览器点保存/删除按钮（仍只有单测）；真实用户运行中的 web host 3080 刷新后是否拿到新 styles（隔离宿主已实测） |
+
+**机器人页顺序、整组勾选、工具按名家族归类（2026-12-19，未提交工作树）**
+
+| 项目 | 结果 |
+|---|---|
+| 改动 | 机器人表单卡片顺序改为 基本信息 → 工作容量 → **MCP 服务器 → 工具策略 → Skills**；每个工具分组标题右侧有整组按钮（整组都已勾选时显示「全不选」→ 清本组；否则显示「全选」→ 勾本组，只改本组）；`toolGroups()` 在 7 个内置组之后新增按名字家族自动成组（第一个 `_` 之前的同前缀 ≥2 个工具 → `{id:'family:<prefix>', label:<前缀去 _>}`），单个未知工具进「其他」，内置规则优先（`job_*` 仍归后台任务）。宿主 `getAll()` 的 ToolDefinition 没有分类字段，所以是名字规则不是语义分类 |
+| 单测（本工作树实测） | `npm test` **779 tests / 779 pass / 0 fail**；`tool-groups.test.js` 增至 5 个（新增 name-family 分组纯函数测试、RoleBody 卡片顺序 + 组按钮点击后 `panel.roleDraft.allow` 的测试）；`node --test size-limit.test.js` 通过（`client.js` 6166 行，LEGACY 同步 6166）；`npm pack --dry-run` 57 files |
+| 真实宿主（DSH 0.3.0-rc.4，隔离 `DSH_HOME` + 拷贝真实 web profile，临时 workbench workspace；`.build/real-prof-hold.mjs`、`.build/ui-real-order.png` 均 gitignored） | ego-browser 打开机器人页，实测 `.wb-card-title` 顺序：`基本信息` / `工作容量` / `MCP 服务器 · 3` / `工具策略 · 59` / `Skills · 58`；7 个 `.wb-tool-group-head` 都带「全不选」按钮（页面加载时默认全选）；分组计数 19/10/11/8/3/3/5。在页面里点了「工作台」组的「全不选」：该组 19 个复选框 19→0、按钮变「全选」，其他组仍全勾（文件与命令 10/10）；再点一次 0→19、按钮变回「全不选」。截图人工核对过布局 |
+| 未验证 | 真实浏览器里点组按钮后**再点保存**（点了组按钮验证了复选框与按钮文案变化，但没有点 UI 的保存按钮；单测断言了 `onClick` 对 `panel.roleDraft.allow` 的影响）；用户自定义工具在真实宿主里的自动分组（纯函数单测覆盖，真实 profile 没有自定义工具）；真实用户的 web host 未重启/刷新（本次只改 client，刷新页面即可） |
+
+**按机器人 MCP 优先 + 工具列表分组 + skills 目录修复（2026-12-19，未提交工作树）**
+
+| 项目 | 结果 |
+|---|---|
+| 语义 | MCP 工具（`mcp__*`）只由机器人的 MCP 服务器勾选控制，工具策略只管非 MCP 工具：`applyRolePolicy` 丢弃历史 `allow`/`deny` 里的 MCP 名，allow 模式把 MCP 选择放行的工具显式并入 `filter.allow`，deny 模式把未放行的并入 `filter.deny`；`allow` 非空但剔除后为空时保留 `allow: []`（全不放行）；界面改工具勾选保存时不再保留 MCP 名。局限不变：只控全局挂载的 MCP，`dsh-mcp-autoload` 的 agent-scoped 注册不受控 |
+| UI | 工具网格不列 `mcp__*`，按 8 类分组（工作台 / 文件与命令 / 智能体与消息 / 目标与计划 / 后台任务 / MCP 资源 / 技能与插件 / 其他），卡片新增 `roleToolsMcpNote` 说明；未知新工具落「其他」仍可选 |
+| skills 0 的根因 | 真实 web profile 的 workbench 配置没写 `cwd`（`DEFAULTS.cwd = undefined`）且启动初期 `runtime.projects` 为空 → `api.skills()` 的 cwds 为空 → 循环不执行直接返回 `[]`，**不抛错、不写日志**，面板只显示「宿主没有报告可用的 skills」。修复：`config.cwd` 缺失时回退 `process.cwd()` |
+| 单测（本工作树实测） | `npm test` **777 tests / 777 pass / 0 fail**（另一会话的 `compose-drawer.test.js` 3 个已计入；本次新增 `tool-groups.test.js` 3 个：分组纯函数、RoleBody 构图不含 `mcp__*`、旧 allow/deny 的 MCP 名保存时丢弃；`bot-access.test.js` 仍 9 个但 MCP 断言改为新语义并扩充）；`node --test size-limit.test.js` 通过（`client.js` 6128 行，LEGACY 同步 6128）；`npm pack --dry-run` 57 files |
+| 真实宿主（DSH 0.3.0-rc.4，隔离 `DSH_HOME`，拷贝真实 web profile 的 patch / package.json + node_modules 软链，workbench 用临时 workspace 隔离；临时脚本 `.build/real-prof-probe.mjs`、`.build/real-prof-hold.mjs`、`.build/ui-real-*.png` 均 gitignored，不进仓库） | 修复前该隔离宿主 `workbench/skills` = **0**；修复后 **58**。`workbench/tools` **72**（含 13 个 `mcp__*`，界面工具策略计数 **59**）；`workbench/mcpServers` **3**（`codegraph`、`magpie-artifacts`、`magpie-memory`）。ego-browser 打开隔离宿主的机器人页实测文本：`工具策略 · 59`、8 个分组（工作台 19 / 文件与命令 10 / 智能体与消息 11 / 目标与计划 8 / 后台任务 3 / MCP 资源 3 / 技能与插件 5）、`MCP 服务器 · 3`、`Skills · 58`，无 `mcp__*` 复选框。截图人工核对过分组标题与卡片布局 |
+| 未验证 | 真实模型会话中 MCP/skills 限制的实际生效（仍只有 fake registry / filter 单测）；真实用户的 web host（3080）与桌面 app 没有重启/刷新来加载新 host 代码（client 可能已热更）；没有在真实浏览器里点勾选并保存机器人（仅单测覆盖 RoleBody 构图与 `rolePolicyForSave`） |
+
+**新建需求抽屉只在需求页渲染（2026-12-19，未提交工作树）**
+
+| 项目 | 结果 |
+|---|---|
+| 根因 | `client.js` 的 `PageBody` 把 `state.composing ? h(ComposeCard…) : null` 误放在 `req` tab 非空列表 `.wb-body` 的实参里，不是 `.wb-panel` 的直接子节点。其他 tab 点击后 `composing=true`（按钮置灰、localStorage 落盘）却不渲染抽屉；`req` 空列表的 `EmptyCard` 分支同样没有抽屉 |
+| 修复 | 仅调整括号：把该条件移成 `.wb-panel` 与 `HeadBar`、tab 内容并列的子节点；状态与提交流程不变。`core` 新增导出 `WorkbenchPage`/`ComposeCard` 供测试 |
+| 单测（本工作树实测） | 新增 `compose-drawer.test.js` 3 个（五个 tab 都开、`req` 空列表仍开、`composing=false` 不开）；`npm test` **774 tests / 774 pass / 0 fail**；`node --test size-limit.test.js` 通过（`client.js` 6069 行不变）；`npm pack --dry-run` 57 files |
+| 真实宿主（隔离 `DSH_HOME`，`.build/hold-host.mjs` 链接本 checkout，DSH 0.3.0-rc.4） | 刷新拿到新 bundle 后，在需求 / 事件 / 关系 / 机器人 / 设置五个 tab 逐个点「＋ 新建需求」，`.wb-drawer` 都出现、标题输入框自动聚焦（`activeElement=INPUT`），Escape 关闭后按钮恢复可点。隔离 profile 无账号时宿主自己的「开始使用」登录弹窗会挡住点击，验证前先关闭，与本插件无关 |
+| 未验证 | 用户自己的桌面 profile（同一份 `client.js`，刷新页面加载新 bundle 即生效）没有由本次自动化直接覆盖；只验证了抽屉打开/关闭，没有提交新需求 |
+| 文档 | `docs/PANEL-CLIENT.md`、`docs/VALIDATION.md` |
+
+**工具目录空白修复 + 按机器人 MCP/skills（2026-12-19，未提交工作树）**
+
+| 项目 | 结果 |
+|---|---|
+| 单测（本工作树实测） | `npm test` **771 tests / 771 pass / 0 fail**；新增 `bot-access.test.js`（9 个测试：0.3 `getAll`/旧 `definitions`/`schemas` 兼容、MCP 服务器名最长前缀、MCP/skills 白名单保存与归一化、MCP 白名单与工具 allow/deny 相交、skills 按会话遮蔽与解除/改白名单、skills 服务缺失 fail-closed、wake 前按机器人遮蔽）；`wire-contract.test.js` 新增 1 个（选择辅助函数）；`service.test.js` 新增 1 个（JSON 解析/拒绝非法）；`client.js` 行数 6069（`size-limit.test.js` 的 LEGACY 同步） |
+| 真实宿主（本机 DSH 0.3.0-rc.4，隔离 `DSH_HOME` + 临时 web profile，`scripts/host-smoke.mjs` 的临时副本 `.build/live-smoke.mjs`，不进仓库） | `workbench/tools` **54 个工具**（含 `bash`/`edit`/`apply_patch`/`wb_bot_save`；修正前只有全局 23 个且 `bash` 等预设工具缺失；**更早版本是空白**）；`workbench/skills` **57 个 skills**（含 `dsh-doc` 等预设技能）；`workbench/mcpServers` 返回 `[]`（新 profile 未配 MCP，属预期）；`workbench/botSave` 带 `mcp`/`skills` JSON 参数往返成功、空串存为 `null`（=全部）；`hot reload` 通过。`client module`/`disable unload` 两步仍因宿主 `/plugins/events` 404 基线失败，未获得完整冒烟 PASS |
+| **未验证** | 真实宿主上模型会话实际按机器人隐藏 skills（目录消息、`skill` 工具拒绝、`/skill`）与 MCP 工具拒绝；仅由 `bot-access.test.js` 的 fake skills registry 与 fake tool registry 覆盖。未跑真实 LLM turn。真实宿主里 `tools.restrict` 对 54 个 preset/global 工具的 allow/deny 未用活会话验证（单测只断言传给 `restrict` 的 filter）。`dsh-mcp-autoload` 的会话级 scoped MCP 不受本功能控制（设计限制） |
+| 文档 | 双语 README、`docs/BOTS.md`、`docs/HARD-CONSTRAINTS.md`、`docs/VALIDATION.md`、`docs/HANDOFF-2026-12-19-bot-mcp-skills.md`、`AGENTS.md` |
+
 **最新一条（优先看）：审计修复第二批 + follow-up 硬化（2026-12-19，分支 `fix/audit-integration`，commit `c76ac65`，范围 `38294f6..c76ac65`）**
 
 | 项目 | 结果 |

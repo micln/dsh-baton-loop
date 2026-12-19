@@ -34,8 +34,8 @@ export function worktreeLines(worktree, workspacePath) {
 /** Payload text for the inbox message a wake delivers. */
 export function wakeMessageText(event, decision, context = {}) {
   // A bare string is the progress note (older call shape).
-  const ctx = typeof context === 'string' ? { progressNote: context } : (context ?? {})
-  const progressNote = typeof ctx.progressNote === 'string' ? ctx.progressNote : ''
+  const opts = typeof context === 'string' ? { progressNote: context } : (context ?? {})
+  const progressNote = typeof opts.progressNote === 'string' ? opts.progressNote : ''
   const lines = [
     `[wb:${event.id}] ${event.type} · ${event.source} · ${event.partition}`,
     `唤醒原因：${decision.reason}（${decision.level}）`,
@@ -44,7 +44,7 @@ export function wakeMessageText(event, decision, context = {}) {
   const payload = event.payload ?? {}
   if (typeof payload.summary === 'string' && payload.summary !== '') lines.push(payload.summary)
   else if (Object.keys(payload).length > 0) lines.push(JSON.stringify(payload).slice(0, 1_500))
-  lines.push(...worktreeLines(payload.worktree ?? ctx.worktree, ctx.workspacePath))
+  lines.push(...worktreeLines(payload.worktree ?? opts.worktree, opts.workspacePath))
   if (progressNote !== '') lines.push(progressNote)
   // The closing line is the only place that tells a freshly woken agent what the
   // workbench expects of it. Without the submit instruction the requirement never
@@ -94,12 +94,9 @@ export function wakeMessageText(event, decision, context = {}) {
 
 /** The inbox message one wake appends. Deterministic id ⇒ the inbox itself dedupes. */
 export function buildWakeMessage(event, decision, targetKey, context) {
-  return {
-    id: deriveWakeMessageId(event.seq, targetKey),
-    role: 'user',
-    content: [{ type: 'text', text: wakeMessageText(event, decision, context) }],
-    source: { kind: 'user' },
-  }
+  // Port-level message: `{ id, text }`. The host adapter turns this into its
+  // own inbox message shape (`content` blocks, role, source).
+  return { id: deriveWakeMessageId(event.seq, targetKey), text: wakeMessageText(event, decision, context) }
 }
 
 /** plugin entry */

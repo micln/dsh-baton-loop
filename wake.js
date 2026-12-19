@@ -13,7 +13,7 @@ import { stageWakeStillWanted } from './stages.js'
 
 /**
  * @param {object} deps
- * @param {object} deps.ctx plugin context (`get`, `sessions`).
+ * @param {object} deps.agentRuntime host agent port (recordedMessage/flush).
  * @param {object} deps.runtime plugin runtime.
  * @param {object} deps.config normalized plugin config.
  * @param {{keep: Function}} deps.retirement session retirement tracker.
@@ -23,11 +23,23 @@ import { stageWakeStillWanted } from './stages.js'
  * @param {(sessionId: string) => (string|null)} deps.roleOf role bound to a session.
  * @param {(id: string) => (object|undefined)} deps.getRole one role.
  * @param {(sessionId: string) => string} deps.applyRolePolicy re-apply a bound role's tool policy.
+ * @param {(sessionId: string) => Promise<string>} deps.applyRoleSkills apply the bound role's skill selection.
  * @param {Function} deps.wakePending wake an agent that has queued messages.
  * @param {Function} deps.reuseAgent the live handle of an existing session.
  * @param {Function} deps.createAgent open a fresh wake session.
  */
-export function createWake({ ctx, runtime, config, retirement, refreshProjects, projectAvailable, isLocalOrigin, roleOf, getRole, applyRolePolicy, wakePending, reuseAgent, createAgent }) {
+export function createWake({ agentRuntime, runtime, config, retirement, refreshProjects, projectAvailable, isLocalOrigin, roleOf, getRole, applyRolePolicy, applyRoleSkills, wakePending, reuseAgent, createAgent }) {
+/**
+ * Apply the bound bot's tool, MCP and skill policy before it gets any work.
+ * A failure must not fall through to an unrestricted wake.
+ */
+async function enforceRolePolicy(agent) {
+  const policy = applyRolePolicy(agent.id)
+  if (policy === 'failed' || policy === 'missing' || policy === 'no-agent') throw new Error(`cannot apply bot tool policy for ${agent.id}: ${policy}`)
+  const skills = await applyRoleSkills(agent.id)
+  if (skills === 'failed' || skills === 'missing' || skills === 'no-agent') throw new Error(`cannot apply bot skill policy for ${agent.id}: ${skills}`)
+}
+
 /** Resolve after `ms`; bounds waits so a pump can never hang for good. */
 function delay(ms) {
   return new Promise(resolve => {
@@ -112,9 +124,9 @@ async function wake(event, decision, issueId, issueLeadTarget = false) {
   // The progress section is frozen with the intent like the prompt decision:
   // the record may change before a replay, and the queued text must not.
   const progressNote = prior !== undefined ? (prior.progressNote ?? '') : progressNoteFor(event, progressIssue(event))
-  if (progressNote !== '') message.content[0].text = wakeMessageText(event, decision, { ...wakeContext, progressNote })
+  if (progressNote !== '') message.text = wakeMessageText(event, decision, { ...wakeContext, progressNote })
   const prompt = promptRole === null ? '' : rolePromptText(promptRole)
-  if (prompt !== '') message.content[0].text = `${prompt}\n\n${message.content[0].text}`
+  if (prompt !== '') message.text = `${prompt}\n\n${message.text}`
   const stillValid = () => {
     refreshProjects()
     const currentTask = event.payload?.taskId ? runtime.store.get('tasks', event.payload.taskId)?.task : undefined
@@ -139,22 +151,19 @@ async function wake(event, decision, issueId, issueLeadTarget = false) {
     if (!stillValid()) throw new Error(`project or recovery state unavailable before session access: ${event.id}`)
     agent = await reuseAgent(sessionId)
     if (!stillValid()) throw new Error(`project or recovery state unavailable after session access: ${event.id}`)
-    const policy = applyRolePolicy(agent.id)
-    if (policy === 'failed' || policy === 'missing' || policy === 'no-agent') throw new Error(`cannot apply bot tool policy for ${agent.id}: ${policy}`)
+    await enforceRolePolicy(agent)
     if (!stillValid()) throw new Error(`project or recovery state unavailable before wake: ${event.id}`)
-    const pending = [...(agent.inbox?.nextTurn ?? []), ...(agent.inbox?.nextStep ?? [])]
+    const pending = agent.pending()
     const queued = pending.find(item => item.id === message.id)
     if (queued !== undefined) {
-      if (JSON.stringify(queued.content) !== JSON.stringify(message.content)) throw new Error(`wake identity collision for ${message.id}`)
-      if (agent.status === 'idle') await wakePending(agent, doneKey, prior, stillValid)
+      if (queued.text !== message.text) throw new Error(`wake identity collision for ${message.id}`)
+      if (agent.status() === 'idle') await wakePending(agent, doneKey, prior, stillValid)
     } else {
-      const query = ctx.get('sessionQuery')
-      if (typeof query?.readSession !== 'function') throw new Error(`cannot verify wake ${message.id}: sessionQuery unavailable`)
-      const { events } = await query.readSession(sessionId)
-      const recorded = events.some(item => item.type === 'agent/inbox/spliced' && item.data?.inserted?.some(input => input.id === message.id && JSON.stringify(input.content) === JSON.stringify(message.content)))
-      if (!recorded) throw new Error(`wake ${message.id} delivery uncertain; manual confirmation required`)
+      const recorded = await agentRuntime.recordedMessage(sessionId, message.id)
+      if (!recorded.available) throw new Error(`cannot verify wake ${message.id}: sessionQuery unavailable`)
+      if (recorded.text !== message.text) throw new Error(`wake ${message.id} delivery uncertain; manual confirmation required`)
     }
-    if (!await ctx.sessions.flush(agent.session)) throw new Error(`cannot persist reconciled session wake ${message.id}`)
+    if (!await agentRuntime.flush(agent)) throw new Error(`cannot persist reconciled session wake ${message.id}`)
     if (promptRole !== null) markPrompted(agent.id, promptRole)
     runtime.store.put('meta', doneKey, { value: { ...prior, delivered: true } })
     if (!await runtime.store.flush()) throw new Error('cannot persist reconciled wake')
@@ -168,8 +177,7 @@ async function wake(event, decision, issueId, issueLeadTarget = false) {
     : await reuseAgent(sessionId)
   if (!stillValid()) throw new Error(`project or recovery state unavailable after session access: ${event.id}`)
 
-  const policy = applyRolePolicy(agent.id)
-  if (policy === 'failed' || policy === 'missing' || policy === 'no-agent') throw new Error(`cannot apply bot tool policy for ${agent.id}: ${policy}`)
+  await enforceRolePolicy(agent)
   if (!stillValid()) throw new Error(`project or recovery state unavailable before wake: ${event.id}`)
   // A comment or rejection resumes a session the requirement just retired.
   // Dropping the pending retirement is what keeps that conversation alive.
@@ -187,7 +195,7 @@ async function wake(event, decision, issueId, issueLeadTarget = false) {
   // without changing the order in which their followups were queued.
   const settle = async () => {
     await Promise.race([idle.catch(() => undefined), delay(config.wakeFlushTimeoutMs)])
-    if (!await ctx.sessions.flush(agent.session)) throw new Error(`cannot persist session wake ${message.id}`)
+    if (!await agentRuntime.flush(agent)) throw new Error(`cannot persist session wake ${message.id}`)
     if (promptRole !== null) markPrompted(agent.id, promptRole)
     runtime.store.put('meta', doneKey, { value: { at: Date.now(), sessionId: agent.id, eventId: event.id, delivered: true, rolePrompt: promptRole !== null, ...(progressNote === '' ? {} : { progressNote }) } })
     if (!await runtime.store.flush()) throw new Error('cannot persist wake delivery')

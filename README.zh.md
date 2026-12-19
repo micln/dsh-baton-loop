@@ -177,9 +177,15 @@ GitHub webhook 的 `issue_comment`（仅 PR 评论）、`pull_request_review_com
 
 ## 机器人
 
-机器人（bot）是全局共享的具名定义，不是 DSH 会话：它包含提示词、并发容量、可选模型和工具策略，可在面板「机器人」页编辑。本次集成暂不支持项目级机器人，未来可能考虑支持；项目设置可以选择全局机器人。历史内部字段和存储键可能仍叫 `role`，它们不是另一套机器人命名空间。
+机器人（bot）是全局共享的具名定义，不是 DSH 会话：它包含提示词、并发容量、可选模型、工具策略，以及可用的 **MCP 服务器**和 **skills** 白名单，可在面板「机器人」页编辑。本次集成暂不支持项目级机器人，未来可能考虑支持；项目设置可以选择全局机器人。历史内部字段和存储键可能仍叫 `role`，它们不是另一套机器人命名空间。
 
-机器人可设头像（一个 emoji 或一个字），留空时使用名字首字；编辑器提供头像面板，悬停或聚焦头像可查看详细信息。工具限制只能减少已有工具，MCP 与技能不按机器人区分。限制失败时 Baton 不会唤醒该会话，但宿主创建 hook 失败不能证明外部独立调用该会话也被阻止。
+机器人可设头像（一个 emoji 或一个字），留空时使用名字首字；编辑器提供头像面板，悬停或聚焦头像可查看详细信息。编辑器里的工具、MCP 服务器、Skills 都是勾选网格，默认全选：取消勾选即从该机器人的会话里移除。宿主在 DSH 0.3 下把预设自己的本地工具与技能挂载在预设作用域里，所以目录读取的是「全局 + 唤醒预设」的合并视图（不会再出现工具格空白）。
+
+- **工具策略**：只配置**非 MCP** 工具，只能收窄已有工具（`allow` / `deny`），加工具要靠预设。卡片顺序是「MCP 服务器 → Skills → 工具策略」；机器人页很长，底部保存/删除操作条会始终贴在面板底部（不用滚到底）。编辑器采用分区卡片式设置界面：基本信息用头像 + 显示名/id 的 profile 布局，每个字段的说明文字跟在对应控件下面；MCP 服务器 / Skills / 工具策略的卡片标题右侧有数量徽标与批量操作。工具网格按类别分组（工作台 / 文件与命令 / 智能体与消息 / 目标与计划 / 后台任务 / MCP 资源 / 技能与插件 / 其他），每个分组标题右侧还有整组的「全选 / 全不选」按钮。内置工具按名称归到固定类别；你自己新增的工具按名字前缀自动成组（第一个 `_` 前相同的一段至少有 2 个工具时，如 `jira_create` + `jira_search` → `jira` 组），认不出的单个工具放「其他」仍可单独勾选。
+- **MCP 服务器**：MCP 服务器提供的工具（名字以 `mcp__` 开头）**不出现在工具网格里**，只由这里的服务器勾选控制——这是唯一的开关，不存在和工具策略的冲突：勾选的服务器其工具可用，未勾选的服务器其工具不可用。项目级按会话自动挂载的 MCP（如 `dsh-mcp-autoload`）由它自己的会话作用域管理，不受这里控制。
+- **Skills**：未勾选的技能会在该机器人的会话作用域里被同名的不可调用条目遮蔽，因此不会出现在技能目录里，`skill` 工具加载和 `/skill` 调用也会被拒绝；其他机器人的会话不受影响。绑定、改机器人或在每次唤醒前都会重新应用，技能目录变化后下一次唤醒会补上新的隐藏项。
+- **旧机器人兼容**：没有这两个字段的历史机器人视为不限制（全部可用）。`mcp` / `skills` 存为白名单数组；`null`/缺省表示全部，空数组表示一个都不允许。旧版界面可能把 MCP 工具名写进了 `allow` / `deny`：这些 MCP 名字现在会被忽略（以 MCP 服务器选择为准），再次改动工具勾选时会被清掉。`wb_bot_save` 与 `botSave`/`roleSave` RPC 接受同样的选择（RPC 里是 JSON 数组字符串，空串表示全部）。
+- 限制失败时 Baton 不会唤醒该会话（工具、MCP 或 skills 任一应用失败都按失败处理），但宿主创建 hook 失败不能证明外部独立调用该会话也被阻止。旧宿主不认识新的 MCP/skills 参数时，面板不会静默丢弃你改过的选择，而是提示重启 DSH 后再保存。
 
 机器人工具为 `wb_bot_list`、`wb_bot_save` 和 `wb_bot_bind`；绑定时传 `sessionId` 和可选的 `botId`。
 
@@ -284,6 +290,8 @@ npm pack --dry-run
 ```
 
 结构：`index.js`（宿主插件：装配、boot/dispose 与对外 api），其组成部分拆在 `dispatch-loop.js`（总线推进与 dispatch：wake 启动按序、settle 后台并发）、`emit-event.js`（单事件写入路径）、`projects.js`（`.baton/` 快照）、`settings-api.js`、`roles.js`、`queue.js`、`liveness.js`、`agent-sessions.js`、`wake.js` / `wake-message.js`、`queries.js`、`commands-api.js`、`ingress-http.js`、`plugin-config.js`、`restart.js`；`workspace-sync.js`（把会话挂回 cwd 所属工作区）、`bus.js`（信封、claim/lease、连续游标、死信）、`policy.js`（决策链与闸门）、`issue.js`（issue/task 状态机辅助函数）、`flows.js`（状态与事件模型定义：状态、事件、触发器、消费方、设计迁移）、`store.js`（storage-domain 表 + 同步影子）、`tools.js` + `tools-progress.js` + `tools-ci.js`（十八个工具）、`ci-link.js`（CI / PR 关联与 CI 门禁）、`mr-link.js`（MR 评论与新提交审查联动）、`mr-watch.js`（用本机 gh/glab/gt CLI 自动发现 MR）、`progress.js`（需求进度记录）、`commands.js`（工具与面板共用的载荷构造）、`service.js` + `wire.js` + `typert.js`（Remote 面）、`client.js`（浏览器 bundle）。
+
+架构分三层：**内核**（`bus/policy/issue/flows/stages/progress/settings/project-files/...`，只 import `node:*` 与内核）→ **端口**（[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §2 的 6 类能力：agentRuntime、toolPolicy、workspaces+sessions、models、http、storage；`port-contract.test.js` 用共享契约钉语义）→ **适配器**（`host-dsh.js` 是唯一的 DSH 适配器，`index.js` 是组合根；`client*.js` 是 DSH 客户端接入壳）。宿主调用只能出现在 `arch-boundary.test.js` 的 `ALLOWED` 清单里，内核出现 `ctx`/DSH 服务名直接单测失败；`ALLOWED` 是棘轮，只许减不许增。目标是换 harness 或做独立应用时只换适配器与组合根，不动内核。
 
 `WB_DEBUG=1` 会把启动轨迹写到 `/tmp/wb-workbench-debug.log`。
 

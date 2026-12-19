@@ -33,12 +33,13 @@ export function projectWriteAmbiguous(error) {
  * @param {(id: string) => (object|undefined)} deps.getRole one role.
  * @param {(sessionId: string, roleId: string) => unknown} deps.bindRole bind a session to a role.
  * @param {(sessionId: string) => string} deps.applyRolePolicy re-apply a bound role's tool policy.
+ * @param {(sessionId: string) => Promise<string>} deps.applyRoleSkills apply the bound role's skill selection.
  * @param {Function} deps.createAgent open a fresh wake session.
  * @param {(sessionId: string) => Promise<boolean>} deps.discardAgent roll back a session createAgent returned.
  * @param {(issue: object) => Promise<object|undefined>} [deps.prepareWorktree] per-requirement worktree, see worktree.js.
  * @param {(issue: object) => object} [deps.stageStart] extra `issue.started` payload for a project with stages (stages.js); `{}` otherwise.
  */
-export function createQueue({ runtime, config, trace, emit, commandKey, localSessionOrigin, refreshProjects, projectAvailable, knob, autoAssignTarget, getRole, bindRole, applyRolePolicy, createAgent, discardAgent, prepareWorktree, stageStart }) {
+export function createQueue({ runtime, config, trace, emit, commandKey, localSessionOrigin, refreshProjects, projectAvailable, knob, autoAssignTarget, getRole, bindRole, applyRolePolicy, applyRoleSkills, createAgent, discardAgent, prepareWorktree, stageStart }) {
 /**
  * Start the requirements this agent may work on now: a requirement in `ready`
  * waits here until the agent has a free slot, which is what makes the queue
@@ -67,6 +68,8 @@ async function startIssue(issue) {
       bindRole(agent.id, issue.assignee)
       const policy = applyRolePolicy(agent.id)
       if (policy === 'failed' || policy === 'missing' || policy === 'no-agent') throw new Error(`cannot apply bot tool policy for ${agent.id}: ${policy}`)
+      const skills = await applyRoleSkills(agent.id)
+      if (skills === 'failed' || skills === 'missing' || skills === 'no-agent') throw new Error(`cannot apply bot skill policy for ${agent.id}: ${skills}`)
     }
     if (!projectAvailable(issue)) throw new Error(`project unavailable before starting ${issue.id}`)
     const summary = `需求已分配给你：${issue.title}`

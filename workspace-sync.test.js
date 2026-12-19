@@ -4,6 +4,7 @@ import { mkdtempSync, mkdirSync, realpathSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createWorkspaceSync, DEFAULT_BATCH } from './workspace-sync.js'
+import { createDshHost } from './host-dsh.js'
 
 function stage() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'baton-ws-sync-')))
@@ -56,7 +57,8 @@ function harness({ dirs, workspaces, live = [], stored = [], issues = [], regist
     inject: (deps, callback) => { callback({ workspaceRegistry: services.workspaceRegistry, effect: () => {} }) },
   }
   const runtime = { status: {}, disposed: false }
-  const sync = createWorkspaceSync({ ctx, runtime, config: {}, trace: () => {}, issues })
+  const host = createDshHost(ctx)
+  const sync = createWorkspaceSync({ workspaces: host.workspaces, sessions: host.sessions, runtime, config: {}, trace: () => {}, issues })
   return { sync, runtime, records, calls, created, ctx }
 }
 
@@ -108,7 +110,8 @@ test('the sweep honours the batch size and finishes the rest next time', async (
   const h = harness({ dirs: new Map(), workspaces: [project], live })
   h.sync.start()
   h.sync.stop()
-  const sync = createWorkspaceSync({ ctx: h.ctx, runtime: h.runtime, config: { workspaceSyncBatch: 2 }, trace: () => {} })
+  const host = createDshHost(h.ctx)
+  const sync = createWorkspaceSync({ workspaces: host.workspaces, sessions: host.sessions, runtime: h.runtime, config: { workspaceSyncBatch: 2 }, trace: () => {} })
   await sync.sweep()
   assert.equal(h.records[0].sessionIds.length, 2)
   await sync.sweep()
@@ -123,7 +126,8 @@ test('stored sessions are attached newest first, and the backlog is drained once
     sessionOf('elsewhere', '/nowhere', 5),
   ]
   const h = harness({ dirs: new Map(), workspaces: [project], stored })
-  const sync = createWorkspaceSync({ ctx: h.ctx, runtime: h.runtime, config: { workspaceSyncBatch: 1 }, trace: () => {} })
+  const host = createDshHost(h.ctx)
+  const sync = createWorkspaceSync({ workspaces: host.workspaces, sessions: host.sessions, runtime: h.runtime, config: { workspaceSyncBatch: 1 }, trace: () => {} })
   await sync.sweep()
   assert.deepEqual(h.records[0].sessionIds, ['new'])
   await sync.sweep()
