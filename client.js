@@ -499,6 +499,13 @@ window.__ModuleLoader__.load({
         : !deny.some(item => sameBotTool(item, name)))
     }
 
+    /** Tools matching a search phrase, case-insensitive; an empty phrase keeps the whole list. */
+    function filterToolNames(names, query) {
+      const list = Array.isArray(names) ? names : []
+      const needle = String(query ?? '').trim().toLowerCase()
+      return needle === '' ? list : list.filter(name => String(name).toLowerCase().includes(needle))
+    }
+
     function deniedTools(draft, tools) {
       const selected = Array.isArray(draft?.allow) ? draft.allow : []
       const unknown = (Array.isArray(draft?.deny) ? draft.deny : [])
@@ -2035,23 +2042,20 @@ window.__ModuleLoader__.load({
       })
     }
 
-    /** Delivery tiers are noise in a timeline; two or more become one row. */
-    const QUIET_LEVELS = new Set(['L2', 'L3', 'L4'])
-
+    /** Routine wake decisions fold behind one row; comments and blocked gate results stay visible. */
     function groupActivity(items) {
       const out = []
       for (const item of Array.isArray(items) ? items : []) {
-        const quiet = item.kind === 'decision'
+        const routine = item.kind === 'decision'
           && item.decision !== undefined
-          && item.decision.suppressed !== true
-          && QUIET_LEVELS.has(item.decision.level)
+          && !item.decision.suppressed
         const last = out[out.length - 1]
-        if (quiet && last !== undefined && last.kind === 'group' && last.level === item.decision.level) {
+        if (routine && last !== undefined && last.kind === 'group') {
           last.items.push(item)
           continue
         }
-        if (quiet) {
-          out.push({ kind: 'group', key: 'g:' + item.key, level: item.decision.level, items: [item] })
+        if (routine) {
+          out.push({ kind: 'group', key: 'g:' + item.key, items: [item] })
           continue
         }
         out.push(item)
@@ -4101,7 +4105,9 @@ window.__ModuleLoader__.load({
     function ProgressSection({ t, issue, shell }) {
       const view = progressView(issue.progress)
       if (view === null) return null
-      return h('details', { className: 'wb-loop wb-fold', open: true },
+      // Routine progress stays folded; a blocker or a send-back is the reason to open it.
+      const open = view.rejection !== null || view.rows.some(row => row.key === 'blocker')
+      return h('details', { className: 'wb-loop wb-fold', open: open ? true : undefined },
         h('summary', { className: 'wb-section-title' }, h(Glyph, { name: 'edit', size: 12 }), t('progressTitle'),
           view.updatedAt === null ? null : h('span', { className: 'wb-devtag' }, relTime(view.updatedAt))),
         view.rejection === null ? null : h('div', { className: 'wb-callout', 'data-tone': 'warn' }, h(Glyph, { name: 'alert', size: 14 }),
@@ -4129,6 +4135,48 @@ window.__ModuleLoader__.load({
           h('span', { className: 'wb-pill', 'data-tone': pr.state === 'merged' ? 'review' : pr.state === 'closed' ? 'muted' : 'success' }, t(`pr_${pr.state}`)),
           link(pr.url, pr.number === null ? pr.url : `PR #${pr.number}`),
           pr.branch === '' ? null : h('code', { className: 'wb-devtag' }, pr.branch)))))
+    }
+
+    /** Secondary detail facts live behind one quiet toggle so the header stays skim-able. */
+    function DetailMore({ t, children }) {
+      const [open, setOpen] = React.useState(false)
+      return h(React.Fragment, null,
+        h('button', {
+          type: 'button',
+          className: 'wb-more-btn',
+          'aria-expanded': open,
+          onClick: () => setOpen(value => !value),
+        }, t(open ? 'less' : 'more'), h('span', { className: 'wb-caret', 'aria-hidden': 'true' }, open ? '▴' : '▾')),
+        open ? h('div', { className: 'wb-detail-more' }, children) : null)
+    }
+
+    /** Row density is a rare view choice: keep it behind the toolbar's overflow menu. */
+    function ViewMenu({ t, density, onDensity }) {
+      const current = density ?? 'comfortable'
+      const close = event => {
+        const details = event.currentTarget.closest('details')
+        if (details !== null) details.open = false
+      }
+      return h('details', {
+        className: 'wb-viewmenu',
+        onKeyDown: event => { if (event.key === 'Escape') event.currentTarget.open = false },
+      },
+      h('summary', { className: 'wb-viewmenu-btn', title: t('viewOptions'), 'aria-label': t('viewOptions') }, h(Glyph, { name: 'more', size: 14 })),
+      h('div', { className: 'wb-viewmenu-backdrop', onClick: close }),
+      h('div', { className: 'wb-viewmenu-pop', role: 'menu', 'aria-label': t('viewOptions') },
+        [['comfortable', t('densityComfortable')], ['compact', t('densityCompact')]].map(([value, label]) =>
+          h('button', {
+            key: value,
+            type: 'button',
+            role: 'menuitemradio',
+            'aria-checked': current === value,
+            className: 'wb-viewmenu-item',
+            'data-on': current === value,
+            onClick: event => {
+              close(event)
+              if (value !== current) onDensity(value)
+            },
+          }, h('span', null, label), current === value ? h(Glyph, { name: 'check', size: 12 }) : null))))
     }
 
     function PageBody(props) {
@@ -4530,8 +4578,8 @@ window.__ModuleLoader__.load({
         ? t('unassigned')
         : ownerRole?.name ?? issue.assignee
 
-      // Assigning is part of reading the requirement, so it sits in the header
-      // instead of a card in the middle of the page; picking a role is the action.
+      // Assigning is part of reading the requirement, so it sits in the header's
+      // More panel instead of a card in the middle of the page; picking a role is the action.
       const assignControl = issue !== undefined && (issue.state === 'pool' || issue.state === 'open')
         ? h('label', { className: 'wb-select-wrap', title: t('assignHint') },
           h('span', null, t('assignTitle')),
@@ -4688,16 +4736,6 @@ window.__ModuleLoader__.load({
                 ? h('span', { className: 'wb-seg-count' }, String(counts[key]))
                 : null))),
             h('div', { className: 'wb-toolbar-end' },
-              h('button', {
-                type: 'button',
-                className: 'wb-density',
-                title: t('densityHint'),
-                onClick: () => {
-                  const next = (panel.get().density ?? 'comfortable') === 'compact' ? 'comfortable' : 'compact'
-                  panel.set({ density: next })
-                  persistDensity(panelStorage(), next)
-                },
-              }, t(state.density === 'compact' ? 'densityComfortable' : 'densityCompact')),
               pinnedProjects.length === 0 ? null : h('div', {
                 className: 'wb-recent',
                 role: 'group',
@@ -4752,7 +4790,15 @@ window.__ModuleLoader__.load({
                 onClick: () => { void chooseProject(item.key) },
               },
               h('span', { className: 'wb-project-item-name' }, item.title),
-              h('span', { className: 'wb-project-count' }, String(item.count))))))))),
+              h('span', { className: 'wb-project-count' }, String(item.count)))))),
+              h(ViewMenu, {
+                t,
+                density: state.density,
+                onDensity: value => {
+                  panel.set({ density: value })
+                  persistDensity(panelStorage(), value)
+                },
+              })))),
           state.notice === undefined ? null : h('div', { className: 'wb-notice' }, state.notice),
           state.error === undefined ? null : h('div', { className: 'wb-error' }, state.error),
           presetFailure === undefined ? null : h('div', { className: 'wb-error' }, `${t('presetFailed')}${presetFailure}`),
@@ -4817,7 +4863,7 @@ window.__ModuleLoader__.load({
                             return open >= total ? t('roleAllTools') : `${t('roleTools')} ${open}/${total}`
                           })()))))))),
               h(SplitHandle, { t }),
-              h('div', { className: 'wb-detail' }, h(RoleBody, { t, state, remote })))
+              h('div', { className: 'wb-detail' }, h(RoleBody, { key: state.roleId ?? '', t, state, remote })))
             : state.issues.length === 0
             ? h('div', { className: 'wb-body wb-body-empty' },
               h(EmptyCard, { t, copied: state.copied === true, onCopy: () => { void copyPrompt() } }))
@@ -4889,32 +4935,33 @@ window.__ModuleLoader__.load({
                             ? t('sessionLive')
                             : workerStatus === 'idle' ? t('sessionIdle') : t('sessionEnded')} `,
                           h(SessionRef, { t, shell, sessionId: issue.leadSessionId })),
-                        unavailableSessionOrigin(t, issue, workerStatus) === null
-                          ? null
-                          : h('span', { className: 'wb-pill' }, unavailableSessionOrigin(t, issue, workerStatus)),
-                        h('span', {
-                          className: 'wb-pill',
-                          title: t('wakesHint').replace('{count}', String(issue.wakeCount)),
-                        }, h(Glyph, { name: 'bolt', size: 11 }), `${t('wakes')} ${issue.wakeCount}`),
-                        issue.phase === null || issue.phase === undefined
-                          ? null
-                          : h('span', { className: 'wb-pill' }, t(`phase_${issue.phase}`)),
-                        h(LoopPills, {
-                          t,
-                          issue,
-                          onCopy: async path => panel.set({ notice: (await copyText(path)) ? t('worktreeCopied') : t('failed') }),
-                        }),
-                        issue.labels.map(label => h('span', { key: label, className: 'wb-tag' }, `#${label}`)),
-                        assignControl,
-                        canClose
-                          ? h('button', {
-                            type: 'button',
-                            className: 'wb-btn',
-                            'data-tone': 'muted',
-                            style: { marginLeft: 'auto' },
-                            onClick: () => { void closeRequirement() },
-                          }, t('closeAction'))
-                          : null)),
+                        h(DetailMore, { key: issue.id, t },
+                          unavailableSessionOrigin(t, issue, workerStatus) === null
+                            ? null
+                            : h('span', { className: 'wb-pill' }, unavailableSessionOrigin(t, issue, workerStatus)),
+                          h('span', {
+                            className: 'wb-pill',
+                            title: t('wakesHint').replace('{count}', String(issue.wakeCount)),
+                          }, h(Glyph, { name: 'bolt', size: 11 }), `${t('wakes')} ${issue.wakeCount}`),
+                          issue.phase === null || issue.phase === undefined
+                            ? null
+                            : h('span', { className: 'wb-pill' }, t(`phase_${issue.phase}`)),
+                          h(LoopPills, {
+                            t,
+                            issue,
+                            onCopy: async path => panel.set({ notice: (await copyText(path)) ? t('worktreeCopied') : t('failed') }),
+                          }),
+                          issue.labels.map(label => h('span', { key: label, className: 'wb-tag' }, `#${label}`)),
+                          assignControl,
+                          canClose
+                            ? h('button', {
+                              type: 'button',
+                              className: 'wb-btn',
+                              'data-tone': 'muted',
+                              style: { marginLeft: 'auto' },
+                              onClick: () => { void closeRequirement() },
+                            }, t('closeAction'))
+                            : null))),
                     h(DetailScroll, { t, issueId: issue.id },
                       h(IssueBody, {
                         key: issue.id,
@@ -4951,8 +4998,6 @@ window.__ModuleLoader__.load({
                         : h('div', { className: 'wb-timeline' },
                           groupActivity(activity).map(item => item.kind === 'comment'
                             ? h(CommentRow, { key: item.key, t, comment: item.comment, state, shell })
-                            : item.kind === 'group' && item.items.length === 1
-                            ? h(DecisionRow, { key: item.key, t, decision: item.items[0].decision, shell })
                             : item.kind === 'group'
                             ? h('details', { key: item.key, className: 'wb-event wb-event-group' },
                               h('summary', { className: 'wb-event-summary' },
@@ -5254,6 +5299,7 @@ window.__ModuleLoader__.load({
       // The picker is a small fixed popover, not a field: anchored under the
       // avatar button, dismissed by Escape or a click on the transparent backdrop.
       const [picker, setPicker] = React.useState(null)
+      const [toolQuery, setToolQuery] = React.useState('')
       React.useEffect(() => {
         if (picker === null) return undefined
         const onKey = event => {
@@ -5322,6 +5368,7 @@ window.__ModuleLoader__.load({
       // mode switch the user found confusing.
       const names = Array.isArray(state.tools) ? state.tools : []
       const ticked = new Set(Array.isArray(draft.allow) ? draft.allow : [])
+      const shownTools = filterToolNames(names, toolQuery)
       const changeTools = selected => panel.set({ roleDraft: changeRoleTools(draft, selected, names), roleError: undefined })
       const toggleTool = name => {
         const next = new Set(ticked)
@@ -5482,10 +5529,22 @@ window.__ModuleLoader__.load({
               disabled: state.busy || names.length === 0,
               onClick: () => changeTools([]),
             }, t('roleToolsClear'))),
+          names.length === 0 ? null : h('div', { className: 'wb-search-wrap wb-role-toolsearch' },
+            h(Glyph, { name: 'search', size: 12 }),
+            h('input', {
+              className: 'wb-search',
+              type: 'search',
+              value: toolQuery,
+              placeholder: t('roleToolsSearch'),
+              'aria-label': t('roleToolsSearch'),
+              onChange: event => setToolQuery(event.target.value),
+            })),
           names.length === 0
             ? h('p', { className: 'wb-hint' }, t('roleToolsEmpty'))
+            : shownTools.length === 0
+            ? h('p', { className: 'wb-hint' }, t('roleToolsNoMatch'))
             : h('div', { className: 'wb-checks' },
-              names.map(name => h('label', {
+              shownTools.map(name => h('label', {
                 key: name,
                 className: 'wb-check',
                 'data-on': ticked.has(name),
@@ -5666,7 +5725,7 @@ window.__ModuleLoader__.load({
       needsMeReason,
       /** Loop facts the detail pane reads off `getIssue` (stages, progress, CI/PR, review, blocks). */
       blockNeeds, stageGated, stageInfo, durationText, ciView, progressView, machineReviewView,
-      LoopPills, StageSection, ProgressSection, LinksSection,
+      LoopPills, StageSection, ProgressSection, LinksSection, DetailMore, ViewMenu,
       /** The shell's live pending interactions, joined to a requirement's session. */
       pendingSummary,
       pendingDecisions,
@@ -5677,7 +5736,7 @@ window.__ModuleLoader__.load({
       sessionStatus,
       unavailableSessionOrigin,
       botRpc,
-      selectedTools,
+      selectedTools, filterToolNames, RoleBody,
       deniedTools,
       roleDraftPolicy,
       changeRoleTools,

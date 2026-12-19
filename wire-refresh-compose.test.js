@@ -229,17 +229,19 @@ test('row density is remembered across reloads', () => {
   assert.equal(client.core.readDensity(memoryStorage({ [client.core.DENSITY_KEY]: 'wide' })), 'comfortable')
 })
 
-test('quiet delivery tiers collapse into one expandable timeline row', () => {
+test('routine wake decisions fold into one expandable timeline row, exceptions stay visible', () => {
   const decision = (seq, level, suppressed) => ({ kind: 'decision', key: 'd:' + seq + ':' + level, decision: { seq, level, suppressed } })
   const comment = { kind: 'comment', key: 'c:1', comment: { id: '1' } }
   const grouped = client.core.groupActivity([
     decision(1, 'L2'), decision(2, 'L2'), comment,
-    decision(3, 'L1'), decision(4, 'L2', true), decision(5, 'L2'), decision(6, 'L3'),
+    decision(3, 'L1'), decision(4, 'L2', true), decision(5, 'L2'), decision(6, 'L3'), decision(7, 'L2', 'budget'),
   ])
-  assert.deepEqual(grouped.map(item => item.kind), ['group', 'comment', 'decision', 'decision', 'group', 'group'])
-  assert.equal(grouped[0].items.length, 2, 'consecutive L2 deliveries become one row')
-  assert.equal(grouped[4].items.length, 1, 'a single delivery stays visible as its own row')
-  assert.equal(grouped[5].level, 'L3', 'different tiers never merge')
+  assert.deepEqual(grouped.map(item => item.kind), ['group', 'comment', 'group', 'decision', 'group', 'decision'])
+  assert.deepEqual(grouped[0].items.map(item => item.decision.seq), [1, 2], 'consecutive routine wakes become one row')
+  assert.equal(grouped[2].items.length, 1, 'a single routine wake folds too')
+  assert.deepEqual(grouped[4].items.map(item => item.decision.seq), [5, 6], 'adjacent routine wakes share one fold regardless of tier')
+  assert.equal(grouped[3].decision.suppressed, true, 'a blocked gate result stays visible')
+  assert.equal(grouped[5].decision.suppressed, 'budget', 'string gate results are exceptions too')
   assert.deepEqual(client.core.groupActivity([]), [])
   assert.deepEqual(client.core.groupActivity(undefined), [])
 })

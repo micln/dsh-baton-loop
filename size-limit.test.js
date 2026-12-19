@@ -27,7 +27,13 @@ const LEGACY = {
   // outputs fold, the read-only progress block, CI/PR links, machine-review and
   // stage-gate wording on the review card, block needs. Its strings and CSS went
   // to the chunks and the glyph path table moved to client.styles.js (-14).
-  'client.js': 5878,
+  // 5937 (2026-12-19, branch feat/quiet-task-list) bought the quiet panel: the
+  // two-line issue row (full-width title, second-line owner/ID affordances),
+  // DetailMore (secondary header facts behind "More"), ViewMenu (density in the
+  // toolbar overflow), folded routine progress and wake decisions, and the bot
+  // tool search. Strings went to client.dicts.js, CSS and the `more` glyph to
+  // client.styles.js, tests to quiet-row.test.js and quiet-panel.test.js.
+  'client.js': 5937,
 }
 
 const dir = new URL('.', import.meta.url)
