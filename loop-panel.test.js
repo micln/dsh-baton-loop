@@ -49,9 +49,9 @@ test('every host settings field is rendered with a label, help line and a fittin
   assert.equal(kinds.autoReviewer, 'reviewer', 'a bot dropdown with an "off" choice, not free text')
   assert.equal(core.settingsControlKind({ key: 'mrReviewer', kind: 'text' }), 'reviewer', 'MR auto review uses the same bot dropdown with an "off" choice')
   assert.equal(kinds.worktreeMode, 'enum')
-  // mrWatch is a plain enum from the host: its four options come from the dictionaries.
-  assert.equal(core.settingsControlKind({ key: 'mrWatch', kind: 'enum', options: ['off', 'auto', 'gh', 'glab'] }), 'enum')
-  for (const option of ['off', 'auto', 'gh', 'glab']) {
+  // mrWatch is a plain enum from the host: its options come from the dictionaries.
+  assert.equal(core.settingsControlKind({ key: 'mrWatch', kind: 'enum', options: ['off', 'auto', 'gh', 'glab', 'gt'] }), 'enum')
+  for (const option of ['off', 'auto', 'gh', 'glab', 'gt']) {
     for (const lang of ['en', 'zh']) assert.equal(typeof DICTS[lang][`settingsOption_mrWatch_${option}`], 'string', `${lang}.settingsOption_mrWatch_${option}`)
   }
   for (const key of ['humanFinalAcceptance', 'reviewerDifferentModel', 'requireCiPass', 'devMode']) {
