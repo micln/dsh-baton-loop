@@ -26,7 +26,7 @@ function fakeCli(routes) {
     const match = Object.keys(routes).find(prefix => key.startsWith(prefix))
     if (match === undefined) throw Object.assign(new Error(`unexpected CLI call: ${key}`), { stderr: '' })
     let value = routes[match]
-    if (typeof value === 'function') value = value(args, options)
+    if (typeof value === 'function') value = await value(args, options)
     if (value instanceof Error) throw value
     return { stdout: typeof value === 'string' ? value : JSON.stringify(value ?? []), stderr: '' }
   }
@@ -60,18 +60,17 @@ function initRepo(root) {
   git(root, '-c', 'user.name=baton', '-c', 'user.email=baton@example.invalid', 'commit', '-q', '-m', 'init')
 }
 
-test('a gh scan links the PR, opens a read-only reviewer, writes the comment and wakes the lead once; rescans and new shas dedupe correctly', async () => {
+test('a gh scan links the PR, opens a read-only reviewer; historical comments are baselined and only a new comment wakes the lead; rescans and new shas dedupe', async () => {
   const created = []
   let sha = 'sha-1'
+  let comments = [{ id: 101, body: 'please fix the lint', user: { login: 'alice', type: 'User' } }]
   const url = 'https://github.com/o/r/pull/7'
   const cli = fakeCli({
-    'git remote get-url origin': 'https://github.com/o/r.git\n',
     'gh pr list': args => [{
       number: 7, url, title: 'Add login', headRefName: args[args.indexOf('--head') + 1], headRefOid: sha, state: 'OPEN',
     }],
-    'gh api repos/o/r/issues/7/comments?per_page=100': [{ id: 101, body: 'please fix the lint', user: { login: 'alice', type: 'User' } }],
-    'gh api repos/o/r/pulls/7/comments?per_page=100': [],
-    'gh api repos/o/r/pulls/7/reviews?per_page=100': [],
+    'gh api repos/o/r/issues/7/comments': () => comments,
+    'gh api ': [],
   })
   const plugin = await started({ mrWatch: 'gh', mrReviewer: 'verifier' }, { cliExec: cli.exec, createHook: options => created.push(options) })
   const { api, issueId, lead } = plugin
@@ -79,8 +78,8 @@ test('a gh scan links the PR, opens a read-only reviewer, writes the comment and
   const leadBefore = leadAgent.received.length
 
   const result = await api.runtime.mrWatch.scan()
-  assert.deepEqual(result, { at: result.at, ok: true, provider: 'gh', issues: 1, links: 1, comments: 1, errors: [] })
-  assert.equal(watchEvents(api).length, 2)
+  assert.deepEqual(result, { at: result.at, ok: true, provider: 'gh', issues: 1, links: 1, comments: 0, errors: [] })
+  assert.equal(watchEvents(api).length, 1, 'only the PR external event exists on first discovery')
   // The watcher only emitted external.received; nothing else exists before the pump.
   assert.equal(ofType(api, 'issue.linked').length, 0)
   assert.equal(ofType(api, 'issue.mr_review_requested').length, 0)
@@ -89,10 +88,10 @@ test('a gh scan links the PR, opens a read-only reviewer, writes the comment and
 
   await api.pumpNow()
   const external = watchEvents(api)
-  assert.equal(external.length, 2)
+  assert.equal(external.length, 1)
   const prExternal = external.find(event => event.payload?.kind === 'pr')
   assert.equal(prExternal.partition, 'external:mr-watch')
-  assert.equal(prExternal.dedupeKey, `mr-watch:pr:gh:${url}:sha-1:open`)
+  assert.equal(prExternal.dedupeKey, `mr-watch:pr:gh:${url}:sha-1:open:1`)
   assert.deepEqual(prExternal.payload, {
     kind: 'pr', action: 'synchronize', state: 'open', url, number: 7,
     branch: `baton/${issueId}`, sha: 'sha-1', title: 'Add login', issueId,
@@ -123,19 +122,28 @@ test('a gh scan links the PR, opens a read-only reviewer, writes the comment and
     assert.ok(prompt.includes(needle), `reviewer prompt mentions ${needle}`)
   }
   assert.equal(api.getIssue(issueId).state, 'in_progress', 'a review request never moves the state')
+  assert.equal(ofType(api, 'issue.commented').length, 0, 'the historical comment is not replayed')
+  assert.equal(leadAgent.received.length, leadBefore, 'the historical comment does not wake the lead')
 
-  const commented = ofType(api, 'issue.commented')
-  assert.equal(commented.length, 1)
-  assert.deepEqual(commented[0].payload.comment, { id: '101', actor: 'alice', body: 'please fix the lint' })
-  assert.ok(api.getIssue(issueId).comments.some(comment => comment.id === '101'))
-  assert.equal(leadAgent.received.length, leadBefore + 1, 'the MR comment wakes the lead once')
-  assert.match(leadAgent.received.at(-1).content[0].text, /please fix the lint/)
-  assert.equal(decisionsOf(api, 'issue.commented').length, 1)
-
-  // Same sha on a second scan: the store dedupe precheck emits nothing new.
+  // A comment added after the baseline is emitted with its kind namespace.
+  comments = [...comments, { id: 104, body: 'new review comment', user: { login: 'bob', type: 'User' } }]
   const second = await api.runtime.mrWatch.scan()
   assert.equal(second.links, 0)
-  assert.equal(second.comments, 0)
+  assert.equal(second.comments, 1)
+  await api.pumpNow()
+  const commented = ofType(api, 'issue.commented')
+  assert.equal(commented.length, 1)
+  assert.deepEqual(commented[0].payload.comment, { id: 'comment:104', actor: 'bob', body: 'new review comment' })
+  assert.ok(api.getIssue(issueId).comments.some(comment => comment.id === 'comment:104'))
+  assert.equal(leadAgent.received.length, leadBefore + 1, 'the new MR comment wakes the lead once')
+  assert.match(leadAgent.received.at(-1).content[0].text, /new review comment/)
+  assert.equal(decisionsOf(api, 'issue.commented').length, 1)
+  assert.equal(watchEvents(api).length, 2)
+
+  // Same state/sha and no further comment: nothing new is emitted or woken.
+  const third = await api.runtime.mrWatch.scan()
+  assert.equal(third.links, 0)
+  assert.equal(third.comments, 0)
   await api.pumpNow()
   assert.equal(watchEvents(api).length, 2)
   assert.equal(ofType(api, 'issue.linked').length, 1)
@@ -144,12 +152,11 @@ test('a gh scan links the PR, opens a read-only reviewer, writes the comment and
   assert.equal(created.length, 2)
   assert.equal(leadAgent.received.length, leadBefore + 1)
 
-  // A new head sha emits a new PR event and a new reviewer; the same comment is
-  // still deduped and the lead is not woken again.
+  // A new head sha emits a new PR event and a new reviewer; the lead is not woken again.
   sha = 'sha-2'
-  const third = await api.runtime.mrWatch.scan()
-  assert.equal(third.links, 1)
-  assert.equal(third.comments, 0)
+  const fourth = await api.runtime.mrWatch.scan()
+  assert.equal(fourth.links, 1)
+  assert.equal(fourth.comments, 0)
   await api.pumpNow()
   const newer = ofType(api, 'issue.mr_review_requested')
   assert.equal(newer.length, 2)
@@ -170,7 +177,7 @@ test('worktree-mode requirements are polled on their worktree branch and awaitin
   initRepo(root)
   writeFileSync(join(root, '.baton', 'settings.json'), `${JSON.stringify({ version: 1, settings: { worktreeMode: 'per-issue' } })}\n`)
   const cli = fakeCli({
-    'git remote get-url origin': 'https://github.com/o/r.git\n',
+    'git remote -v': 'origin\thttps://github.com/o/r.git (fetch)\n',
     'gh pr list': args => {
       const branch = args[args.indexOf('--head') + 1]
       return [{
@@ -212,9 +219,13 @@ test('worktree-mode requirements are polled on their worktree branch and awaitin
   assert.equal(created.length, 2)
 })
 
-test('auto picks glab from a GitLab remote and feeds links and comments without calling gh or gt', async () => {
+test('auto picks glab from a GitLab remote; comments are baselined and new notes flow to issue.commented', async () => {
+  let notes = [
+    { id: 201, body: 'old note', author: { username: 'bob' } },
+    { id: 202, body: 'assigned to bob', author: { username: 'bot' }, system: true },
+  ]
   const cli = fakeCli({
-    'git remote get-url origin': 'git@gitlab.example.com:g/p.git\n',
+    'git remote -v': 'origin\tgit@gitlab.example.com:g/p.git (fetch)\n',
     'glab mr list': args => [{
       iid: 5,
       web_url: 'https://gitlab.example.com/g/p/-/merge_requests/5',
@@ -223,74 +234,94 @@ test('auto picks glab from a GitLab remote and feeds links and comments without 
       sha: 'gl-sha',
       state: 'opened',
     }],
-    'glab api projects/:id/merge_requests/5/notes?per_page=100': [
-      { id: 201, body: 'please rebase', author: { username: 'bob' } },
-      { id: 202, body: 'assigned to bob', author: { username: 'bot' }, system: true },
-    ],
+    'glab api projects/:id/merge_requests/5/notes': () => notes,
   })
   const created = []
   const plugin = await started({ mrWatch: 'auto', mrReviewer: 'verifier' }, { cliExec: cli.exec, createHook: options => created.push(options) })
   const { api, issueId, lead } = plugin
-  const before = plugin.agents.get(lead).received.length
+  const leadAgent = plugin.agents.get(lead)
+  const before = leadAgent.received.length
   const result = await api.runtime.mrWatch.scan()
   assert.equal(result.ok, true)
   assert.equal(result.provider, 'glab')
   assert.equal(result.links, 1)
-  assert.equal(result.comments, 1)
+  assert.equal(result.comments, 0)
   await api.pumpNow()
   const url = 'https://gitlab.example.com/g/p/-/merge_requests/5'
   assert.equal(api.getIssue(issueId).links.prs[0].url, url)
   assert.equal(ofType(api, 'issue.mr_review_requested')[0].payload.headSha, 'gl-sha')
-  const comment = ofType(api, 'issue.commented')[0]
-  assert.deepEqual(comment.payload.comment, { id: '201', actor: 'bob', body: 'please rebase' })
-  assert.equal(plugin.agents.get(lead).received.length, before + 1)
+  assert.equal(ofType(api, 'issue.commented').length, 0, 'old notes are baselined, not replayed')
+  assert.equal(leadAgent.received.length, before)
   assert.equal(created.length, 2)
+
+  notes = [...notes, { id: 203, body: 'please rebase', author: { username: 'carol' } }]
+  const second = await api.runtime.mrWatch.scan()
+  assert.equal(second.links, 0)
+  assert.equal(second.comments, 1)
+  await api.pumpNow()
+  const comment = ofType(api, 'issue.commented')[0]
+  assert.deepEqual(comment.payload.comment, { id: 'note:203', actor: 'carol', body: 'please rebase' })
+  assert.equal(leadAgent.received.length, before + 1)
   assert.deepEqual([...new Set(cli.calls.map(call => call.file))], ['git', 'glab'])
-  assert.deepEqual(cli.calls[0].args, ['remote', 'get-url', 'origin'])
+  assert.deepEqual(cli.calls[0].args, ['remote', '-v'])
   assert.equal(cli.calls[0].cwd, fixture().root)
 })
 
-test('auto picks gt from a Gitea remote and drives the Gitea list and comment commands end to end', async () => {
+test('auto picks gt from a Gitea remote; baseline history is quiet and a later inline comment reaches issue.commented', async () => {
   const url = 'https://gitea.com/g/p/pulls/12'
+  let comments = [{ id: 301, author: 'alice', body: 'general note', created_at: '2026-12-19T00:00:00Z' }]
+  let inline = [{ id: 302, author: { login: 'bob' }, body: 'old inline', path: 'a.js', line: 2 }]
+  let reviews = [{ id: 303, author: { username: 'carol' }, state: 'APPROVED', body: 'looks good' }]
   const cli = fakeCli({
-    'git remote get-url origin': 'https://gitea.com/g/p.git\n',
+    'git remote -v': 'origin\thttps://gitea.com/g/p.git (fetch)\n',
     'gt pr list': args => [{
       number: 12, url, title: 'Gitea MR', state: 'open',
       head: args[args.indexOf('--head') + 1], head_sha: 'gt-sha',
     }],
-    'gt pr comment list 12': [{ id: 301, author: 'alice', body: 'general note', created_at: '2026-12-19T00:00:00Z' }],
-    'gt pr review comments 12': [{ id: 302, author: { login: 'bob' }, body: 'inline note', path: 'a.js', line: 2 }],
-    'gt pr review list 12': [{ id: 303, author: { username: 'carol' }, state: 'APPROVED', body: 'looks good' }],
+    'gt pr comment list 12': () => comments,
+    'gt pr review comments 12': () => inline,
+    'gt pr review list 12': () => reviews,
   })
   const created = []
   const plugin = await started({ mrWatch: 'auto', mrReviewer: 'verifier' }, { cliExec: cli.exec, createHook: options => created.push(options) })
   const { api, issueId, lead } = plugin
-  const before = plugin.agents.get(lead).received.length
+  const leadAgent = plugin.agents.get(lead)
+  const before = leadAgent.received.length
   const result = await api.runtime.mrWatch.scan()
   assert.equal(result.ok, true)
   assert.equal(result.provider, 'gt')
   assert.equal(result.links, 1)
-  assert.equal(result.comments, 3)
+  assert.equal(result.comments, 0)
   await api.pumpNow()
   assert.equal(api.getIssue(issueId).links.prs[0].url, url)
   assert.equal(api.getIssue(issueId).links.prs[0].sha, 'gt-sha')
   assert.equal(ofType(api, 'issue.mr_review_requested')[0].payload.headSha, 'gt-sha')
-  assert.deepEqual(ofType(api, 'issue.commented').map(event => event.payload.comment.actor), ['alice', 'bob', 'carol'])
-  assert.equal(plugin.agents.get(lead).received.length, before + 3)
+  assert.equal(ofType(api, 'issue.commented').length, 0, 'old Gitea comments are baselined')
+  assert.equal(leadAgent.received.length, before)
   assert.equal(created.length, 2)
+
+  inline = [...inline, { id: 304, author: { login: 'dave' }, body: 'inline followup', path: 'a.js', line: 3 }]
+  const second = await api.runtime.mrWatch.scan()
+  assert.equal(second.links, 0)
+  assert.equal(second.comments, 1)
+  await api.pumpNow()
+  assert.deepEqual(ofType(api, 'issue.commented').map(event => event.payload.comment), [
+    { id: 'review-comment:304', actor: 'dave', body: 'inline followup' },
+  ])
+  assert.equal(leadAgent.received.length, before + 1)
   assert.deepEqual([...new Set(cli.calls.map(call => call.file))], ['git', 'gt'])
   const gtCalls = cli.calls.filter(call => call.file === 'gt')
-  assert.equal(gtCalls.length, 4)
   assert.ok(gtCalls.every(call => call.args.includes('--no-input')))
-  assert.deepEqual(gtCalls[0].args, [
-    'pr', 'list', '--head', `baton/${issueId}`, '--state', 'all', '-L', '10', '--no-input',
-    '--json', 'number,url,title,state,head,head_sha',
-  ])
+  assert.equal(gtCalls[0].args[gtCalls[0].args.indexOf('-L') + 1], '30')
+  const commentCall = gtCalls.find(call => call.args[1] === 'comment')
+  assert.equal(commentCall.args[commentCall.args.indexOf('-L') + 1], '100')
+  assert.equal(commentCall.args[commentCall.args.indexOf('--page') + 1], '1')
+  assert.equal(commentCall.args.includes('--page'), true)
 })
 
 test('auto with a GitHub remote and a failed gh list emits nothing and records a provider/workspace diagnostic', async () => {
   const cli = fakeCli({
-    'git remote get-url origin': 'https://github.com/o/r.git\n',
+    'git remote -v': 'origin\thttps://github.com/o/r.git (fetch)\n',
     'gh pr list': () => Object.assign(new Error('spawn gh'), { stderr: 'gh: not logged in; run gh auth login' }),
   })
   const plugin = await started({ mrWatch: 'auto', mrReviewer: 'verifier' }, { cliExec: cli.exec })
@@ -318,7 +349,7 @@ test('auto with a GitHub remote and a failed gh list emits nothing and records a
 test('saving settings with mrWatch enabled kicks a scan; the default off mode never invokes a CLI', async () => {
   const issueUrl = 'https://github.com/o/r/pull/31'
   const cli = fakeCli({
-    'git remote get-url origin': 'https://github.com/o/r.git\n',
+    'git remote -v': 'origin\thttps://github.com/o/r.git (fetch)\n',
     'gh pr list': args => [{
       number: 31, url: issueUrl, title: 'Enabled by settings',
       headRefName: args[args.indexOf('--head') + 1], headRefOid: 'set-sha', state: 'OPEN',
@@ -367,4 +398,81 @@ test('saving a project mrWatch override kicks a scan for that project', async ()
   await plugin.api.pumpNow()
   assert.equal(plugin.api.getIssue(created.id).links.prs[0].url, url)
   assert.equal(cli.calls.filter(call => call.file === 'gh' && call.args[0] === 'pr').length, 1)
+})
+
+test('enabling the watcher on an accepted requirement does not replay old comments or wake; a later new comment reopens and wakes', async () => {
+  const url = 'https://github.com/o/r/pull/51'
+  let comments = [{ id: 501, body: 'old history', user: { login: 'alice', type: 'User' } }]
+  const cli = fakeCli({
+    'gh pr list': args => [{
+      number: 51, url, title: 'Accepted PR',
+      headRefName: args[args.indexOf('--head') + 1], headRefOid: 'acc-sha', state: 'OPEN',
+    }],
+    'gh api repos/o/r/issues/51/comments': () => comments,
+    'gh api ': [],
+  })
+  const plugin = await started({ mrWatch: 'off', mrReviewer: 'verifier' }, { cliExec: cli.exec })
+  const { api, tools, issueId, lead } = plugin
+  await api.linkIssue({ issueId, kind: 'pr', url, branch: `baton/${issueId}`, sha: 'acc-sha', bySessionId: 'human' })
+  await callTool(tools, 'wb_issue_submit', { issueId, summary: 'done', evidence: EVIDENCE }, fakeAgent(lead))
+  await api.pumpNow()
+  await api.reviewIssue({ issueId, verdict: 'accept', by: 'human' })
+  assert.equal(api.getIssue(issueId).state, 'accepted')
+  await new Promise(resolve => setTimeout(resolve, 20))
+  const wakeCount = () => plugin.agents.get(lead)?.received?.length ?? 0
+  const before = wakeCount()
+
+  api.config.mrWatch = 'gh'
+  const first = await api.runtime.mrWatch.scan()
+  assert.equal(first.ok, true)
+  assert.equal(first.comments, 0)
+  await api.pumpNow()
+  assert.equal(api.getIssue(issueId).state, 'accepted', 'the first scan never reopens accepted work')
+  assert.equal(ofType(api, 'issue.commented').length, 0, 'historical comments are not replayed')
+  assert.equal(ofType(api, 'issue.mr_review_requested').length, 0)
+  assert.equal(wakeCount(), before, 'no wake on the first baseline scan')
+
+  comments = [...comments, { id: 502, body: 'new feedback', user: { login: 'bob', type: 'User' } }]
+  const second = await api.runtime.mrWatch.scan()
+  assert.equal(second.comments, 1)
+  await api.pumpNow()
+  const commented = ofType(api, 'issue.commented')
+  assert.equal(commented.length, 1)
+  assert.equal(commented[0].payload.comment.id, 'comment:502')
+  assert.equal(api.getIssue(issueId).state, 'in_progress', 'a new MR comment reopens accepted work')
+  assert.ok(wakeCount() > before, 'the new comment wakes the lead')
+})
+
+test('dispose waits for an in-flight scan via whenIdle, and stop prevents events during shutdown', async () => {
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  let startedScan = false
+  const cli = fakeCli({
+    'gh pr list': async () => {
+      startedScan = true
+      await gate
+      return [{
+        number: 61, url: 'https://github.com/o/r/pull/61', title: 'Slow',
+        headRefName: 'baton/issue-a', headRefOid: 'slow-sha', state: 'OPEN',
+      }]
+    },
+    'gh api ': [],
+  })
+  const plugin = await started({ mrWatch: 'off', mrReviewer: 'verifier' }, { cliExec: cli.exec })
+  const { api } = plugin
+  await new Promise(resolve => setTimeout(resolve, 20))
+  api.config.mrWatch = 'gh'
+  const scanning = api.runtime.mrWatch.scan()
+  while (!startedScan) await new Promise(resolve => setTimeout(resolve, 1))
+  let disposed = false
+  const disposing = plugin.dispose().then(() => { disposed = true })
+  await new Promise(resolve => setTimeout(resolve, 30))
+  assert.equal(disposed, false, 'dispose waits for whenIdle before closing the store')
+  release()
+  await disposing
+  await scanning
+  assert.equal(watchEvents(api).length, 0, 'no external event is emitted after stop')
+  assert.equal(ofType(api, 'issue.linked').length, 0)
+  assert.equal(api.runtime.status.lastMrWatchError, undefined)
+  assert.equal(api.runtime.status.lastMrWatch?.links ?? 0, 0)
 })
