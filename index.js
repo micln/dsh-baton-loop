@@ -632,6 +632,7 @@ export function apply(ctx, rawConfig, testBackend) {
   function finish() {
     if (closing === undefined) {
       closing = (async () => {
+        try { await runtime.mrWatch?.whenIdle?.() } catch (error) { trace(`mr-watch:whenIdle ${error?.message ?? error}`) }
         await Promise.allSettled([...operations, runtime.pumpPromise, runtime.reconcilePromise].filter(Boolean))
         if (runtime.store && !await runtime.store.flush()) throw new Error(`cannot flush before project owner release: ${runtime.store.lastWriteError}`)
         const errors = []

@@ -1,16 +1,18 @@
 /**
  * MR auto-discovery: poll the locally logged-in `gh` / `glab` / `gt` CLI instead
  * of requiring a public webhook. The watcher only appends `external.received`
- * events (`kind: 'pr'` / `kind: 'mr_comment'`); it never wakes a session or
- * writes requirement events itself (docs/MR-LINK.md).
+ * events and never wakes a session or writes requirement events itself.
  *
- * In `auto` mode the workspace git remote picks the CLI (github → gh, gitlab →
- * glab, gitea/codeberg → gt). Every list command must succeed and parse as JSON
- * before any event is emitted for that workspace.
+ * The first scan of a PR records a baseline of its existing comment ids; only
+ * comments seen after that baseline are emitted. PR observations (state, sha,
+ * generation) live in the meta table so a state/sha change emits once, while
+ * an unchanged PR stays quiet. In `auto` mode all git remotes are inspected:
+ * one known provider picks the CLI, conflicting providers skip the workspace.
  *
  * @module dsh-baton-loop/mr-watch
  */
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
 
 /** Values `mrWatch` accepts; the first is the default (off). */
 export const MR_WATCH_MODES = Object.freeze(['off', 'auto', 'gh', 'glab', 'gt'])
@@ -18,6 +20,12 @@ export const MR_WATCH_MODES = Object.freeze(['off', 'auto', 'gh', 'glab', 'gt'])
 export const MR_WATCH_TIMEOUT_MS = 15_000
 /** CLI providers in the order `auto` probes an unknown self-hosted remote. */
 export const MR_WATCH_PROVIDERS = Object.freeze(['gh', 'glab', 'gt'])
+/** Comments/reviews fetched per API page. */
+export const MR_WATCH_PAGE_SIZE = 100
+/** Hard cap on pages fetched for one comment category / PR. */
+export const MR_WATCH_MAX_PAGES = 20
+/** Pull-request / merge-request list limit per branch. */
+export const MR_WATCH_LIST_LIMIT = 30
 
 const MAX_BUFFER = 4 * 1024 * 1024
 const MAX_BODY = 4_000
@@ -26,10 +34,10 @@ const MAX_ERROR = 300
 const textOf = (value, limit = 500) => (typeof value === 'string' ? value.slice(0, limit) : '')
 const objectRow = row => row !== null && typeof row === 'object' && !Array.isArray(row)
 
-/** Parse a CLI JSON array; empty stdout is an empty list. */
+/** Parse a CLI JSON array; empty stdout is an error, `[]` is a valid empty list. */
 function parseArray(stdout, label) {
   const raw = typeof stdout === 'string' ? stdout.trim() : ''
-  if (raw === '') return []
+  if (raw === '') throw new Error(`${label}: expected JSON array, got empty output`)
   let parsed
   try { parsed = JSON.parse(raw) } catch (error) { throw new Error(`${label}: malformed JSON (${error?.message ?? error})`) }
   if (!Array.isArray(parsed)) throw new Error(`${label}: expected a JSON array`)
@@ -160,11 +168,23 @@ function errorText(error) {
   return detail.slice(0, MAX_ERROR) || 'unknown error'
 }
 
-/** Parse https://github.com/<owner>/<repo>/pull/<n>. */
+/** Parse any http(s) host's /<owner>/<repo>/pull/<n> (or /pull/<n>) URL. */
 function parseGithubPullUrl(value) {
   if (typeof value !== 'string') return undefined
-  const match = /^https?:\/\/github\.com\/([^/?#]+)\/([^/?#]+)\/pull\/(\d+)(?:[/?#].*)?$/i.exec(value.trim())
-  return match === null ? undefined : { owner: match[1], repo: match[2], number: Number(match[3]) }
+  let url
+  try { url = new URL(value.trim()) } catch { return undefined }
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return undefined
+  const parts = url.pathname.split('/').filter(Boolean).map(part => {
+    try { return decodeURIComponent(part) } catch { return part }
+  })
+  const pullIndex = parts.findIndex((part, index) => part === 'pull' && /^\d+$/.test(parts[index + 1] ?? ''))
+  if (pullIndex === -1) return undefined
+  return {
+    host: url.hostname,
+    owner: pullIndex >= 2 ? parts[pullIndex - 2] : undefined,
+    repo: pullIndex >= 2 ? parts[pullIndex - 1] : undefined,
+    number: Number(parts[pullIndex + 1]),
+  }
 }
 
 /** Host of an https / ssh / scp-like git remote, or undefined. */
@@ -189,54 +209,96 @@ export function providerFromRemote(remote) {
   return undefined
 }
 
-/** Pull one remote URL out of git remote get-url / remote -v / config output. */
-function remoteFromOutput(stdout) {
+/** Hide credentials in a remote URL before tracing it. */
+function redactRemote(remote) {
+  return String(remote).replace(/(\/\/)[^/@\s]+@/g, '$1***@').replace(/^([^@/:]+)@/, '***@')
+}
+
+/** All remote URLs in git remote -v / get-url / config output. */
+function remoteUrlsFromText(stdout) {
   const raw = typeof stdout === 'string' ? stdout.trim() : ''
-  if (raw === '') return undefined
+  if (raw === '') return []
+  const urls = []
   for (const rawLine of raw.split(/\r?\n/)) {
     const line = rawLine.trim()
     if (line === '') continue
-    const scheme = /(?:https?|ssh|git):\/\/[^\s]+/i.exec(line)
-    if (scheme !== null) return scheme[0]
-    const scp = /(?:[A-Za-z0-9._-]+@)?[A-Za-z0-9._-]+:[^\s]+/.exec(line)
-    if (scp !== null && !/^[A-Za-z]:\\/.test(scp[0])) return scp[0]
-    if (!line.includes('\t') && !/^\S+\s+\(/.test(line)) return line
+    const found = line.match(/(?:https?|ssh|git):\/\/[^\s)]+|[A-Za-z0-9._-]+@[A-Za-z0-9._-]+:[^\s)]+|[A-Za-z0-9._-]+:[^\s)]+/g)
+    if (found !== null) { for (const url of found) urls.push(url); continue }
+    if (!line.includes('\t') && !/^\S+\s+\(/.test(line)) urls.push(line)
   }
-  return undefined
+  return [...new Set(urls)]
 }
 
-/** Read origin (or the first remote) with git; returns { remote } or { error }. */
-async function readGitRemote(cwd, run, timeoutMs) {
+/** Read every remote with git; returns { remotes } or { error }. */
+async function readGitRemotes(cwd, run, timeoutMs) {
   if (typeof cwd !== 'string' || cwd === '') return { error: 'workspace path is missing' }
   const attempts = [
-    ['remote', 'get-url', 'origin'], ['remote', 'get-url'], ['remote', '-v'], ['config', '--get', 'remote.origin.url'],
+    ['remote', '-v'], ['remote', 'get-url', 'origin'], ['remote', 'get-url'], ['config', '--get', 'remote.origin.url'],
   ]
   let lastError
   for (const args of attempts) {
     try {
       const result = await run('git', args, { cwd, timeoutMs })
-      const remote = remoteFromOutput(result?.stdout ?? '')
-      if (remote !== undefined) return { remote }
+      const remotes = remoteUrlsFromText(result?.stdout ?? '')
+      if (remotes.length > 0) return { remotes }
       lastError = 'no git remote in output'
     } catch (error) { lastError = errorText(error) }
   }
   return { error: lastError ?? 'no git remote found' }
 }
 
+/** Owner/repo from a git remote URL (used for short /pull/<n> URLs). */
+function repoFromRemote(remote) {
+  if (typeof remote !== 'string') return undefined
+  let path
+  if (remote.includes('://')) {
+    try { path = new URL(remote).pathname } catch { return undefined }
+  } else {
+    const match = /^(?:[^@/\s]+@)?[^:/\s]+:([^\s]+)$/.exec(remote.trim())
+    if (match === null) return undefined
+    path = match[1]
+  }
+  const parts = path.replace(/\/+$/, '').replace(/\.git$/, '').split('/').filter(Boolean)
+  if (parts.length < 2) return undefined
+  return { owner: parts.at(-2), repo: parts.at(-1) }
+}
+
 /**
- * Pick a CLI from a workspace git remote. With an explicit `remote` string this
- * is synchronous; without one it reads the remote through `options.exec`
- * (function or `{ exec, timeoutMs }`, the same signature as the watcher exec).
- * Returns 'gh' | 'glab' | 'gt' or undefined when the host is unknown.
+ * Pick a CLI from a workspace's git remotes. With an explicit `remote` string
+ * this is synchronous; otherwise it reads remotes through `options.exec`
+ * (function or `{ exec, timeoutMs }`). Returns 'gh' | 'glab' | 'gt' or
+ * undefined for an unknown/ambiguous host.
  */
 export function detectProvider(cwd, remote, options = {}) {
   if (typeof remote === 'string' && remote.trim() !== '') return providerFromRemote(remote)
   const run = typeof options === 'function' ? options : options?.exec
   const exec = typeof run === 'function' ? run : execCli
   const timeoutMs = typeof options === 'object' && options?.timeoutMs !== undefined ? options.timeoutMs : MR_WATCH_TIMEOUT_MS
-  return readGitRemote(cwd, exec, timeoutMs).then(result => (
-    result.remote === undefined ? undefined : providerFromRemote(result.remote)
-  ))
+  return readGitRemotes(cwd, exec, timeoutMs).then(result => {
+    if (result.remotes === undefined) return undefined
+    const providers = new Set(result.remotes.map(providerFromRemote).filter(Boolean))
+    return providers.size === 1 ? [...providers][0] : undefined
+  })
+}
+
+/** Stable meta key for one PR observation (path-safe, no colons). */
+function prMetaKey(provider, url) {
+  return `mrWatchPr_${createHash('sha256').update(`${provider}|${url}`).digest('hex')}`
+}
+
+/** Add the comment-kind namespace and a stable content-hash fallback id. */
+function namespaceComment(provider, kind, comment) {
+  const ns = provider === 'glab' ? 'note' : kind
+  const rawId = typeof comment.id === 'string' ? comment.id : ''
+  const suffix = rawId !== ''
+    ? rawId
+    : `h-${createHash('sha256').update(`${comment.author ?? ''}|${comment.body ?? ''}`).digest('hex').slice(0, 24)}`
+  const prefix = `${ns}:`
+  const id = `${prefix}${suffix.slice(0, 200 - prefix.length)}`
+  return {
+    id, body: comment.body, author: comment.author,
+    ...(comment.authorType ? { authorType: comment.authorType } : {}),
+  }
 }
 
 function isCandidate(issue) {
@@ -257,7 +319,7 @@ function isCandidate(issue) {
  * @param {(input: object) => Promise<object>} deps.emit append one event.
  * @param {(file: string, args: string[], options: {cwd: string, timeoutMs: number}) => Promise<{stdout: string, stderr: string}>} [deps.exec] CLI runner.
  * @param {number} [deps.intervalMs] poll interval (minimum 5s).
- * @returns {{start: Function, stop: Function, kick: Function, scan: Function}}
+ * @returns {{start: Function, stop: Function, kick: Function, scan: Function, whenIdle: Function}}
  */
 export function createMrWatch({ runtime, config = {}, trace = () => {}, knob, emit, exec, intervalMs, timeoutMs = MR_WATCH_TIMEOUT_MS } = {}) {
   const run = typeof exec === 'function' ? exec : execCli
@@ -266,6 +328,7 @@ export function createMrWatch({ runtime, config = {}, trace = () => {}, knob, em
   let stopped = false
   let timer
   let kickTimer
+  let kickPending = false
   let inFlight
 
   async function call(file, args, cwd) {
@@ -282,7 +345,7 @@ export function createMrWatch({ runtime, config = {}, trace = () => {}, knob, em
   async function listPrs(provider, branch, cwd) {
     if (provider === 'gh') {
       const result = await call('gh', [
-        'pr', 'list', '--head', branch, '--state', 'all', '--limit', '10',
+        'pr', 'list', '--head', branch, '--state', 'all', '--limit', String(MR_WATCH_LIST_LIMIT),
         '--json', 'number,url,title,headRefName,headRefOid,state',
       ], cwd)
       return normalizeGithubPrs(result?.stdout ?? '')
@@ -292,70 +355,104 @@ export function createMrWatch({ runtime, config = {}, trace = () => {}, knob, em
       return normalizeGitlabMrs(result?.stdout ?? '')
     }
     const result = await call('gt', [
-      'pr', 'list', '--head', branch, '--state', 'all', '-L', '10', '--no-input',
+      'pr', 'list', '--head', branch, '--state', 'all', '-L', String(MR_WATCH_LIST_LIMIT), '--no-input',
       '--json', 'number,url,title,state,head,head_sha',
     ], cwd)
     return normalizeGiteaPrs(result?.stdout ?? '')
+  }
+
+  async function readPages(label, fetchPage, recordError) {
+    const rows = []
+    for (let page = 1; page <= MR_WATCH_MAX_PAGES; page += 1) {
+      if (stopped) return { ok: false, comments: [] }
+      let chunk
+      try { chunk = await fetchPage(page) } catch (error) {
+        recordError(`${label} page ${page}: ${errorText(error)}`)
+        return { ok: false, comments: [] }
+      }
+      if (!Array.isArray(chunk)) { recordError(`${label}: expected a list`); return { ok: false, comments: [] } }
+      rows.push(...chunk)
+      if (chunk.length < MR_WATCH_PAGE_SIZE) return { ok: true, comments: rows }
+    }
+    return { ok: true, comments: rows }
   }
 
   async function fetchGithubComments(pr, cwd, recordError) {
     const parsed = parseGithubPullUrl(pr.url)
     if (parsed === undefined) {
       recordError(`gh comments: cannot parse pull url ${pr.url}`)
-      return []
+      return { ok: false, comments: [] }
     }
-    const { owner, repo, number } = parsed
-    const endpoints = [
-      ['issue', `repos/${owner}/${repo}/issues/${number}/comments?per_page=100`],
-      ['inline', `repos/${owner}/${repo}/pulls/${number}/comments?per_page=100`],
-      ['review', `repos/${owner}/${repo}/pulls/${number}/reviews?per_page=100`],
+    const { host, number } = parsed
+    let { owner, repo } = parsed
+    if (!owner || !repo) {
+      const remote = await readGitRemotes(cwd, run, timeoutMs)
+      const derived = remote.remotes === undefined ? undefined : repoFromRemote(remote.remotes[0])
+      if (derived !== undefined) { owner = derived.owner; repo = derived.repo }
+      if (!owner || !repo) {
+        recordError(`gh comments: cannot determine repository for pull url ${pr.url}`)
+        return { ok: false, comments: [] }
+      }
+    }
+    const specs = [
+      ['comment', `repos/${owner}/${repo}/issues/${number}/comments`],
+      ['review-comment', `repos/${owner}/${repo}/pulls/${number}/comments`],
+      ['review', `repos/${owner}/${repo}/pulls/${number}/reviews`],
     ]
+    let ok = true
     const comments = []
-    for (const [kind, endpoint] of endpoints) {
-      if (stopped) break
-      try {
-        const result = await call('gh', ['api', endpoint], cwd)
-        comments.push(...normalizeGithubComments(kind, result?.stdout ?? ''))
-      } catch (error) { recordError(`gh api ${endpoint}: ${errorText(error)}`) }
+    for (const [kind, base] of specs) {
+      if (stopped) { ok = false; break }
+      const result = await readPages(`gh api --hostname ${host} ${base}`, async page => {
+        const endpoint = `${base}?per_page=100&page=${page}`
+        const out = await call('gh', ['api', endpoint, '--hostname', host], cwd)
+        return normalizeGithubComments(kind, out?.stdout ?? '')
+      }, recordError)
+      if (!result.ok) { ok = false; if (stopped) break; continue }
+      comments.push(...result.comments.map(comment => namespaceComment('gh', kind, comment)))
     }
-    return comments
+    return ok && !stopped ? { ok: true, comments } : { ok: false, comments: [] }
   }
 
   async function fetchGitlabComments(pr, cwd, recordError) {
     if (!Number.isInteger(pr.number)) {
       recordError(`glab notes: missing merge request number for ${pr.url}`)
-      return []
+      return { ok: false, comments: [] }
     }
-    const endpoint = `projects/:id/merge_requests/${pr.number}/notes?per_page=100`
-    try {
-      const result = await call('glab', ['api', endpoint], cwd)
-      return normalizeGitlabNotes(result?.stdout ?? '')
-    } catch (error) {
-      recordError(`glab api ${endpoint}: ${errorText(error)}`)
-      return []
-    }
+    const base = `projects/:id/merge_requests/${pr.number}/notes`
+    const result = await readPages(`glab api ${base}`, async page => {
+      const endpoint = `${base}?per_page=100&page=${page}`
+      const out = await call('glab', ['api', endpoint], cwd)
+      return normalizeGitlabNotes(out?.stdout ?? '')
+    }, recordError)
+    if (!result.ok || stopped) return { ok: false, comments: [] }
+    return { ok: true, comments: result.comments.map(comment => namespaceComment('glab', 'note', comment)) }
   }
 
   async function fetchGiteaComments(pr, cwd, recordError) {
     if (!Number.isInteger(pr.number)) {
       recordError(`gt comments: missing merge request number for ${pr.url}`)
-      return []
+      return { ok: false, comments: [] }
     }
     const n = String(pr.number)
-    const commands = [
-      ['comment', ['pr', 'comment', 'list', n, '-L', '100', '--no-input', '--json', 'id,author,body,created_at']],
-      ['review-comment', ['pr', 'review', 'comments', n, '--no-input', '--json', 'id,path,line,body,author']],
-      ['review', ['pr', 'review', 'list', n, '--no-input', '--json', 'id,author,state,body']],
+    const specs = [
+      ['comment', page => ['pr', 'comment', 'list', n, '-L', '100', '--no-input', '--page', String(page), '--json', 'id,author,body,created_at']],
+      ['review-comment', page => ['pr', 'review', 'comments', n, '-L', '100', '--no-input', '--page', String(page), '--json', 'id,path,line,body,author']],
+      ['review', page => ['pr', 'review', 'list', n, '-L', '100', '--no-input', '--page', String(page), '--json', 'id,author,state,body']],
     ]
+    let ok = true
     const comments = []
-    for (const [kind, args] of commands) {
-      if (stopped) break
-      try {
-        const result = await call('gt', args, cwd)
-        comments.push(...normalizeGiteaComments(kind, result?.stdout ?? ''))
-      } catch (error) { recordError(`gt ${args.slice(0, 3).join(' ')} ${n}: ${errorText(error)}`) }
+    for (const [kind, argsFor] of specs) {
+      if (stopped) { ok = false; break }
+      const command = kind === 'comment' ? `gt pr comment list ${n}` : kind === 'review-comment' ? `gt pr review comments ${n}` : `gt pr review list ${n}`
+      const result = await readPages(command, async page => {
+        const out = await call('gt', argsFor(page), cwd)
+        return normalizeGiteaComments(kind, out?.stdout ?? '')
+      }, recordError)
+      if (!result.ok) { ok = false; if (stopped) break; continue }
+      comments.push(...result.comments.map(comment => namespaceComment('gt', kind, comment)))
     }
-    return comments
+    return ok && !stopped ? { ok: true, comments } : { ok: false, comments: [] }
   }
 
   async function runScan() {
@@ -369,6 +466,7 @@ export function createMrWatch({ runtime, config = {}, trace = () => {}, knob, em
     const commentCache = new Map()
 
     const recordError = (message) => {
+      if (stopped) return
       const short = String(message ?? '').replace(/\s+/g, ' ').trim().slice(0, MAX_ERROR)
       if (short === '') return
       errors.push(short)
@@ -385,22 +483,30 @@ export function createMrWatch({ runtime, config = {}, trace = () => {}, knob, em
     }
 
     const send = async (input, accepted, context) => {
-      if (isSeen(input.dedupeKey)) return false
+      if (stopped) return 'stopped'
+      if (isSeen(input.dedupeKey)) return 'duplicate'
       seen.add(input.dedupeKey)
       try {
         const result = await emit(input)
-        if (result?.duplicate === true || result?.skipped === true) return false
+        if (result?.duplicate === true || result?.skipped === true) return 'duplicate'
         accepted()
-        return true
+        return 'emitted'
       } catch (error) {
         recordError(`${context}: emit ${input.payload?.kind ?? ''}: ${errorText(error)}`)
-        return false
+        return 'error'
       }
     }
 
+    const readObservation = key => {
+      try {
+        const value = runtime.store?.get?.('meta', key)?.value
+        return objectRow(value) ? value : undefined
+      } catch { return undefined }
+    }
+
     try {
-      // Group by workspace + mode so a failed list command skips the whole
-      // workspace before anything is emitted for it.
+      // Group by workspace + mode so a failed list command or ambiguous remote
+      // skips the whole workspace before anything is emitted for it.
       const groups = new Map()
       const rows = runtime.store?.entries?.('issues') ?? []
       for (const [, row] of rows) {
@@ -432,22 +538,29 @@ export function createMrWatch({ runtime, config = {}, trace = () => {}, knob, em
         let probeOrder = null
         try {
           if (mode === 'auto') {
-            const remote = await readGitRemote(workspace, run, timeoutMs)
-            if (remote.remote === undefined) throw new Error(`remote detection failed: ${remote.error ?? 'no git remote found'}`)
-            const detected = providerFromRemote(remote.remote)
-            if (detected !== undefined) provider = detected
+            const remote = await readGitRemotes(workspace, run, timeoutMs)
+            if (stopped) break
+            if (remote.remotes === undefined) throw new Error(`remote detection failed: ${remote.error ?? 'no git remote found'}`)
+            const found = new Set()
+            for (const entry of remote.remotes) {
+              const detected = providerFromRemote(entry)
+              if (detected !== undefined) found.add(detected)
+            }
+            trace(`mr-watch:remote ${workspace} ${remote.remotes.map(redactRemote).join(', ')} -> ${found.size === 0 ? 'probe' : [...found].sort().join(',')}`)
+            if (found.size > 1) throw new Error(`ambiguous remotes: conflicting providers ${[...found].sort().join(', ')} in one workspace`)
+            if (found.size === 1) provider = [...found][0]
             else probeOrder = [...MR_WATCH_PROVIDERS]
-            trace(`mr-watch:remote ${workspace} ${remote.remote} -> ${detected ?? 'probe'}`)
           } else {
             provider = mode
           }
         } catch (error) {
+          if (stopped) break
           recordError(`${mode} ${workspace}: ${errorText(error)}`)
           continue
         }
 
-        // Phase 1: every list command must succeed and parse as JSON (an empty
-        // array is a successful empty list); on failure skip the workspace.
+        // Phase 1: every list command must succeed and parse as JSON ([] is a
+        // valid empty list); on failure or ambiguity skip the workspace.
         const listed = []
         try {
           for (const issue of groupIssues) {
@@ -463,17 +576,24 @@ export function createMrWatch({ runtime, config = {}, trace = () => {}, knob, em
                   provider = candidate
                   probeOrder = null
                   break
-                } catch (error) { probeErrors.push(`${candidate}: ${errorText(error)}`) }
+                } catch (error) {
+                  if (!stopped) probeErrors.push(`${candidate}: ${errorText(error)}`)
+                }
               }
-              if (result === undefined) throw new Error(`provider probe failed: ${probeErrors.join('; ')}`)
+              if (result === undefined) {
+                if (stopped) break
+                throw new Error(`provider probe failed: ${probeErrors.join('; ')}`)
+              }
               listed.push({ issue, branch, prs: result })
             } else {
               listed.push({ issue, branch, prs: await listPrs(provider, branch, workspace) })
             }
           }
         } catch (error) {
-          if (provider !== null) lastProvider = provider
-          recordError(`${provider ?? mode} ${workspace}: ${errorText(error)}`)
+          if (!stopped) {
+            if (provider !== null) lastProvider = provider
+            recordError(`${provider ?? mode} ${workspace}: ${errorText(error)}`)
+          }
           continue
         }
         if (stopped) break
@@ -487,43 +607,94 @@ export function createMrWatch({ runtime, config = {}, trace = () => {}, knob, em
           for (const pr of prs) {
             if (stopped) break
             const prBranch = pr.branch || branch
-            await send({
-              source: 'mr-watch', type: 'external.received', partition: 'external:mr-watch',
-              dedupeKey: `mr-watch:pr:${provider}:${pr.url}:${pr.sha ?? ''}:${pr.state}`,
-              payload: {
-                kind: 'pr', action: pr.state === 'open' ? 'synchronize' : 'closed', state: pr.state,
-                url: pr.url, number: pr.number, branch: prBranch, sha: pr.sha, title: pr.title, issueId: issue.id,
-              },
-            }, () => { links += 1 }, context)
+            const sha = pr.sha ?? ''
+            const metaKey = prMetaKey(provider, pr.url)
+            const prev = readObservation(metaKey)
+            const hadPrev = prev !== undefined
+            const stateChanged = hadPrev && (prev.state !== pr.state || (prev.sha ?? '') !== sha)
+            const shouldEmitPr = !hadPrev || stateChanged
+            const prevGeneration = Number.isInteger(prev?.generation) ? prev.generation : 0
+            const generation = !hadPrev ? 1 : stateChanged ? prevGeneration + 1 : (prevGeneration || 1)
+            let prAccepted = !shouldEmitPr
+            if (shouldEmitPr) {
+              const outcome = await send({
+                source: 'mr-watch', type: 'external.received', partition: 'external:mr-watch',
+                dedupeKey: `mr-watch:pr:${provider}:${pr.url}:${sha}:${pr.state}:${generation}`,
+                payload: {
+                  kind: 'pr', action: pr.state === 'open' ? 'synchronize' : 'closed', state: pr.state,
+                  url: pr.url, number: pr.number, branch: prBranch, sha: pr.sha, title: pr.title, issueId: issue.id,
+                },
+              }, () => { links += 1 }, context)
+              if (stopped) break
+              prAccepted = outcome === 'emitted' || outcome === 'duplicate'
+            }
             if (stopped) break
 
             const cacheKey = `${provider}:${pr.url}`
-            let list = commentCache.get(cacheKey)
-            if (list === undefined) {
-              list = provider === 'gh'
+            let result = commentCache.get(cacheKey)
+            if (result === undefined) {
+              result = provider === 'gh'
                 ? await fetchGithubComments(pr, workspace, noteError)
                 : provider === 'glab'
                   ? await fetchGitlabComments(pr, workspace, noteError)
                   : await fetchGiteaComments(pr, workspace, noteError)
-              commentCache.set(cacheKey, list)
+              commentCache.set(cacheKey, result)
             }
-            for (const comment of list) {
-              if (stopped) break
-              const body = typeof comment.body === 'string' ? comment.body : ''
-              if (body.trim() === '') continue
-              const id = String(comment.id ?? '').slice(0, 200)
-              await send({
-                source: 'mr-watch', type: 'external.received', partition: 'external:mr-watch',
-                dedupeKey: `mr-watch:comment:${provider}:${pr.url}:${id}`,
-                payload: {
-                  kind: 'mr_comment', action: 'created', url: pr.url, branch: prBranch, sha: pr.sha,
-                  issueId: issue.id, number: pr.number,
-                  comment: {
-                    id, body: body.slice(0, MAX_BODY), author: authorOf(comment.author),
-                    ...(comment.authorType ? { authorType: textOf(comment.authorType, 64) } : {}),
-                  },
-                },
-              }, () => { comments += 1 }, context)
+            if (stopped) break
+
+            let nextIds
+            if (result.ok) {
+              const baseline = Array.isArray(prev?.ids) ? new Set(prev.ids.map(String)) : undefined
+              if (baseline === undefined) {
+                // First successful comment read: record the baseline only.
+                nextIds = [...new Set(result.comments.map(comment => comment.id))]
+              } else {
+                const ids = new Set(baseline)
+                for (const comment of result.comments) {
+                  if (stopped) break
+                  if (ids.has(comment.id)) continue
+                  const body = typeof comment.body === 'string' ? comment.body : ''
+                  if (body.trim() === '') { ids.add(comment.id); continue }
+                  const outcome = await send({
+                    source: 'mr-watch', type: 'external.received', partition: 'external:mr-watch',
+                    dedupeKey: `mr-watch:comment:${provider}:${pr.url}:${comment.id}`,
+                    payload: {
+                      kind: 'mr_comment', action: 'created', url: pr.url, branch: prBranch, sha: pr.sha,
+                      issueId: issue.id, number: pr.number,
+                      comment: {
+                        id: comment.id, body: body.slice(0, MAX_BODY), author: comment.author,
+                        ...(comment.authorType ? { authorType: textOf(comment.authorType, 64) } : {}),
+                      },
+                    },
+                  }, () => { comments += 1 }, context)
+                  if (stopped) break
+                  if (outcome === 'emitted' || outcome === 'duplicate') ids.add(comment.id)
+                }
+                if (stopped) break
+                nextIds = [...ids]
+              }
+            } else {
+              // A failed comment read must not advance the baseline or emit.
+              nextIds = Array.isArray(prev?.ids) ? [...prev.ids] : undefined
+            }
+            if (stopped) break
+
+            const record = {}
+            if (nextIds !== undefined) record.ids = nextIds
+            if (prAccepted) {
+              record.state = pr.state
+              record.sha = sha
+              record.generation = generation
+            } else if (prev !== undefined) {
+              if (prev.state !== undefined) record.state = prev.state
+              if (prev.sha !== undefined) record.sha = prev.sha
+              if (prev.generation !== undefined) record.generation = prev.generation
+            }
+            if (Object.keys(record).length > 0) {
+              try {
+                runtime.store?.put?.('meta', metaKey, { value: record })
+                if (typeof runtime.store?.flush === 'function') await runtime.store.flush()
+              } catch (error) { recordError(`${context}: meta: ${errorText(error)}`) }
             }
           }
         }
@@ -545,12 +716,17 @@ export function createMrWatch({ runtime, config = {}, trace = () => {}, knob, em
     if (inFlight !== undefined) return inFlight
     let current
     current = runScan().catch(error => {
-      const message = errorText(error)
-      status().lastMrWatchError = message
-      status().lastMrWatch = { at: Date.now(), ok: false, provider: null, issues: 0, links: 0, comments: 0, errors: [message] }
-      trace(`mr-watch:scan-failed ${message}`)
+      if (!stopped) {
+        const message = errorText(error)
+        status().lastMrWatchError = message
+        status().lastMrWatch = { at: Date.now(), ok: false, provider: null, issues: 0, links: 0, comments: 0, errors: [message] }
+        trace(`mr-watch:scan-failed ${message}`)
+      }
       return status().lastMrWatch
-    }).finally(() => { if (inFlight === current) inFlight = undefined })
+    }).finally(() => {
+      if (inFlight === current) inFlight = undefined
+      if (kickPending && !stopped) { kickPending = false; schedule() }
+    })
     inFlight = current
     return current
   }
@@ -560,6 +736,7 @@ export function createMrWatch({ runtime, config = {}, trace = () => {}, knob, em
     kickTimer = setTimeout(() => {
       kickTimer = undefined
       if (stopped) return
+      if (inFlight !== undefined) { kickPending = true; return }
       void scan().catch(error => trace(`mr-watch:kick ${errorText(error)}`))
     }, 0)
     kickTimer.unref?.()
@@ -581,11 +758,20 @@ export function createMrWatch({ runtime, config = {}, trace = () => {}, knob, em
 
   function stop() {
     stopped = true
+    kickPending = false
     if (timer !== undefined) { clearInterval(timer); timer = undefined }
     if (kickTimer !== undefined) { clearTimeout(kickTimer); kickTimer = undefined }
   }
 
-  function kick() { schedule() }
+  function kick() {
+    if (stopped) return
+    if (inFlight !== undefined) { kickPending = true; return }
+    schedule()
+  }
 
-  return { start, stop, kick, scan }
+  function whenIdle() {
+    return inFlight ?? Promise.resolve(undefined)
+  }
+
+  return { start, stop, kick, scan, whenIdle }
 }
