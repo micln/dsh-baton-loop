@@ -46,34 +46,63 @@ async function startIssue(issue) {
   // takes the start-retry path below like any other failed start.
   const worktree = prepareWorktree === undefined ? undefined : await prepareWorktree(current)
   const agent = await createAgent(roleAssignee ? undefined : issue.assignee ?? undefined, issue.id)
-  // An assignee naming a role also binds that session to it, so the prompt and
-  // tool policy follow the requirement instead of the preset alone.
-  if (roleAssignee) {
-    bindRole(agent.id, issue.assignee)
-    const policy = applyRolePolicy(agent.id)
-    if (policy === 'failed' || policy === 'missing' || policy === 'no-agent') throw new Error(`cannot apply bot tool policy for ${agent.id}: ${policy}`)
+  try {
+    // An assignee naming a role also binds that session to it, so the prompt and
+    // tool policy follow the requirement instead of the preset alone.
+    if (roleAssignee) {
+      bindRole(agent.id, issue.assignee)
+      const policy = applyRolePolicy(agent.id)
+      if (policy === 'failed' || policy === 'missing' || policy === 'no-agent') throw new Error(`cannot apply bot tool policy for ${agent.id}: ${policy}`)
+    }
+    if (!projectAvailable(issue)) throw new Error(`project unavailable before starting ${issue.id}`)
+    const summary = `需求已分配给你：${issue.title}`
+    await emit({
+      source: 'workbench',
+      type: 'issue.started',
+      partition: `issue:${issue.id}`,
+      subject: { kind: 'issue', id: issue.id },
+      payload: {
+        issueId: issue.id,
+        sessionId: agent.id,
+        sessionOrigin,
+        assignee: issue.assignee,
+        phase: 'dev',
+        summary,
+        wake: { mode: 'reuse', sessionId: agent.id },
+        ...(worktree === undefined ? {} : { worktree }),
+        // First stage (or the stage a handoff opened this session for) and its brief.
+        ...(stageStart === undefined ? {} : stageStart(current)),
+      },
+    }, current)
+  } catch (error) {
+    // A conflict before the event was written (for example the requirement
+    // changed while the session was being created) or a role failure means the
+    // new session has no requirement pointing at it: undo it before retrying.
+    // A partially committed project write is different: the project is
+    // quarantined and the event/bus may already reference the session, so keep
+    // it for inspection and let the retry path stop for a human instead.
+    if (!projectWriteAmbiguous(error)) await rollbackStart(agent.id, roleAssignee)
+    throw error
   }
-  if (!projectAvailable(issue)) throw new Error(`project unavailable before starting ${issue.id}`)
-  const summary = `需求已分配给你：${issue.title}`
-  await emit({
-    source: 'workbench',
-    type: 'issue.started',
-    partition: `issue:${issue.id}`,
-    subject: { kind: 'issue', id: issue.id },
-    payload: {
-      issueId: issue.id,
-      sessionId: agent.id,
-      sessionOrigin,
-      assignee: issue.assignee,
-      phase: 'dev',
-      summary,
-      wake: { mode: 'reuse', sessionId: agent.id },
-      ...(worktree === undefined ? {} : { worktree }),
-      // First stage (or the stage a handoff opened this session for) and its brief.
-      ...(stageStart === undefined ? {} : stageStart(current)),
-    },
-  }, current)
   trace(`start ${issue.id} -> ${agent.id}`)
+}
+
+/** Undo a freshly created session after a start failed before it was bound. */
+async function rollbackStart(sessionId, roleAssignee) {
+  if (roleAssignee) {
+    try {
+      bindRole(sessionId, null)
+    } catch (error) {
+      runtime.status.lastError = `rollback role ${sessionId}: ${error?.message ?? error}`
+      trace(`start:rollback role failed ${sessionId} ${error?.message ?? error}`)
+    }
+  }
+  try {
+    await runtime.discardAgent(sessionId)
+  } catch (error) {
+    runtime.status.lastError = `rollback session ${sessionId}: ${error?.message ?? error}`
+    trace(`start:rollback session failed ${sessionId} ${error?.message ?? error}`)
+  }
 }
 
 /** Top up every assignee's running set from its `ready` queue. */
@@ -136,6 +165,16 @@ function startDelay(attempts) {
   return Math.min(base * 2 ** Math.max(0, attempts - 1), ceiling)
 }
 
+/**
+ * True when `emit()` failed inside the project write, where files or the bus
+ * event may already have landed and the project is quarantined for repair.
+ * The session must be kept for inspection; retrying could create a second one.
+ */
+function projectWriteAmbiguous(error) {
+  const message = String(error?.message ?? error)
+  return message.startsWith('project write failed at ') && message.includes('earlier files may have committed')
+}
+
 /** What the panel shows while a requirement waits out a failed start attempt. */
 function startStatus(issueId) {
   const value = runtime.store?.get('meta', startKey(issueId))?.value
@@ -188,13 +227,15 @@ async function recordStartFailure(issue, error) {
   const at = Date.now()
   const message = String(error?.message ?? error)
   const limit = Math.max(1, config.startRetryLimit ?? 1)
-  runtime.store.put('meta', key, {
-    value: { attempts, at, error: message, nextStartAt: at + startDelay(attempts), assignee: issue.assignee },
-  })
-  if (!await runtime.store.flush()) throw new Error(`cannot persist start failure for ${issueId}: ${runtime.store.lastWriteError}`)
-  runtime.status.lastStartError = { issueId, error: message, attempts, at }
-  trace(`start:failed ${issueId} attempts=${attempts} ${message}`)
-  if (attempts < limit) return
+  if (attempts < limit) {
+    runtime.store.put('meta', key, {
+      value: { attempts, at, error: message, nextStartAt: at + startDelay(attempts), assignee: issue.assignee },
+    })
+    if (!await runtime.store.flush()) throw new Error(`cannot persist start failure for ${issueId}: ${runtime.store.lastWriteError}`)
+    runtime.status.lastStartError = { issueId, error: message, attempts, at }
+    trace(`start:failed ${issueId} attempts=${attempts} ${message}`)
+    return
+  }
   // Budget spent: record the intent first, then send the stop. A crash between
   // the two leaves a `gaveUp` marker the next pump re-sends (see pumpQueues).
   const reason = `启动会话连续失败 ${attempts} 次：${message}，需人工处理`
@@ -203,7 +244,30 @@ async function recordStartFailure(issue, error) {
   })
   if (!await runtime.store.flush()) throw new Error(`cannot persist start stop for ${issueId}: ${runtime.store.lastWriteError}`)
   runtime.status.lastStartError = { issueId, error: message, attempts, at, gaveUp: true, reason }
+  trace(`start:failed ${issueId} attempts=${attempts} ${message}`)
   trace(`start:exhausted ${issueId} attempts=${attempts}`)
+  await blockIssue(issueId, at, reason)
+}
+
+/**
+ * Record a project-write failure whose outcome is unknown. The project is
+ * quarantined, so this stops automatic retries and asks for manual inspection
+ * instead of deleting a session that a partially written event may reference.
+ */
+async function recordStartInspection(issue, error) {
+  const issueId = issue.id
+  const key = startKey(issueId)
+  const stored = runtime.store.get('meta', key)?.value
+  const attempts = (Number.isFinite(stored?.attempts) ? stored.attempts : 0) + 1
+  const at = Date.now()
+  const message = String(error?.message ?? error)
+  const reason = `启动会话时项目写入失败，状态不明确，需人工检查：${message}`
+  runtime.store.put('meta', key, {
+    value: { attempts, at, error: message, nextStartAt: 0, gaveUp: true, reason, assignee: issue.assignee },
+  })
+  if (!await runtime.store.flush()) throw new Error(`cannot persist start failure for ${issueId}: ${runtime.store.lastWriteError}`)
+  runtime.status.lastStartError = { issueId, error: message, attempts, at, gaveUp: true, reason }
+  trace(`start:quarantine ${issueId} attempts=${attempts} ${message}`)
   await blockIssue(issueId, at, reason)
 }
 
@@ -272,7 +336,8 @@ async function pumpQueues(attempted = new Set()) {
         // One broken requirement must not block the rest of the queue; each gets
         // its own backoff and the counts stay per requirement.
         runtime.status.lastError = `queue: ${error?.message ?? error}`
-        await recordStartFailure(issue, error)
+        if (projectWriteAmbiguous(error)) await recordStartInspection(issue, error)
+        else await recordStartFailure(issue, error)
       }
     }
   } catch (error) {

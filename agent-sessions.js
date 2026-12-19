@@ -159,6 +159,24 @@ async function discardSession(sessionId, handle) {
 }
 
 /**
+ * Roll back a session `createAgent()` returned but whose start could not finish.
+ *
+ * Only a handle this plugin created and still tracks is touched, so a caller
+ * can never dispose a human's session. Returns false when there is nothing to
+ * roll back.
+ */
+async function discardAgent(sessionId) {
+  const handle = retirement.handle(sessionId)
+  if (handle === undefined || handle.agent?.id !== sessionId) return false
+  await discardSession(sessionId, handle)
+  return true
+}
+
+// `queue.js` receives `createAgent` through index.js without a separate
+// rollback dependency; keep the rollback capability on the shared runtime.
+runtime.discardAgent = discardAgent
+
+/**
  * Mount the wake session's preset composition.
  *
  * The registry is optional, but a missing one or a failing `select` fails the
@@ -183,5 +201,5 @@ async function mountPreset(agent, agentPreset, issueId) {
   }
 }
 
-  return { reuseAgent, agentOptionsFor, createAgent, mountPreset }
+  return { reuseAgent, agentOptionsFor, createAgent, mountPreset, discardAgent }
 }

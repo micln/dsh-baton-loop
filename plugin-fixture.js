@@ -61,7 +61,7 @@ export function fakeAgent(id, restrict, options = {}) {
 }
 
 /** A host context stub exposing exactly what index.js touches. */
-export function fakeContext({ storage, agents = new Map(), createHook, workspaces, workspaceRegistry, hideCreated = false, neverIdle = false, resumable = new Set(), readSession, mountPreset, sessionFlush, resumeHook, webServer } = {}) {
+export function fakeContext({ storage, agents = new Map(), createHook, workspaces, workspaceRegistry, hideCreated = false, neverIdle = false, resumable = new Set(), readSession, mountPreset, sessionFlush, resumeHook, webServer, restrictHook } = {}) {
   const tools = new Map()
   const restrictions = []
   const listeners = new Map()
@@ -95,7 +95,11 @@ export function fakeContext({ storage, agents = new Map(), createHook, workspace
         // "already owned" guard below no longer applies.
         if (resumable.has(resumeSessionId)) {
           resumable.delete(resumeSessionId)
-          const revived = fakeAgent(resumeSessionId, filter => { restrictions.push(filter); return () => {} })
+          const revived = fakeAgent(resumeSessionId, filter => {
+            restrictions.push(filter)
+            restrictHook?.(filter, resumeSessionId)
+            return () => {}
+          })
           await setup?.(revived.ctx, revived)
           agents.set(resumeSessionId, revived)
           return handleOf(revived)
@@ -110,6 +114,7 @@ export function fakeContext({ storage, agents = new Map(), createHook, workspace
         created.add(options.sessionId)
         const agent = fakeAgent(options.sessionId, filter => {
           restrictions.push(filter)
+          restrictHook?.(filter, options.sessionId)
           return () => {}
         }, { neverIdle })
         agents.set(options.sessionId, agent)

@@ -87,7 +87,15 @@ export function createRetirement({ readIssue, onRetire = () => {}, onError = () 
 
     /** The session is gone (disposed, or ended elsewhere): stop tracking it. */
     untrack(sessionId) {
-      if (sessionId !== undefined) handles.delete(sessionId)
+      if (sessionId !== undefined) {
+        handles.delete(sessionId)
+        requests.delete(sessionId)
+      }
+    },
+
+    /** The handle tracked for a session, if this plugin opened it. */
+    handle(sessionId) {
+      return handles.get(sessionId)
     },
 
     /** A wake resumed this session; whatever was pending must not end it. */

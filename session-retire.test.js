@@ -108,3 +108,21 @@ test('a failing dispose is reported, not swallowed', async () => {
   assert.equal(errors.length, 1)
   assert.match(errors[0].error.message, /write handle refused/)
 })
+
+test('untracking drops the handle and any pending retirement', async () => {
+  const retirement = createRetirement({ readIssue })
+  issues.set('issue-1', issue('awaiting_acceptance', 's1'))
+  const handle = fakeHandle('s1', { idle: false })
+  retirement.track('s1', handle)
+  assert.equal(retirement.handle('s1'), handle)
+
+  retirement.settle({ type: 'issue.submitted', payload: { issueId: 'issue-1' } })
+  await new Promise(resolve => setTimeout(resolve, 5))
+  retirement.untrack('s1')
+  handle.agent.status = 'idle'
+  for (const resolve of handle.agent.idleWaiters) resolve()
+  await new Promise(resolve => setTimeout(resolve, 10))
+  assert.equal(handle.disposed, 0, 'a rolled-back session must not be disposed again later')
+  assert.deepEqual(retirement.tracked(), [])
+  assert.equal(retirement.handle('s1'), undefined)
+})
