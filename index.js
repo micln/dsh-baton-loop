@@ -33,6 +33,7 @@ import { createIngressHttp } from './ingress-http.js'
 import { createNotify } from './notify.js'
 import { createAutoReview, reviewStillWanted } from './auto-review.js'
 import { createCiLink } from './ci-link.js'
+import { createMrLink } from './mr-link.js'
 import { createEmitSerial } from './emit-event.js'
 import { createQueue } from './queue.js'
 import { createQueries } from './queries.js'
@@ -372,7 +373,7 @@ export function apply(ctx, rawConfig, testBackend) {
     trace(`dispatch:decide ${event.id} level=${decision.level} mode=${decision.mode} suppressed=${verdict.suppressed}`)
     runtime.store.put('decisions', decisionKey(event.seq, SUBSCRIPTION_DISPATCH), { decision: record })
 
-    notify.onEvent(event, issue); await autoReview.onEvent(event, issue); await ciLink.onEvent(event) // before the gates: they hold wakes, not notices
+    notify.onEvent(event, issue); await autoReview.onEvent(event, issue); await ciLink.onEvent(event); await mrLink.onEvent(event) // before the gates: they hold wakes, not notices
 
     if (verdict.suppressed === 'concurrency') return 'retry'
     if (verdict.suppressed !== undefined) return 'done'
@@ -466,6 +467,10 @@ export function apply(ctx, rawConfig, testBackend) {
   const notify = runtime.notify = createNotify({ runtime, config, trace })
   const autoReview = runtime.autoReview = createAutoReview({ ctx, runtime, trace, emit, knob, getRole, bindRole, agentOptionsFor })
   const ciLink = runtime.ciLink = createCiLink({ runtime, trace, emit }) // external.received → issue.linked / issue.ci
+  const mrLink = runtime.mrLink = createMrLink({
+    runtime, trace, emit, knob, getRole, bindRole, reviewerModel: autoReview.reviewerModel,
+    ignoreAuthors: Array.isArray(config.ingress?.github?.ignoreAuthors) ? config.ingress.github.ignoreAuthors : [],
+  }) // external.received → issue.commented / issue.mr_review_requested
 
   const queries = createQueries({ ctx, runtime, refreshProjects, listRegistryWorkspaces, describeWorkspace, roleOf, startStatus, stagesForWorkspace: stages.stagesForWorkspace })
   const settingsApi = createSettingsApi({

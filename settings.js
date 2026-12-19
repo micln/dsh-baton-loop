@@ -88,6 +88,12 @@ export const SETTINGS_FIELDS = Object.freeze([
     description: 'Bot id that reviews a submitted requirement in a fresh session; "none" (or empty) turns it off.',
   }),
   Object.freeze({
+    key: 'mrReviewer',
+    scope: 'both',
+    kind: 'text',
+    description: 'Bot id that reviews new commits on a linked merge request in a fresh session; "none" (or empty) turns it off.',
+  }),
+  Object.freeze({
     key: 'humanFinalAcceptance',
     scope: 'both',
     kind: 'bool',
