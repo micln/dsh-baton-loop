@@ -27,14 +27,39 @@ function projectKeyOf(project) {
   return '(none)'
 }
 
+/**
+ * Point reads over the store port. The real Store has `get`; minimal test
+ * doubles that only implement `entries` still get the old table-view fallback.
+ */
+function storeReader(store) {
+  if (typeof store?.get === 'function') return { get: (table, key) => store.get(table, key) }
+  const tables = new Map()
+  const load = table => {
+    let map = tables.get(table)
+    if (map === undefined) {
+      map = new Map(store?.entries(table) ?? [])
+      tables.set(table, map)
+    }
+    return map
+  }
+  return { get: (table, key) => load(table).get(toPathKey(key)) }
+}
+
 /** The `{workspaceId, path}` recorded next to an event when it was emitted. */
-function storedEventProject(meta, event) {
-  const value = meta.get(toPathKey(`eventProject:${event.id}`))?.value
+function storedEventProject(reader, event) {
+  const value = reader.get('meta', `eventProject:${event.id}`)?.value
   if (value === null || typeof value !== 'object') return null
   const id = typeof value.workspaceId === 'string' && value.workspaceId !== '' ? value.workspaceId : null
   const path = typeof value.path === 'string' && value.path !== '' ? value.path : null
   if (id === null && path === null) return null
   return { id, path }
+}
+
+/** Wake decision for one event; rows are keyed `dispatch-<seq>`. */
+function decisionOf(reader, event) {
+  const decision = reader.get('decisions', `dispatch-${event.seq}`)?.decision
+  if (decision === undefined || typeof decision.eventId !== 'string') return undefined
+  return decision.eventId === event.id ? decision : undefined
 }
 
 /** Human-facing project title; the panel falls back to its own dictionary when null. */
@@ -172,18 +197,11 @@ export function createQueries({ ctx, runtime, refreshProjects, listRegistryWorks
      */
     listEvents({ limit, workspace, before } = {}) {
       const store = runtime.store
-      const meta = new Map(store?.entries('meta') ?? [])
-      const decisions = new Map()
-      for (const [, row] of store?.entries('decisions') ?? []) {
-        const decision = row.decision
-        if (decision === undefined || typeof decision.eventId !== 'string') continue
-        if (decisions.has(decision.eventId)) continue
-        decisions.set(decision.eventId, decision)
-      }
+      const reader = storeReader(store)
       const events = (store?.entries('log') ?? [])
-        .map(([, row]) => row.event)
+        .map(([, row]) => row?.event)
         .filter(event => event !== undefined && event !== null)
-        .map(event => ({ event, project: storedEventProject(meta, event) }))
+        .map(event => ({ event, project: storedEventProject(reader, event) }))
         .sort((left, right) => right.event.seq - left.event.seq)
       const titles = new Map((listRegistryWorkspaces() ?? []).map(item => [item.id, item.title]))
       const projects = new Map()
@@ -207,7 +225,7 @@ export function createQueries({ ctx, runtime, refreshProjects, listRegistryWorks
         ? scoped.filter(entry => entry.event.seq < before)
         : scoped
       const page = Math.max(1, Math.min(Number.isFinite(limit) ? limit : EVENT_PAGE, EVENT_PAGE_MAX))
-      const items = remaining.slice(0, page).map(entry => eventRow(entry, decisions.get(entry.event.id), roleOf))
+      const items = remaining.slice(0, page).map(entry => eventRow(entry, decisionOf(reader, entry.event), roleOf))
       return {
         items,
         total: scoped.length,

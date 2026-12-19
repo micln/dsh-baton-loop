@@ -190,3 +190,192 @@ test('normalizeEvent rejects non-objects and bad subjects', () => {
   const bad = normalizeEvent({ source: 's', type: 't', partition: 'p', subject: { kind: 'nope', id: 'x' } }, { seq: 1, now: 0 })
   assert.match(bad.errors.join(' '), /subject.kind/)
 })
+
+/** Old `since`: scan every log row, filter, sort, slice. The equivalence oracle. */
+function referenceSince(store, cursor, limit = 100) {
+  const out = []
+  for (const [, row] of store.entries('log')) {
+    if (row.event.seq > cursor) out.push(row.event)
+  }
+  out.sort((left, right) => left.seq - right.seq)
+  return out.slice(0, limit)
+}
+
+/** Wrap a memory store to count full-table `entries` scans. */
+function countingStore(inner) {
+  const counts = { log: 0 }
+  return {
+    counts,
+    get: (table, key) => inner.get(table, key),
+    put: (table, key, value) => inner.put(table, key, value),
+    del: (table, key) => inner.del(table, key),
+    keys: table => inner.keys(table),
+    entries: table => {
+      if (table === 'log') counts.log += 1
+      return inner.entries(table)
+    },
+    update: (table, key, fn) => inner.update(table, key, fn),
+  }
+}
+
+test('since matches the direct scan across cursors, limits and large sequence gaps', () => {
+  const store = memoryStore()
+  const bus = new Bus(store, { maxDepth: 3, now: () => 1_000 })
+  const append = key => bus.append({ ...base, dedupeKey: key, payload: { n: key } })
+  for (let index = 1; index <= 8; index += 1) append(`k${index}`)
+  store.put('meta', 'seq', { value: 1_000_000 })
+  append('gap')
+  append('gap2')
+  assert.equal(append('k3').duplicate, true)
+
+  const cursors = [0, 1, 3, 8, 9, 1_000_000, 1_000_001, 1_000_002, 1_000_003, Number.MAX_SAFE_INTEGER]
+  const limits = [undefined, 1, 2, 5, 100, 500, 0, -1, 2.5, Infinity]
+  for (const cursor of cursors) {
+    for (const limit of limits) {
+      const actual = limit === undefined ? bus.since(cursor) : bus.since(cursor, limit)
+      const expected = limit === undefined ? referenceSince(store, cursor) : referenceSince(store, cursor, limit)
+      assert.deepEqual(actual, expected, `cursor=${cursor} limit=${String(limit)}`)
+    }
+  }
+})
+
+test('the index tracks suppressed depth appends and deduped retries', () => {
+  const store = memoryStore()
+  const bus = new Bus(store, { maxDepth: 2, now: () => 1_000 })
+  const root = bus.append({ ...base, dedupeKey: 'root' }).event
+  const child = bus.append({ ...base, dedupeKey: 'child', causationId: root.id }).event
+  const grand = bus.append({ ...base, dedupeKey: 'grand', causationId: child.id }).event
+  const greatResult = bus.append({ ...base, dedupeKey: 'great', causationId: grand.id })
+  assert.equal(greatResult.suppressed, 'depth')
+  assert.deepEqual(bus.since(0), referenceSince(store, 0))
+  assert.equal(bus.since(0).at(-1).suppressed, 'depth')
+
+  // Appends after the index exists must update it, including the suppressed path.
+  const root2 = bus.append({ ...base, dedupeKey: 'root2' }).event
+  const child2 = bus.append({ ...base, dedupeKey: 'child2', causationId: root2.id }).event
+  const grand2 = bus.append({ ...base, dedupeKey: 'grand2', causationId: child2.id }).event
+  const great2Result = bus.append({ ...base, dedupeKey: 'great2', causationId: grand2.id })
+  assert.equal(great2Result.suppressed, 'depth')
+  const great2 = great2Result.event
+  assert.equal(bus.append({ ...base, dedupeKey: 'root2' }).duplicate, true)
+  assert.equal(bus.since(0).length, referenceSince(store, 0).length)
+  for (const cursor of [0, root.seq, grand.seq, grand2.seq, great2.seq]) {
+    assert.deepEqual(bus.since(cursor), referenceSince(store, cursor))
+  }
+  assert.equal(bus.hasAfter(great2.seq), false)
+  assert.equal(bus.hasAfter(great2.seq - 1), true)
+})
+
+test('two Bus instances sharing a store see each other through version invalidation', () => {
+  const raw = memoryStore()
+  const store = countingStore(raw)
+  const first = new Bus(store, { maxDepth: 3, now: () => 1, owner: 'first' })
+  const second = new Bus(store, { maxDepth: 3, now: () => 2, owner: 'second' })
+
+  first.append({ ...base, dedupeKey: 'a1' })
+  assert.deepEqual(first.since(0).map(event => event.seq), [1])
+  assert.equal(store.counts.log, 1)
+  first.since(0)
+  first.append({ ...base, dedupeKey: 'a2' })
+  first.since(0)
+  assert.equal(store.counts.log, 1, 'same-bus appends keep the warmed index')
+
+  assert.deepEqual(second.since(0).map(event => event.seq), [1, 2])
+  assert.equal(store.counts.log, 2, 'another Bus builds its own index once')
+  second.since(0)
+  assert.equal(store.counts.log, 2, 'warm reads do not rescan')
+
+  const third = second.append({ ...base, dedupeKey: 'b1' }).event
+  assert.equal(third.seq, 3)
+  assert.deepEqual(first.since(0).map(event => event.seq), [1, 2, 3])
+  assert.equal(store.counts.log, 3, 'a foreign append invalidates and rebuilds once')
+  assert.deepEqual(referenceSince(raw, 0), first.since(0))
+  assert.deepEqual(referenceSince(raw, 0), second.since(0))
+  assert.equal(store.counts.log, 3)
+
+  const fourth = first.append({ ...base, dedupeKey: 'a3' }).event
+  assert.equal(fourth.seq, 4)
+  assert.equal(second.hasAfter(3), true)
+  assert.equal(store.counts.log, 4)
+  assert.equal(second.hasAfter(4), false)
+  assert.equal(store.counts.log, 4)
+})
+
+test('external log edits and deletions are detected even with an unchanged meta seq', () => {
+  const raw = memoryStore()
+  const store = countingStore(raw)
+  const bus = new Bus(store, { maxDepth: 3, now: () => 1 })
+  const events = [1, 2, 3].map(index => bus.append({ ...base, dedupeKey: `k${index}` }).event)
+  assert.deepEqual(bus.since(0).map(event => event.seq), [1, 2, 3])
+
+  const original = raw.get('log', events[1].id)
+  raw.put('log', events[1].id, { event: { ...original.event, payload: { n: 99 } } })
+  assert.equal(bus.since(0)[1].payload.n, 99, 'an external edit is not masked by the cached copy')
+
+  raw.del('log', events[0].id)
+  assert.deepEqual(bus.since(0).map(event => event.seq), [2, 3])
+  assert.equal(bus.hasAfter(1), true)
+  raw.del('log', events[2].id)
+  assert.deepEqual(bus.since(1).map(event => event.seq), [2])
+
+  const external = {
+    id: eventIdOf(10),
+    seq: 10,
+    ts: 1,
+    source: 'external',
+    type: 'external.received',
+    partition: 'p',
+    depth: 0,
+    payload: {},
+  }
+  raw.put('log', external.id, { event: external })
+  raw.put('meta', 'seq', { value: 10 })
+  assert.deepEqual(bus.since(0).map(event => event.seq), [2, 10])
+})
+
+test('since returns copies that cannot corrupt the cached index or the stored log', () => {
+  const store = memoryStore()
+  const bus = new Bus(store, { maxDepth: 3, now: () => 1 })
+  const event = bus.append({ ...base, dedupeKey: 'copy', payload: { n: 1, list: [1, { deep: true }] } }).event
+  const first = bus.since(0)
+  first[0].payload.n = 999
+  first[0].payload.list[1].deep = false
+  first[0].extra = 'mutated'
+  assert.equal(store.get('log', event.id).event.payload.n, 1, 'the stored log is untouched')
+  const second = bus.since(0)
+  assert.deepEqual(second[0].payload, { n: 1, list: [1, { deep: true }] })
+  assert.equal(second[0].extra, undefined)
+  assert.notEqual(first[0], second[0])
+})
+
+test('a refused append leaves the warmed index usable', () => {
+  const store = memoryStore()
+  const bus = new Bus(store, { maxDepth: 3, now: () => 1 })
+  bus.append({ ...base, dedupeKey: 'ok' })
+  assert.deepEqual(bus.since(0).map(event => event.seq), [1])
+  assert.equal(bus.append({ ...base, depth: 1 }).event, undefined)
+  assert.deepEqual(bus.since(0).map(event => event.seq), [1])
+  assert.equal(bus.append({ ...base, dedupeKey: 'ok2' }).event.seq, 2)
+  assert.deepEqual(bus.since(0).map(event => event.seq), [1, 2])
+  assert.deepEqual(bus.since(0), referenceSince(store, 0))
+})
+
+test('a 5000-event log is scanned once, not once per since or hasAfter', () => {
+  const raw = memoryStore()
+  const store = countingStore(raw)
+  const bus = new Bus(store, { maxDepth: 3, now: () => 1 })
+  for (let index = 1; index <= 5000; index += 1) {
+    bus.append({ ...base, dedupeKey: `k-${index}`, payload: { n: index % 17 } })
+  }
+  assert.equal(store.counts.log, 0, 'append alone does not build the lazy index')
+  assert.deepEqual(bus.since(0, 50).map(event => event.seq), Array.from({ length: 50 }, (_, index) => index + 1))
+  assert.equal(store.counts.log, 1)
+  for (let round = 0; round < 100; round += 1) {
+    const cursor = round * 37
+    assert.deepEqual(bus.since(cursor, 25), referenceSince(raw, cursor, 25))
+    assert.equal(bus.hasAfter(cursor), referenceSince(raw, cursor, 1).length > 0)
+  }
+  assert.equal(store.counts.log, 1, 'no warm read rescanned the log')
+  assert.equal(bus.hasAfter(5000), false)
+  assert.equal(store.counts.log, 1)
+})

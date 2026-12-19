@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { basename } from 'node:path'
 import test from 'node:test'
 import { createQueries } from './queries.js'
 import { toPathKey } from './store.js'
@@ -10,16 +11,25 @@ import { toPathKey } from './store.js'
  * cursor must reach events below the newest page — the whole reason the tab
  * exists is that "283 events" used to hide all but a count.
  */
-function queriesOf({ events = [], projects = {}, decisions = {}, registered } = {}) {
+function queriesOf({ events = [], projects = {}, decisions = {}, registered, entriesOnly = false, counts } = {}) {
   const tables = {
     log: Object.fromEntries(events.map(event => [event.id, { event }])),
     meta: Object.fromEntries(Object.entries(projects).map(([key, value]) => [toPathKey(key), { value }])),
     decisions: Object.fromEntries(Object.entries(decisions).map(([key, decision]) => [key, { decision }])),
     issues: {},
   }
+  const entries = table => {
+    if (counts !== undefined) counts.entries[table] = (counts.entries[table] ?? 0) + 1
+    return Object.entries(tables[table] ?? {})
+  }
+  const get = (table, key) => {
+    if (counts !== undefined) counts.gets[table] = (counts.gets[table] ?? 0) + 1
+    const rows = tables[table] ?? {}
+    return rows[table === 'meta' ? toPathKey(key) : key]
+  }
   return createQueries({
     ctx: { get: () => undefined, agents: { list: () => [] } },
-    runtime: { store: { entries: table => Object.entries(tables[table] ?? {}) } },
+    runtime: { store: entriesOnly ? { entries } : { entries, get } },
     refreshProjects: () => {},
     listRegistryWorkspaces: () => registered,
     describeWorkspace: () => ({ id: null, path: null, title: null }),
@@ -154,4 +164,213 @@ test('an empty or missing store yields an empty page, not a crash', () => {
     roleOf: () => null,
   })
   assert.deepEqual(broken.listEvents({ limit: 100 }).items, [])
+})
+
+/** Old listEvents, kept verbatim as the equivalence oracle. */
+function referenceListEvents({ events = [], projects = {}, decisions = {}, registered }, { limit, workspace, before } = {}) {
+  const roleOf = id => (id === 'session-dev' ? 'bot-dev' : null)
+  const meta = new Map(Object.entries(Object.fromEntries(Object.entries(projects).map(([key, value]) => [toPathKey(key), { value }]))))
+  const decisionMap = new Map()
+  for (const decision of Object.values(decisions)) {
+    if (decision === undefined || typeof decision.eventId !== 'string') continue
+    if (decisionMap.has(decision.eventId)) continue
+    decisionMap.set(decision.eventId, decision)
+  }
+  const projectOf = event => {
+    const value = meta.get(toPathKey(`eventProject:${event.id}`))?.value
+    if (value === null || typeof value !== 'object') return null
+    const id = typeof value.workspaceId === 'string' && value.workspaceId !== '' ? value.workspaceId : null
+    const path = typeof value.path === 'string' && value.path !== '' ? value.path : null
+    if (id === null && path === null) return null
+    return { id, path }
+  }
+  const projectKey = project => {
+    if (project === null || project === undefined) return '(none)'
+    if (typeof project.id === 'string' && project.id !== '') return project.id
+    if (typeof project.path === 'string' && project.path !== '') return project.path
+    return '(none)'
+  }
+  const titles = new Map((registered ?? []).map(item => [item.id, item.title]))
+  const titleOf = project => {
+    if (project === null) return null
+    if (project.id !== null) {
+      const title = titles.get(project.id)
+      if (typeof title === 'string' && title !== '') return title
+    }
+    return project.path === null ? null : basename(project.path)
+  }
+  const rows = events
+    .filter(event => event !== undefined && event !== null)
+    .map(event => ({ event, project: projectOf(event) }))
+    .sort((left, right) => right.event.seq - left.event.seq)
+  const projectsMap = new Map()
+  for (const entry of rows) {
+    const key = projectKey(entry.project)
+    const current = projectsMap.get(key)
+    if (current === undefined) {
+      projectsMap.set(key, { key, id: entry.project?.id ?? null, path: entry.project?.path ?? null, title: titleOf(entry.project), count: 1 })
+    } else current.count += 1
+  }
+  const scoped = workspace === undefined || workspace === null || workspace === ''
+    ? rows
+    : rows.filter(entry => projectKey(entry.project) === workspace)
+  const remaining = Number.isFinite(before) && before > 0
+    ? scoped.filter(entry => entry.event.seq < before)
+    : scoped
+  const page = Math.max(1, Math.min(Number.isFinite(limit) ? limit : 100, 200))
+  const items = remaining.slice(0, page).map(entry => {
+    const event = entry.event
+    const payload = event.payload ?? {}
+    const by = typeof payload.bySessionId === 'string' && payload.bySessionId !== ''
+      ? payload.bySessionId
+      : typeof payload.by === 'string' && payload.by !== '' ? payload.by : null
+    const decision = decisionMap.get(event.id)
+    return {
+      id: event.id,
+      seq: event.seq,
+      ts: event.ts,
+      source: event.source,
+      type: event.type,
+      partition: event.partition,
+      subjectKind: event.subject?.kind ?? null,
+      subjectId: event.subject?.id ?? null,
+      depth: event.depth,
+      by,
+      byRole: by === null ? null : roleOf(by) ?? null,
+      project: entry.project,
+      payload,
+      decision: decision === undefined ? null : {
+        level: decision.level,
+        mode: decision.mode,
+        sessionId: decision.sessionId ?? null,
+        preset: decision.preset ?? null,
+        reason: decision.reason ?? '',
+        suppressed: decision.suppressed ?? null,
+        decidedAt: decision.decidedAt ?? null,
+      },
+    }
+  })
+  return {
+    items,
+    total: scoped.length,
+    hasMore: remaining.length > items.length,
+    projects: [...projectsMap.values()].sort((left, right) => right.count - left.count),
+  }
+}
+
+test('listEvents matches the full-table reference across paging, filters and project shapes', () => {
+  const events = Array.from({ length: 37 }, (_, index) => {
+    const seq = index + 1
+    const extra = {}
+    if (seq % 7 === 0) delete extra.subject
+    if (seq % 5 === 0) extra.subject = { kind: 'task', id: `task-${seq}` }
+    if (seq % 4 === 0) extra.payload = { issueId: 'iss-1', by: seq % 8 === 0 ? 'human' : 'session-dev' }
+    return { ...eventAt(seq, extra), id: `ev-${seq}` }
+  }).reverse()
+  const projects = {
+    'eventProject:ev-1': { workspaceId: 'ws-a', path: '/code/alpha' },
+    'eventProject:ev-2': { workspaceId: 'ws-a', path: '/code/alpha' },
+    'eventProject:ev-3': { workspaceId: 'ws-b', path: '/code/beta' },
+    'eventProject:ev-4': { path: '/code/gamma' },
+    'eventProject:ev-5': { workspaceId: 'ws-a' },
+    'eventProject:ev-6': { workspaceId: '', path: '' },
+    'eventProject:ev-7': 'not-an-object',
+    'eventProject:ev-8': { workspaceId: 42, path: '/code/alpha' },
+    wake: { issueId: 'iss-1', attempts: 3 },
+  }
+  const decisions = {
+    'dispatch-2': { eventId: 'ev-2', seq: 2, type: 'issue.commented', level: 'L2', mode: 'reuse', sessionId: 'session-dev', suppressed: 'quiet_hours', reason: 'inside the quiet window', decidedAt: 1_700_000_000_500 },
+    'dispatch-3': { eventId: 'ev-3', seq: 3, type: 'issue.commented', level: 'L0', mode: 'none', reason: 'not routed' },
+    'dispatch-4': { eventId: 'someone-else', seq: 4, level: 'L1', mode: 'fresh' },
+    'dispatch-5': { eventId: 42, seq: 5 },
+    'dispatch-6': { seq: 6, level: 'L1', mode: 'fresh' },
+  }
+  const registered = [{ id: 'ws-a', title: 'Alpha', path: '/code/alpha' }, { id: 'ws-b', title: '', path: '/code/beta' }]
+  const queries = queriesOf({ events, projects, decisions, registered })
+  const data = { events, projects, decisions, registered }
+  const cases = [
+    {},
+    { limit: 5 },
+    { limit: 200 },
+    { limit: 5000 },
+    { limit: 0 },
+    { limit: 2.5 },
+    { before: 20 },
+    { before: 20, limit: 6 },
+    { before: 999 },
+    { before: -1 },
+    { workspace: 'ws-a' },
+    { workspace: 'ws-a', limit: 3, before: 30 },
+    { workspace: 'ws-b', limit: 10 },
+    { workspace: '(none)', limit: 10 },
+    { workspace: '/code/gamma', limit: 10 },
+    { workspace: '', limit: 10 },
+  ]
+  for (const args of cases) {
+    assert.deepEqual(queries.listEvents(args), referenceListEvents(data, args), JSON.stringify(args))
+  }
+})
+
+test('listEvents point-reads projects and decisions instead of copying meta and decisions tables', () => {
+  const events = Array.from({ length: 40 }, (_, index) => eventAt(index + 1))
+  const projects = Object.fromEntries(events.map(event => [`eventProject:${event.id}`, { workspaceId: 'ws-a', path: '/code/alpha' }]))
+  for (let index = 0; index < 500; index += 1) projects[`wake:${index}`] = { attempts: 2, payload: 'x'.repeat(200) }
+  const decisions = Object.fromEntries(events.map(event => [`dispatch-${event.seq}`, {
+    eventId: event.id,
+    seq: event.seq,
+    level: 'L2',
+    mode: 'reuse',
+    sessionId: 'session-dev',
+    reason: 'follow-up',
+    decidedAt: 100 + event.seq,
+  }]))
+  const counts = { entries: {}, gets: {} }
+  const queries = queriesOf({ events, projects, decisions, registered: [{ id: 'ws-a', title: 'Alpha' }], counts })
+  const page = queries.listEvents({ limit: 7, before: 30, workspace: 'ws-a' })
+  assert.equal(page.items.length, 7)
+  assert.equal(page.total, 40)
+  assert.equal(counts.entries.meta ?? 0, 0, 'meta is never copied as a table')
+  assert.equal(counts.entries.decisions ?? 0, 0, 'decisions are never copied as a table')
+  assert.equal(counts.entries.log, 1, 'only the log still needs a full pass for totals')
+  assert.equal(counts.gets.decisions, 7, 'decisions are fetched only for the page')
+  assert.equal(counts.gets.meta, 40, 'one point read per event for project attribution')
+})
+
+test('listEvents still works against a minimal entries-only store double', () => {
+  const events = [eventAt(2), eventAt(1)]
+  const projects = { 'eventProject:ev-2': { workspaceId: 'ws-a', path: '/code/alpha' } }
+  const decisions = { 'dispatch-2': { eventId: 'ev-2', level: 'L2', mode: 'reuse', reason: 'ok', decidedAt: 5 } }
+  const registered = [{ id: 'ws-a', title: 'Alpha' }]
+  const withGet = queriesOf({ events, projects, decisions, registered })
+  const entriesOnly = queriesOf({ events, projects, decisions, registered, entriesOnly: true })
+  for (const args of [{}, { workspace: 'ws-a' }, { before: 2 }, { limit: 1 }]) {
+    assert.deepEqual(entriesOnly.listEvents(args), withGet.listEvents(args))
+  }
+})
+
+test('a 5000-event listEvents stays point-query based across pages', () => {
+  const total = 5000
+  const events = Array.from({ length: total }, (_, index) => eventAt(index + 1))
+  const projects = {}
+  for (const event of events) {
+    projects[`eventProject:${event.id}`] = { workspaceId: `ws-${event.seq % 3}`, path: `/code/p${event.seq % 3}` }
+  }
+  for (let index = 0; index < total; index += 1) projects[`wake:${index}`] = { eventId: `ev-${index}`, state: { attempts: 1, payload: 'y'.repeat(300) } }
+  const decisions = {}
+  for (const event of events) {
+    decisions[`dispatch-${event.seq}`] = { eventId: event.id, seq: event.seq, level: 'L1', mode: 'fresh', reason: 'ok', decidedAt: event.seq }
+  }
+  const counts = { entries: {}, gets: {} }
+  const queries = queriesOf({ events, projects, decisions, registered: [], counts })
+  let before
+  for (let page = 0; page < 4; page += 1) {
+    const result = queries.listEvents({ limit: 200, workspace: 'ws-1', before })
+    assert.equal(result.total, Math.ceil(total / 3))
+    assert.equal(result.items.length, 200)
+    assert.equal(result.items[0].decision.level, 'L1')
+    before = result.items.at(-1).seq
+  }
+  assert.equal(counts.entries.meta ?? 0, 0)
+  assert.equal(counts.entries.decisions ?? 0, 0)
+  assert.equal(counts.entries.log, 4)
 })

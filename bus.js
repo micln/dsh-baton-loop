@@ -163,6 +163,26 @@ export function cascadeDepth(parentDepth, maxDepth) {
   return { depth, suppressed: depth > maxDepth }
 }
 
+/** First index whose event seq is greater than `cursor`. */
+function firstAfter(entries, cursor) {
+  let low = 0
+  let high = entries.length
+  while (low < high) {
+    const mid = (low + high) >>> 1
+    if (entries[mid].event.seq > cursor) high = mid
+    else low = mid + 1
+  }
+  return low
+}
+
+/** Whether the live store row still matches the cached (already normalized) event. */
+function sameStoredEvent(left, right) {
+  if (left === right) return true
+  if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object') return false
+  if (left.id !== right.id || left.seq !== right.seq) return false
+  return JSON.stringify(left) === JSON.stringify(right)
+}
+
 /**
  * In-memory bus over a synchronous-ish store port. The store port is the only
  * dependency; index.js adapts the host storage domain to it, tests pass a Map.
@@ -182,6 +202,9 @@ export class Bus {
     this.maxDepth = config.maxDepth
     this.now = config.now ?? (() => Date.now())
     this.owner = config.owner ?? 'workbench'
+    // Lazily built seq-ordered view of the log, tagged with the meta seq it
+    // reflects so another Bus writing through the same store invalidates it.
+    this.logIndex = undefined
   }
 
   /** Allocate the next global sequence number. */
@@ -208,6 +231,7 @@ export class Bus {
       return { event: stored?.event, duplicate: true, errors: [] }
     }
 
+    const previousVersion = this.store.get('meta', 'seq')?.value ?? 0
     let seq = this.nextSeq()
     const { errors, event } = normalizeEvent(input, { seq, now: this.now() })
     if (event === undefined) {
@@ -223,8 +247,10 @@ export class Bus {
         const cascade = cascadeDepth(parent.event.depth, this.maxDepth)
         event.depth = cascade.depth
         if (cascade.suppressed) {
+          const storedEvent = { ...event, suppressed: 'depth' }
           this.store.put('dedupe', event.dedupeKey, { seq: event.seq })
-          this.store.put('log', event.id, { event: { ...event, suppressed: 'depth' } })
+          this.store.put('log', event.id, { event: storedEvent })
+          this.indexAppend(event.id, storedEvent, previousVersion, event.seq)
           return { event, duplicate: false, errors: [], suppressed: 'depth' }
         }
       }
@@ -232,17 +258,104 @@ export class Bus {
 
     this.store.put('log', event.id, { event })
     this.store.put('dedupe', event.dedupeKey, { seq: event.seq })
+    this.indexAppend(event.id, event, previousVersion, event.seq)
     return { event, duplicate: false, errors: [] }
+  }
+
+  /** Keep an already-built index in step with a successful append on this Bus. */
+  indexAppend(key, event, previousVersion, nextVersion) {
+    const index = this.logIndex
+    if (index === undefined) return
+    if (index.version !== previousVersion) {
+      // Another Bus appended since this index was built; rebuild on next read.
+      this.logIndex = undefined
+      return
+    }
+    const entry = { key, event: structuredClone(event) }
+    const entries = index.entries
+    let position = entries.length
+    while (position > 0 && entries[position - 1].event.seq > event.seq) position -= 1
+    entries.splice(position, 0, entry)
+    index.version = nextVersion
+  }
+
+  /** Rebuild the seq-ordered index from the log table. */
+  rebuildLogIndex(version) {
+    const entries = []
+    for (const [key, row] of this.store.entries('log')) {
+      const event = row?.event
+      if (event === undefined || event === null) continue
+      entries.push({ key, event: structuredClone(event) })
+    }
+    entries.sort((left, right) => left.event.seq - right.event.seq)
+    const index = { version, entries }
+    this.logIndex = index
+    return index
+  }
+
+  /** Current index, rebuilt whenever the shared log version moved under us. */
+  orderedLogIndex() {
+    const version = this.store.get('meta', 'seq')?.value ?? 0
+    const index = this.logIndex
+    if (index !== undefined && index.version === version) return index
+    return this.rebuildLogIndex(version)
+  }
+
+  /** Check that a cached entry still matches the live row (external edit/delete guard). */
+  entryIsCurrent(entry) {
+    const live = this.store.get('log', entry.key)?.event
+    if (live === undefined || live === null) return false
+    return sameStoredEvent(live, entry.event)
   }
 
   /** Events with a sequence number above `cursor`, oldest first. */
   since(cursor, limit = 100) {
+    const cap = Number(limit)
+    if (cap === 0 || Number.isNaN(cap)) return []
+    const wanted = cap < 0 || cap === Infinity ? Infinity : Math.max(0, Math.floor(cap))
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const entries = this.orderedLogIndex().entries
+      const start = firstAfter(entries, cursor)
+      const picked = []
+      let stale = false
+      for (let index = start; index < entries.length && picked.length < wanted; index += 1) {
+        if (!this.entryIsCurrent(entries[index])) {
+          stale = true
+          break
+        }
+        picked.push(entries[index].event)
+      }
+      if (!stale) return picked.map(event => structuredClone(event)).slice(0, limit)
+      this.logIndex = undefined
+    }
+    return this.sinceUnindexed(cursor, limit)
+  }
+
+  /** Last-resort direct scan, used only if the index keeps failing validation. */
+  sinceUnindexed(cursor, limit) {
     const out = []
     for (const [, row] of this.store.entries('log')) {
-      if (row.event.seq > cursor) out.push(row.event)
+      const event = row?.event
+      if (event !== undefined && event !== null && event.seq > cursor) out.push(structuredClone(event))
     }
     out.sort((left, right) => left.seq - right.seq)
     return out.slice(0, limit)
+  }
+
+  /** Whether at least one event above `cursor` exists, without copying a page. */
+  hasAfter(cursor) {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const entries = this.orderedLogIndex().entries
+      const start = firstAfter(entries, cursor)
+      if (start >= entries.length) return false
+      if (this.entryIsCurrent(entries[start])) return true
+      this.logIndex = undefined
+    }
+    for (const [, row] of this.store.entries('log')) {
+      const event = row?.event
+      if (event !== undefined && event !== null && event.seq > cursor) return true
+    }
+    return false
   }
 
   /** Current cursor of one subscription (0 when it never ran). */
