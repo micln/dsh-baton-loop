@@ -52,6 +52,7 @@ DSH 插件（现在）        独立应用（将来）          其他 harness �
 | `flush(agent)` | 持久化该会话收件箱，`Promise<boolean>`（false = 没落盘；不承诺 fsync） |
 | `presets()` | preset 列表或 `null`（不可用/失败）；`withPresetScope(preset, fn)` 在保留的 preset scope 里执行 `fn(scopeKey)` |
 | `onCreated(cb)` / `onDisposed(cb)` | 宿主创建/销毁**任何**会话时回调端口句柄（注册失败要抛出，别吞） |
+| `supportsScopedSystemPrompt()` | 宿主是否提供 agent 作用域的 system prompt section 服务（`false` = 旧宿主/能力缺失）；`wake` 据此跳过旧的首唤醒提示词前缀 |
 
 **AgentHandle**（端口句柄，不是 DSH agent）：
 
@@ -68,12 +69,15 @@ DSH 插件（现在）        独立应用（将来）          其他 harness �
 | `info()` | `{ preset, cwd }` |
 | `model()` / `creationModel()` | 当前步的模型选择 / 创建时的模型选项，或 `null` |
 | `skillsAvailable()` / `listSkills(cwd)` / `hideSkill(stub)` | 该会话的技能目录与同名遮蔽登记；`listSkills` 在服务不可用时返回 `null` |
+| `systemPromptAvailable()` | 该会话自己的 scope 是否暴露 `section` 注册能力 |
+| `applySystemPromptSection(name, text)` | 在会话自己的 scope 注册一段静态 system prompt section 并返回 disposer；order 固定 450（deployment persona prefix 0 之后、`PLAN_POLICY` 500 之前）；同一 scope 内同名重复注册会抛，替换须先 dispose 旧段；服务不可用时抛 `agent-scoped systemPrompt service unavailable` |
 
 **可靠性契约**（换宿主时最容易漏的）：
 - `followup` 是**至少一次**：内核对每条 wake 先持久化 intent（`wake:<id>`），再调用；崩溃重放时用 `pending()` / `recordedMessage()` 对账，已投递的消息必须可被这两者之一看到（内容按 `{ id, text }` 比较）。
 - 内核**不**等待整轮 turn：只 `await Promise.race([whenIdle(), wakeFlushTimeoutMs])` 然后 `flush`。适配器的 `whenIdle()` 不能把 pump 卡死。
 - `flush() === false` 视为未持久化，wake 不能 ack。
 - `dispose()` 只结束会话、**不删除**日志；之后的评论/打回能用同一 sessionId `resume` 回来。
+- **system prompt 能力是可选增强**：宿主没有 agent 作用域 system prompt 服务时 `supportsScopedSystemPrompt()` / `systemPromptAvailable()` 返回 `false`，角色策略跳过 section 注册且不报错，机器人提示词回退为旧的首唤醒消息前缀。支持时提示词由 `roles.js` 的 `applyRolePolicy` 以 section 形式随工具策略一起注册/替换/释放（解绑、删角色、清空提示词都会 dispose）。
 
 ### `toolPolicy`
 
@@ -137,7 +141,7 @@ DSH 插件（现在）        独立应用（将来）          其他 harness �
 
 新 harness 适配器只需实现 §2 的端口对象，然后把 `index.js` 的装配换成自己的组合根：
 1. **五件事必须有**：程序化创建/续接会话、投递消息（`followup`/`steer`）、查询会话是否空闲（`status`/`whenIdle`）、持久化 `flush`、读会话日志或等价事件来对账（`recordedMessage`/`sessionModel`/`pending`）。
-2. **可选能力**（工具注册/裁剪、skills、workspace registry、teams、models、HTTP）缺失时返回 `undefined`/`false`，内核按已有分支降级：无 workspace → 按 cwd 分项目；无 skills → 机器人技能白名单 fail-closed；无 model catalog → 面板模型下拉为空。
+2. **可选能力**（工具注册/裁剪、skills、workspace registry、teams、models、HTTP、agent 作用域 system prompt）缺失时返回 `undefined`/`false`，内核按已有分支降级：无 workspace → 按 cwd 分项目；无 skills → 机器人技能白名单 fail-closed；无 system prompt section → 机器人提示词回退为首唤醒消息前缀；无 model catalog → 面板模型下拉为空。
 3. **独立应用** 还需要自己的 agent runner（或嵌入某个 SDK/CLI）与 HTTP JSON 传输，把 `wire.js` 的 35 个方法映射成 `fetch` 客户端；React 组件可复用，见 §6。
 
 ## 6. 未做（诚实边界）

@@ -51,6 +51,8 @@ export function createRoles({ agentRuntime, toolPolicy, runtime, config, trace, 
 // roles are told apart by their *value* shape, not by a key prefix.
 const ROLE_PREFIX = 'role_'
 const BIND_PREFIX = 'roleOf_'
+/** Unique name of the bot prompt's agent-scoped system prompt section. */
+const BOT_PROMPT_SECTION = 'workbench:bot-role'
 
 /** Roles live in the `rules` table under a `role:` prefix (no new table, no migration). */
 function listRoles() {
@@ -209,6 +211,11 @@ function applyRolePolicy(sessionId) {
   if (roleId === null || role === undefined) {
     try {
       previous?.dispose?.()
+      if (previous?.promptDispose) {
+        const disposePrompt = previous.promptDispose
+        previous.promptDispose = undefined
+        disposePrompt()
+      }
       disposeSkillHides(previous)
       runtime.roleApplies.delete(sessionId)
       return roleId === null ? 'unbound' : 'missing'
@@ -241,15 +248,49 @@ function applyRolePolicy(sessionId) {
     if (deny.length > 0 || blocked.length > 0) filter.deny = [...new Set([...deny, ...blocked])]
   }
   const empty = filter.allow === undefined && filter.deny === undefined
-  const signature = JSON.stringify([roleId, filter])
+  const prompt = typeof role.prompt === 'string' ? role.prompt.trim() : ''
+  const signature = JSON.stringify([roleId, filter, prompt])
   if (previous?.agent === agent && previous.signature === signature) return empty ? 'empty' : 'applied'
   try {
-    const dispose = empty ? undefined : agent.restrictTools(filter)
+    // The system prompt section is replaced in place: the host rejects a
+    // duplicate name within one agent scope, so the old section must leave
+    // before the new one is registered. Older hosts have no section capability;
+    // the wake path then falls back to the legacy first-wake prefix.
+    if (previous?.promptDispose) {
+      const disposePrompt = previous.promptDispose
+      previous.promptDispose = undefined
+      try {
+        disposePrompt()
+      } catch (error) {
+        runtime.roleApplies.set(sessionId, { ...previous, promptDispose: undefined, uncertain: true })
+        throw error
+      }
+    }
+    let promptDispose
+    if (prompt !== '' && typeof agent.systemPromptAvailable === 'function' && agent.systemPromptAvailable()) {
+      promptDispose = agent.applySystemPromptSection(BOT_PROMPT_SECTION, prompt)
+    }
+    let dispose
+    try {
+      dispose = empty ? undefined : agent.restrictTools(filter)
+    } catch (error) {
+      // Do not leave a newly registered prompt section behind when the tool
+      // filter failed: the wake will be blocked and the old policy is still in
+      // effect. If the cleanup itself fails its state is unknown, fail closed.
+      if (promptDispose !== undefined) {
+        try { promptDispose() } catch (cleanupError) {
+          runtime.roleApplies.set(sessionId, { ...previous, uncertain: true })
+          trace(`role prompt section cleanup failed ${cleanupError?.message ?? cleanupError}`)
+        }
+      }
+      throw error
+    }
     // Install the replacement first: filters combine by intersection.
     // If disposal throws its actual effect is unknown; keep a sticky failure.
-    runtime.roleApplies.set(sessionId, { agent, dispose, signature })
+    const record = { agent, dispose, signature, ...(promptDispose === undefined ? {} : { promptDispose }) }
+    runtime.roleApplies.set(sessionId, record)
     try { previous?.dispose?.() } catch (error) {
-      runtime.roleApplies.set(sessionId, { agent, dispose, signature, uncertain: true })
+      runtime.roleApplies.set(sessionId, { ...record, uncertain: true })
       throw error
     }
     if (empty) return 'empty'

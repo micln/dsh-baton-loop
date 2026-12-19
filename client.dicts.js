@@ -174,7 +174,7 @@ window.__ModuleLoader__.load({
         settingsHelpDevMode: 'Shows "Restart DSH" in the panel header so host-half edits load. Only for an instance you started from a terminal.',
 
         roleTitle: 'Bots',
-        roleHint: 'A bot is a global named definition with an avatar, prompt, concurrency budget, optional model and tool policy. Requirements assigned to it start a dedicated session; its prompt opens the session\'s first wake only. Bots can only narrow the global tool set; adding tools needs a preset. Hover an avatar to see its identity.',
+        roleHint: 'A bot is a global named definition with an avatar, prompt, concurrency budget, optional model and tool policy. Requirements assigned to it start a dedicated session; its prompt is an agent-scoped system prompt section, so edits apply to bound sessions on their next turn (legacy hosts prepend it to the first wake only). Bots can only narrow the global tool set; adding tools needs a preset. Hover an avatar to see its identity.',
         roleId: 'id (used by assignment)', roleName: 'display name',
         roleAvatar: 'avatar',
         roleAvatarHint: 'Click the avatar to pick one; it is shown alone where the name does not fit. With no pick, the first character of the name is used.',
@@ -538,7 +538,7 @@ window.__ModuleLoader__.load({
         settingsHelpDevMode: '面板头部显示「重启 DSH」，让改过的 host 半代码生效。只对你自己在终端起的实例打开。',
 
         roleTitle: '机器人',
-        roleHint: '机器人是全局共享的具名定义，包含头像、提示词、并发容量、可选模型和工具策略。需求指派给它时会启动专属会话，提示词只在会话的第一次唤醒注入，之后只发这次唤醒的原因与要做什么。工具只能收窄全局工具集，加工具要靠预设。鼠标悬停在头像上可以查看身份信息。',
+        roleHint: '机器人是全局共享的具名定义，包含头像、提示词、并发容量、可选模型和工具策略。需求指派给它时会启动专属会话，提示词作为 agent 作用域的 system prompt 段生效：改提示词对已绑定会话的下一回合就生效；旧宿主没有该能力时回退为首唤消息前缀、只注入一次。工具只能收窄全局工具集，加工具要靠预设。鼠标悬停在头像上可以查看身份信息。',
         roleId: 'id（指派时用它）', roleName: '显示名',
         roleAvatar: '头像', roleAvatarHint: '点击头像选择；名字放不下的地方只显示它。不选则用名字首字。',
         roleAvatarPick: '选择头像', roleAvatarChange: '更换头像',

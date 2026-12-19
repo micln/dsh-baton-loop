@@ -125,7 +125,7 @@ export const WORKBENCH_SPEC = Object.freeze([
     params: [
       arg('id', STRING, 'Bot id.'),
       arg('name', STRING, 'Display name; empty falls back to the id.'),
-      arg('prompt', STRING, 'Prompt injected only on the session\'s first wake.'),
+      arg('prompt', STRING, 'Bot prompt: agent-scoped system prompt section when supported; legacy hosts prepend it to the first wake only.'),
       arg('allow', STRING, 'Comma separated tool allowlist; empty for none.'),
       arg('deny', STRING, 'Comma separated tool denylist; empty for none.'),
       arg('model', STRING, 'Optional provider/model override; empty for the default.'),
@@ -183,7 +183,7 @@ export const WORKBENCH_SPEC = Object.freeze([
     params: [
       arg('id', STRING, 'Role id.'),
       arg('name', STRING, 'Display name; empty falls back to the id.'),
-      arg('prompt', STRING, 'Prompt injected only on the session\'s first wake.'),
+      arg('prompt', STRING, 'Bot prompt: agent-scoped system prompt section when supported; legacy hosts prepend it to the first wake only.'),
       arg('allow', STRING, 'Comma separated tool allowlist; empty for none.'),
       arg('deny', STRING, 'Comma separated tool denylist; empty for none.'),
       arg('model', STRING, 'Optional provider/model override; empty for the default.'),

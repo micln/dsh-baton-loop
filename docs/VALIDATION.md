@@ -3,6 +3,14 @@
 从 `AGENTS.md` 拆出（2026-11-22，AGENTS.md 已顶到宿主 65536 字节注入预算）。内容与拆分前逐字一致；
 结论的时效性以小节标题里的日期为准，最新一条在最上面。**未验证项不要当成已完成。**
 
+**最新一条（优先看）：上下文简报与提示词注入优化（2026-12-19，工作树，未提交）**
+
+| 项目 | 结果 |
+|---|---|
+| 单测 | 全量 `npm test` **915 tests / 915 pass / 0 fail**（2026-12-19 实测）；新增 `wake-brief.test.js`（6）、`issue-get.test.js`（3）、`stage-brief-context.test.js`（6）、`role-system-prompt.test.js`（6：section 注册/替换/解绑/删除/降级/失败可观测 + system prompt 宿主下唤醒不拼提示词）；`wake-prompt-once.test.js` 增 2 例（同一批 pump 两次唤醒只首条带 prompt；intent 冻结 prompt 文本，编辑后重放不撞 identity）；`port-contract.test.js` 增 systemPrompt section 共享契约；`size-limit.test.js` 通过；`npm pack --dry-run` **65 files**（含 `tools-issue.js`） |
+| 行为 | ① `issue.started`/`issue.recovery` 简报加 `baton_issue_get` 指引；`payloadBrief` 按类型（summary 优先 / 评论 actor+body / 其他 key:value）摘要，截断带 `…[已截断]` 与指引（不再裸切 JSON/带 bySessionId 噪音）。② `baton_issue_get` 增 `worktree`、`leadSessionId`、`workspaceId/workspaceTitle/workspacePath`、`stageDefs`（有 stage 时）与 `beforeCommentId`/`afterCommentId` 评论游标分页（返回 `hasOlderComments`/`hasNewerComments`/`hasMoreComments`；无游标兼容尾部 N 条）。③ `stageBrief` 多上游时只给最近一个有产出的上游阶段全文、更早仅摘要/省略并带 `baton_issue_get` 指引；收尾指令完整，长度 ≤8000。④ Bot 提示词改注入 agent 作用域 `systemPrompt` section（`workbench:bot-role`，order 450），绑定/保存/解绑/删 bot/agent created 时随 `applyRolePolicy` 重算——保存新提示词无需唤醒即对已绑定会话下一回合生效；旧宿主 `supportsScopedSystemPrompt() === false` 回退首唤醒 user 前缀。⑤ 修重复注入竞态：`rolePrompt_<sessionId>` marker 在 `agent.followup()` 后立即写（不再等 2s settle）；wake 意图冻结 `rolePromptText`。 |
+| 未验证 | **真实 DSH 宿主**上 `agent.ctx.get('systemPrompt').section()` 的注册与每回合组装只做了假 DSH 契约 + 假 systemPrompt service 单测，未在真实会话里实测（宿主源码层面 `scope.ctx.systemPrompt.section` 有 scoped 用例）；真实 LLM 对简报/指引的实际遵从度；`node scripts/host-smoke.mjs` 仍为已知 `/plugins/events` 404 基线，未跑通；`desktop` profile 未测 |
+
 **最新一条（优先看）：派发启动失败投影与坏 task 记录（2026-12-19，工作树）**
 
 | 项目 | 结果 |

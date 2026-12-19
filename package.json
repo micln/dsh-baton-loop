@@ -26,6 +26,7 @@
     "strict-import.js",
     "tools.js",
     "tools-progress.js",
+    "tools-issue.js",
     "tools-stages.js",
     "tool-names.js",
     "mcp-http.js",

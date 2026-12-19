@@ -9,6 +9,9 @@
  */
 import { toolNames, mcpServerNames } from './tool-catalog.js'
 
+/** Placement of the bot prompt section: after deployment persona prefix (0), before plan policy (500). */
+const ROLE_PROMPT_SECTION_ORDER = 450
+
 /** Text of an inbox message's content blocks (DSH's lossless content array). */
 function textOfContent(content) {
   if (typeof content === 'string') return content
@@ -116,6 +119,26 @@ export function createDshHost(ctx, { trace = () => {} } = {}) {
         const scoped = typeof raw.ctx?.get === 'function' ? raw.ctx.get('skills') : raw.ctx?.skills
         if (scoped === undefined || typeof scoped.register !== 'function') throw new Error('agent-scoped skills service unavailable')
         return scoped.register(stub)
+      },
+      /** Whether this session's own scope exposes the system prompt service. */
+      systemPromptAvailable: () => {
+        const scoped = typeof raw.ctx?.get === 'function' ? raw.ctx.get('systemPrompt') : raw.ctx?.systemPrompt
+        return typeof scoped?.section === 'function'
+      },
+      /**
+       * Register one prompt section in the agent's scope; returns its disposer.
+       * The name is unique to this plugin and replacing it requires disposing
+       * the old section first (one layer rejects duplicate names).
+       */
+      applySystemPromptSection: (name, text) => {
+        const scoped = typeof raw.ctx?.get === 'function' ? raw.ctx.get('systemPrompt') : raw.ctx?.systemPrompt
+        if (scoped === undefined || typeof scoped.section !== 'function') throw new Error('agent-scoped systemPrompt service unavailable')
+        if (typeof name !== 'string' || name === '') throw new Error('prompt section name is required')
+        return scoped.section({
+          name,
+          order: ROLE_PROMPT_SECTION_ORDER,
+          text: typeof text === 'string' ? text : String(text ?? ''),
+        })
       },
     }
     handle.steer = message => {
@@ -238,6 +261,14 @@ export function createDshHost(ctx, { trace = () => {} } = {}) {
     /** Session lifecycle hooks for sessions opened by anything, not just us. */
     onCreated(callback) { ctx.on('agent/created', payload => { if (payload?.agent !== undefined) callback(handleOf(payload.agent)) }) },
     onDisposed(callback) { ctx.on('agent/disposed', payload => { if (payload?.agent !== undefined) callback(handleOf(payload.agent)) }) },
+    /**
+     * Whether the host exposes agent-scoped system prompt sections at all.
+     * The wake path uses this to skip the legacy first-wake prompt prefix;
+     * per-session availability is still `agent.systemPromptAvailable()`.
+     */
+    supportsScopedSystemPrompt() {
+      return typeof get('systemPrompt')?.section === 'function'
+    },
   }
 
   // ---- tool policy / catalogs -------------------------------------------------

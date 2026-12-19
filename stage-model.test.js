@@ -131,10 +131,15 @@ test('the stage brief names the stage, its criteria, upstream outputs and the ne
   const brief = stageBrief(issue, stages, 'dev')
   assert.match(brief, /当前阶段 3\/3：技术开发（dev）/)
   assert.match(brief, /\[dev\.1\] tests pass — 命令：`npm test`/)
-  assert.match(brief, /### 需求评审（review）\nREVIEW OUT/)
+  // 多个上游阶段：最近一个有产出的阶段给全文，更早的只给一行摘要。
   assert.match(brief, /### 技术设计（design）\nDESIGN OUT/)
+  assert.match(brief, /更早的上游阶段（仅摘要）/)
+  assert.match(brief, /- 需求评审（review）：REVIEW OUT/)
+  assert.match(brief, /baton_issue_get 的 stageOutputs 查看/)
   assert.match(brief, /最后一个阶段：做完调用 baton_issue_submit/)
-  assert.match(stageBrief(issue, stages, 'design'), /做完本阶段调用 baton_stage_advance/)
+  const designBrief = stageBrief(issue, stages, 'design')
+  assert.match(designBrief, /### 需求评审（review）\nREVIEW OUT/, '单上游保持原格式')
+  assert.match(designBrief, /做完本阶段调用 baton_stage_advance/)
 })
 
 test('buildFlows reports a project with stages as source project', () => {

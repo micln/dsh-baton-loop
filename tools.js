@@ -11,9 +11,9 @@
 
 import { randomUUID } from 'node:crypto'
 import { acceptanceGaps, parseCriteria, parseEvidence } from './issue.js'
-import { readProgress } from './progress.js'
 import { progressTool } from './tools-progress.js'
-import { stageSubmitGaps, stageTool, stageView } from './tools-stages.js'
+import { stageSubmitGaps, stageTool } from './tools-stages.js'
+import { issueGetTool } from './tools-issue.js'
 import { linkTool } from './tools-ci.js'
 
 /** Permissive output schema: the tool runtime validates values as lossless JSON. */
@@ -386,48 +386,7 @@ export function buildTools(api) {
     { presentCall: args => ({ card: 'generic', title: 'Comment on issue', kind: 'write', rawInput: args.issueId }) },
   ))
 
-  register(tool(
-    'baton_issue_get',
-    'Read one workbench issue: metadata, state, acceptance criteria and their evidence, the progress record (tried / blocker / next, see baton_progress_update), and the most recent comments (oldest first).',
-    {
-      type: 'object',
-      additionalProperties: false,
-      properties: {
-        issueId: { type: 'string', description: 'Issue id.' },
-        commentLimit: { type: 'integer', description: 'How many trailing comments to include; defaults to 20.' },
-      },
-      required: ['issueId'],
-    },
-    async (args) => {
-      const issueId = requireString(args, 'issueId')
-      const issue = api.getIssue(issueId)
-      if (issue === undefined) throw new Error(`no such issue: ${issueId}`)
-      const limit = Number.isInteger(args.commentLimit) && args.commentLimit > 0 ? args.commentLimit : 20
-      return {
-        issue: {
-          id: issue.id,
-          title: issue.title,
-          body: issue.body,
-          state: issue.state,
-          labels: issue.labels,
-          assignee: issue.assignee,
-          mainSessionId: issue.mainSessionId,
-          criteria: issue.criteria ?? [],
-          evidence: issue.evidence ?? [],
-          submittedBy: issue.submittedBy ?? null,
-          acceptedNote: issue.acceptedNote ?? null,
-          progress: readProgress(issue),
-          ...stageView(issue),
-          tasks: issue.tasks,
-          createdAt: issue.createdAt,
-          updatedAt: issue.updatedAt,
-        },
-        comments: issue.comments.slice(Math.max(0, issue.comments.length - limit)),
-        commentCount: issue.comments.length,
-      }
-    },
-    { isConcurrencySafe: () => true, presentCall: () => ({ card: 'generic', title: 'Read issue', kind: 'read' }) },
-  ))
+  register(issueGetTool(api))
 
   register(tool(
     'baton_issue_list',
@@ -629,7 +588,7 @@ export function buildTools(api) {
         id: { type: 'string', description: 'Bot id, e.g. dev / test / lead.' },
         name: { type: 'string', description: 'Display name; defaults to the id.' },
         avatar: { type: 'string', description: 'One emoji or one character shown in compact places; empty uses the first character of the name.' },
-        prompt: { type: 'string', description: 'Bot prompt; injected only on the session\'s first wake (or after rebinding to another bot).' },
+        prompt: { type: 'string', description: 'Bot prompt; an agent-scoped system prompt section (takes effect on bound sessions at their next turn). Legacy hosts prepend it to the first wake only.' },
         model: { type: 'string', description: 'Optional provider/model for sessions created for this bot.' },
         allow: { type: 'array', items: { type: 'string' }, description: 'Keep only these global tools.' },
         deny: { type: 'array', items: { type: 'string' }, description: 'Remove these global tools.' },
@@ -661,7 +620,7 @@ export function buildTools(api) {
   register(tool(
     'baton_bot_bind',
     'Bind a session to a bot (or clear it). Check `applied`: `failed` means the policy could not be applied and the binding may already be saved; `no-agent` means it was not applied because the session is unavailable. '
-      + 'Baton attempts the policy before its own wakes and does not wake on failure; sessions operated independently are not guaranteed to be restricted. The prompt opens the session on its first wake, not on every wake.',
+      + 'Baton attempts the policy before its own wakes and does not wake on failure; sessions operated independently are not guaranteed to be restricted. The prompt is an agent-scoped system prompt section; hosts without that service prepend it to the first wake instead.',
     {
       type: 'object',
       additionalProperties: false,

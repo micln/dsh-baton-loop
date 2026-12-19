@@ -60,11 +60,14 @@ export function fakeAgent(id, restrict, options = {}) {
   // Agent-scoped skill service for bot skill hiding (see bot-access.test.js).
   const scopedSkills = options.skillsService?.scoped?.(agent)
   if (scopedSkills !== undefined) agent.ctx.skills = scopedSkills
+  // Agent-scoped system prompt service for bot prompts (see role-system-prompt.test.js).
+  const scopedSystemPrompt = options.systemPromptService?.scoped?.(agent)
+  if (scopedSystemPrompt !== undefined) agent.ctx.systemPrompt = scopedSystemPrompt
   return agent
 }
 
 /** A host context stub exposing exactly what index.js touches. */
-export function fakeContext({ storage, agents = new Map(), createHook, workspaces, workspaceRegistry, hideCreated = false, neverIdle = false, resumable = new Set(), readSession, mountPreset, sessionFlush, resumeHook, webServer, restrictHook, skillsService, mcpManager, toolDefinitions } = {}) {
+export function fakeContext({ storage, agents = new Map(), createHook, workspaces, workspaceRegistry, hideCreated = false, neverIdle = false, resumable = new Set(), readSession, mountPreset, sessionFlush, resumeHook, webServer, restrictHook, skillsService, systemPromptService, mcpManager, toolDefinitions } = {}) {
   const tools = new Map()
   const restrictions = []
   const listeners = new Map()
@@ -102,7 +105,7 @@ export function fakeContext({ storage, agents = new Map(), createHook, workspace
             restrictions.push(filter)
             restrictHook?.(filter, resumeSessionId)
             return () => {}
-          }, { skillsService })
+          }, { skillsService, systemPromptService })
           await setup?.(revived.ctx, revived)
           agents.set(resumeSessionId, revived)
           return handleOf(revived)
@@ -119,7 +122,7 @@ export function fakeContext({ storage, agents = new Map(), createHook, workspace
           restrictions.push(filter)
           restrictHook?.(filter, options.sessionId)
           return () => {}
-        }, { neverIdle, skillsService })
+        }, { neverIdle, skillsService, systemPromptService })
         agents.set(options.sessionId, agent)
         return handleOf(agent)
       },
@@ -152,6 +155,7 @@ export function fakeContext({ storage, agents = new Map(), createHook, workspace
       }
       if (name === 'webServer') return webServer
       if (name === 'skills') return skillsService
+      if (name === 'systemPrompt') return systemPromptService
       if (name === 'mcpManager') return mcpManager
       if (name === 'sessionQuery') return { readSession: readSession ?? (async id => ({ session: { id, agentPreset: 'standard' }, events: [] })) }
       if (name === 'workspaceRegistry') {

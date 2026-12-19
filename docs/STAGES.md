@@ -98,7 +98,7 @@
 下一阶段写了 `bot` 且与当前 `assignee` 不同：`issue.stage_advanced` 带 `handoff: true, assignee, previousSessionId`，折叠把需求放回 `ready`、改 `assignee`、清 `leadSessionId`。之后就是普通的开工路径：
 
 - `queue.js` 的 `pumpQueues` 按新机器人的并发容量开新会话、绑定机器人（提示词与工具策略）、复用 worktree（`worktreeMode`）、走启动重试/退避；
-- `issue.started` 带 `stage` 与 `summary = stageBrief(...)`，所以唤醒文案（含机器人提示词）里有阶段名、本阶段标准、**全部上游阶段产出**；
+- `issue.started` 带 `stage` 与 `summary = stageBrief(...)`，所以唤醒文案里有阶段名、本阶段标准、**最近一个有产出的上游阶段全文 + 更早阶段的摘要/省略提示**（完整上游产出用 `baton_issue_get` 的 `stageOutputs` 查看）；收尾指令始终完整，总长 ≤ STAGE_BRIEF_LIMIT；
 - 唤醒受 `maxConcurrentWakes`、`perIssueWakeBudget`、静默时段等原有闸门约束；
 - 原会话：`session-retire.js` 对 `handoff` 的 `issue.stage_advanced` 请求退役 `previousSessionId`，等它当前 turn 结束、且需求确实不再指向它时才 dispose。
 

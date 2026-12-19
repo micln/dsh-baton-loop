@@ -9,7 +9,7 @@ import { createDshHost } from './host-dsh.js'
 // changing its promise means adding/changing a case here first.
 
 /** The DSH service shape the adapter consumes, minus everything irrelevant. */
-function createContractDshContext() {
+function createContractDshContext({ systemPrompt = true } = {}) {
   const agents = new Map()
   const eventsBySession = new Map()
   const createdListeners = []
@@ -18,6 +18,7 @@ function createContractDshContext() {
   const registry = { list: () => [], async create(path) { throw new Error(`cannot create workspace ${path}`) } }
 
   function makeRaw(sessionId, meta = {}, agentOptions = {}) {
+    const sections = new Map()
     const raw = {
       id: sessionId,
       status: 'idle',
@@ -25,7 +26,20 @@ function createContractDshContext() {
       session: { id: sessionId, header: { cwd: meta.cwd, agentPreset: meta.agentPreset } },
       inbox: { nextTurn: [], nextStep: [] },
       model: { current: () => null },
-      ctx: { tools: { restrict: () => () => {} }, get: () => undefined },
+      systemPromptSections: sections,
+      ctx: {
+        tools: { restrict: () => () => {} },
+        get(name) {
+          if (name !== 'systemPrompt' || !systemPrompt) return undefined
+          return {
+            section(section) {
+              if (sections.has(section.name)) throw new Error(`prompt section "${section.name}" already registered in this scope`)
+              sections.set(section.name, section)
+              return () => { if (sections.get(section.name) === section) sections.delete(section.name) }
+            },
+          }
+        },
+      },
       followup(message) { raw.inbox.nextTurn.push(message); raw.status = 'running' },
       steer(message) { raw.inbox.nextStep.push(message); raw.status = 'running' },
       whenIdle() {
@@ -88,6 +102,7 @@ function createContractDshContext() {
           readSession: async id => ({ session: { id, agentPreset: 'standard' }, events: eventsBySession.get(id) ?? [] }),
         }
         case 'workspaceRegistry': return registry
+        case 'systemPrompt': return systemPrompt ? { section: () => () => {} } : undefined
         default: return undefined
       }
     },
@@ -97,12 +112,14 @@ function createContractDshContext() {
     },
     logger: { warn: () => {}, error: () => {} },
   }
+  /** Test-only probe: the live system prompt sections of one session. */
+  ctx.systemPromptSections = id => [...(agents.get(id)?.systemPromptSections?.values() ?? [])].map(section => ({ ...section }))
   return ctx
 }
 
 function contract(label, makeHost) {
   test(`${label}: create → get/list identity → info`, async () => {
-    const host = await makeHost()
+    const { host } = await makeHost()
     const created = await host.agentRuntime.create({
       sessionId: 's1',
       meta: { cwd: '/project', agentPreset: 'standard' },
@@ -116,7 +133,7 @@ function contract(label, makeHost) {
   })
 
   test(`${label}: followup is visible in pending → spliced by whenIdle → recordedMessage`, async () => {
-    const host = await makeHost()
+    const { host } = await makeHost()
     const created = await host.agentRuntime.create({ sessionId: 's2', meta: { cwd: '/project', agentPreset: 'standard' }, agentOptions: { provider: 'p', model: 'm' } })
     assert.deepEqual(created.agent.pending(), [])
     created.agent.followup({ id: 'm1', text: 'hello' })
@@ -131,7 +148,7 @@ function contract(label, makeHost) {
   })
 
   test(`${label}: steer delivers an id+text message too`, async () => {
-    const host = await makeHost()
+    const { host } = await makeHost()
     const created = await host.agentRuntime.create({ sessionId: 's3', meta: { cwd: '/project', agentPreset: 'standard' }, agentOptions: { provider: 'p', model: 'm' } })
     created.agent.steer({ id: 'k1', text: 'keep going' })
     assert.deepEqual(created.agent.pending(), [{ id: 'k1', text: 'keep going' }])
@@ -140,7 +157,7 @@ function contract(label, makeHost) {
   })
 
   test(`${label}: dispose ends the session and fires the disposed listener`, async () => {
-    const host = await makeHost()
+    const { host } = await makeHost()
     const disposed = []
     host.agentRuntime.onDisposed(handle => disposed.push(handle.id))
     const created = await host.agentRuntime.create({ sessionId: 's4', meta: { cwd: '/project', agentPreset: 'standard' }, agentOptions: { provider: 'p', model: 'm' } })
@@ -151,7 +168,7 @@ function contract(label, makeHost) {
   })
 
   test(`${label}: defaultModel / presets / selectPreset / sessionModel`, async () => {
-    const host = await makeHost()
+    const { host } = await makeHost()
     assert.deepEqual(host.agentRuntime.defaultModel(), { provider: 'contract', model: 'contract-1' })
     const presets = await host.agentRuntime.presets()
     assert.ok(Array.isArray(presets) && presets.some(preset => preset.id === 'mini'))
@@ -163,7 +180,7 @@ function contract(label, makeHost) {
   })
 
   test(`${label}: toolPolicy registers, lists, derives MCP servers, and degrades on skills`, async () => {
-    const host = await makeHost()
+    const { host } = await makeHost()
     host.toolPolicy.register({ name: 'contract_tool', description: '', parameters: {}, execute() {} })
     assert.ok(host.toolPolicy.names().includes('contract_tool'))
     assert.ok((await host.toolPolicy.catalogNames(undefined)).includes('contract_tool'))
@@ -175,7 +192,7 @@ function contract(label, makeHost) {
   })
 
   test(`${label}: optional directories degrade to well-formed empties`, async () => {
-    const host = await makeHost()
+    const { host } = await makeHost()
     assert.ok(host.workspaces.current() === undefined || typeof host.workspaces.current().list === 'function')
     assert.ok(Array.isArray(host.sessions.live()))
     assert.ok(Array.isArray(await host.sessions.stored()))
@@ -186,9 +203,49 @@ function contract(label, makeHost) {
     assert.equal(host.http.register({ kind: 'exact', path: '/x', auth: 'anonymous', handler: () => {} }), false)
     assert.equal(typeof host.storage.open, 'function')
   })
+
+  test(`${label}: agent-scoped system prompt sections register per agent and dispose`, async () => {
+    const { host, sectionsOf } = await makeHost()
+    assert.equal(host.agentRuntime.supportsScopedSystemPrompt(), true)
+    const first = await host.agentRuntime.create({ sessionId: 'p1', meta: { cwd: '/project', agentPreset: 'standard' }, agentOptions: { provider: 'p', model: 'm' } })
+    const second = await host.agentRuntime.create({ sessionId: 'p2', meta: { cwd: '/project', agentPreset: 'standard' }, agentOptions: { provider: 'p', model: 'm' } })
+    assert.equal(first.agent.systemPromptAvailable(), true)
+    assert.equal(second.agent.systemPromptAvailable(), true)
+    assert.deepEqual(sectionsOf('p1'), [])
+    const dispose = first.agent.applySystemPromptSection('workbench:bot-role', 'You are the bot.')
+    assert.deepEqual(sectionsOf('p1').map(section => ({ name: section.name, order: section.order, text: section.text })), [
+      { name: 'workbench:bot-role', order: 450, text: 'You are the bot.' },
+    ])
+    assert.deepEqual(sectionsOf('p2'), [], 'another session must not see the section')
+    assert.throws(() => first.agent.applySystemPromptSection('workbench:bot-role', 'duplicate'), /already registered/)
+    dispose()
+    assert.deepEqual(sectionsOf('p1'), [], 'dispose releases the section')
+    const again = first.agent.applySystemPromptSection('workbench:bot-role', 'Second.')
+    assert.equal(sectionsOf('p1')[0].text, 'Second.')
+    again()
+    assert.deepEqual(sectionsOf('p1'), [])
+  })
 }
 
-contract('host-memory', async () => createMemoryHost({
-  defaultModel: { provider: 'contract', model: 'contract-1' },
-}))
-contract('host-dsh adapter', async () => createDshHost(createContractDshContext()))
+contract('host-memory', async () => {
+  const host = createMemoryHost({ defaultModel: { provider: 'contract', model: 'contract-1' } })
+  return { host, sectionsOf: id => host.systemPromptSections(id) }
+})
+contract('host-dsh adapter', async () => {
+  const ctx = createContractDshContext()
+  return { host: createDshHost(ctx), sectionsOf: id => ctx.systemPromptSections(id) }
+})
+
+test('both hosts: a missing systemPrompt capability degrades to unavailable', async () => {
+  const memory = createMemoryHost({ defaultModel: { provider: 'contract', model: 'contract-1' }, systemPrompt: false })
+  assert.equal(memory.agentRuntime.supportsScopedSystemPrompt(), false)
+  const memoryAgent = (await memory.agentRuntime.create({ sessionId: 'q1', meta: { cwd: '/project', agentPreset: 'standard' }, agentOptions: { provider: 'p', model: 'm' } })).agent
+  assert.equal(memoryAgent.systemPromptAvailable(), false)
+  assert.throws(() => memoryAgent.applySystemPromptSection('workbench:bot-role', 'x'), /unavailable/)
+
+  const dsh = createDshHost(createContractDshContext({ systemPrompt: false }))
+  assert.equal(dsh.agentRuntime.supportsScopedSystemPrompt(), false)
+  const dshAgent = (await dsh.agentRuntime.create({ sessionId: 'q2', meta: { cwd: '/project', agentPreset: 'standard' }, agentOptions: { provider: 'p', model: 'm' } })).agent
+  assert.equal(dshAgent.systemPromptAvailable(), false)
+  assert.throws(() => dshAgent.applySystemPromptSection('workbench:bot-role', 'x'), /unavailable/)
+})

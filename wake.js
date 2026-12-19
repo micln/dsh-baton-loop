@@ -67,9 +67,13 @@ function rolePromptText(roleId) {
 /**
  * Which bot prompt this wake should inject, if any. A session hears its bot's
  * instructions once: the first wake after creation, or the first wake after the
- * session was bound to a different bot.
+ * session was bound to a different bot. Hosts that expose agent-scoped system
+ * prompt sections get the prompt from roles.js there (applied on bind, save,
+ * delete and agent creation), so the wake message must not repeat it. Older
+ * hosts keep the first-wake prefix, where the marker below still applies.
  */
 function freshPromptRole(sessionId) {
+  if (typeof agentRuntime.supportsScopedSystemPrompt === 'function' && agentRuntime.supportsScopedSystemPrompt()) return null
   const boundRole = roleOf(sessionId) ?? null
   if (boundRole === null || rolePromptText(boundRole) === '') return null
   const marker = runtime.store.get('meta', promptMarkKey(sessionId))?.value
@@ -116,16 +120,25 @@ async function wake(event, decision, issueId, issueLeadTarget = false) {
   // made once, when the intent is written, and the intent then carries it: a
   // replay must rebuild byte-identical content even if the binding moved.
   let promptRole = null
+  let promptText = ''
   if (prior !== undefined) {
     promptRole = prior.rolePrompt === true ? (prior.role ?? null) : null
+    // The text is frozen in the intent with the decision: a replay must rebuild
+    // byte-identical content even if the role prompt was edited or the role
+    // was deleted between the intent and the retry. Legacy intents (written
+    // before this field existed) fall back to the current role prompt.
+    promptText = promptRole === null
+      ? ''
+      : (typeof prior.rolePromptText === 'string' ? prior.rolePromptText : rolePromptText(promptRole))
   } else {
     promptRole = freshPromptRole(plannedSessionId)
+    promptText = promptRole === null ? '' : rolePromptText(promptRole)
   }
   // The progress section is frozen with the intent like the prompt decision:
   // the record may change before a replay, and the queued text must not.
   const progressNote = prior !== undefined ? (prior.progressNote ?? '') : progressNoteFor(event, progressIssue(event))
   if (progressNote !== '') message.text = wakeMessageText(event, decision, { ...wakeContext, progressNote })
-  const prompt = promptRole === null ? '' : rolePromptText(promptRole)
+  const prompt = promptText
   if (prompt !== '') message.text = `${prompt}\n\n${message.text}`
   const stillValid = () => {
     refreshProjects()
@@ -169,7 +182,7 @@ async function wake(event, decision, issueId, issueLeadTarget = false) {
     if (!await runtime.store.flush()) throw new Error('cannot persist reconciled wake')
     return { delivered: true }
   }
-  runtime.store.put('meta', doneKey, { value: { phase: 'intent', sessionId, eventId: event.id, rolePrompt: promptRole !== null, role: promptRole, ...(progressNote === '' ? {} : { progressNote }) } })
+  runtime.store.put('meta', doneKey, { value: { phase: 'intent', sessionId, eventId: event.id, rolePrompt: promptRole !== null, role: promptRole, ...(prompt === '' ? {} : { rolePromptText: prompt }), ...(progressNote === '' ? {} : { progressNote }) } })
   if (!await runtime.store.flush()) throw new Error('cannot persist wake intent; no session was started')
   if (!stillValid()) throw new Error(`project or recovery state unavailable before session access: ${event.id}`)
   agent = decision.mode === 'fresh'
@@ -183,6 +196,12 @@ async function wake(event, decision, issueId, issueLeadTarget = false) {
   // Dropping the pending retirement is what keeps that conversation alive.
   retirement.keep(agent.id)
   agent.followup(message)
+  // Claim the bot prompt as soon as the first wake is handed over. Waiting for
+  // settle (up to wakeFlushTimeoutMs) let a second wake dispatched in the same
+  // pump — issue.assigned then issue.started — see no marker and prepend the
+  // whole prompt again. A crash before the flush is covered by the intent:
+  // its frozen rolePrompt/rolePromptText rebuilds the same message on replay.
+  if (promptRole !== null) markPrompted(agent.id, promptRole)
   // Capture the idle promise before the flush: a fast turn can finish early.
   //
   // Never wait for the whole turn here. This runs inside the pump, and the
@@ -196,7 +215,6 @@ async function wake(event, decision, issueId, issueLeadTarget = false) {
   const settle = async () => {
     await Promise.race([idle.catch(() => undefined), delay(config.wakeFlushTimeoutMs)])
     if (!await agentRuntime.flush(agent)) throw new Error(`cannot persist session wake ${message.id}`)
-    if (promptRole !== null) markPrompted(agent.id, promptRole)
     runtime.store.put('meta', doneKey, { value: { at: Date.now(), sessionId: agent.id, eventId: event.id, delivered: true, rolePrompt: promptRole !== null, ...(progressNote === '' ? {} : { progressNote }) } })
     if (!await runtime.store.flush()) throw new Error('cannot persist wake delivery')
     runtime.status.lastWake = { eventId: event.id, sessionId: agent.id, mode: decision.mode }

@@ -22,6 +22,9 @@ export function createMemoryHost(options = {}) {
   let registry = options.workspaces
   let webServer = options.webServer
   let providers = options.models // undefined = no model catalog
+  // Whether the fake host exposes agent-scoped system prompt sections.
+  const systemPromptEnabled = options.systemPrompt !== false
+  const ROLE_PROMPT_SECTION_ORDER = 450
 
   function textOf(message) {
     return typeof message.text === 'string' ? message.text : ''
@@ -51,6 +54,7 @@ export function createMemoryHost(options = {}) {
       options: agentOptions ?? null,
       restrictions: [],
       skillStubs: new Set(),
+      sections: new Map(),
       handle: undefined,
     }
   }
@@ -88,6 +92,20 @@ export function createMemoryHost(options = {}) {
         state.skillStubs.add(stub.name)
         return () => { state.skillStubs.delete(stub.name) }
       },
+      systemPromptAvailable: () => systemPromptEnabled,
+      applySystemPromptSection: (name, text) => {
+        if (!systemPromptEnabled) throw new Error('agent-scoped systemPrompt service unavailable')
+        if (typeof name !== 'string' || name === '') throw new Error('prompt section name is required')
+        if (state.sections.has(name)) throw new Error(`prompt section "${name}" already registered in this scope`)
+        const section = { name, order: ROLE_PROMPT_SECTION_ORDER, text: typeof text === 'string' ? text : String(text ?? '') }
+        state.sections.set(name, section)
+        let disposed = false
+        return () => {
+          if (disposed) return
+          disposed = true
+          if (state.sections.get(name) === section) state.sections.delete(name)
+        }
+      },
     }
     state.handle = handle
     return handle
@@ -113,6 +131,7 @@ export function createMemoryHost(options = {}) {
       dispose: async () => {
         if (!live.has(sessionId)) return
         live.delete(sessionId)
+        state.sections.clear()
         state.status = 'ended'
         invoke(disposedListeners, handle)
       },
@@ -129,6 +148,7 @@ export function createMemoryHost(options = {}) {
       if (state === undefined) throw new Error(`cannot resume ${sessionId}: session not found`)
       if (agentOptions !== undefined) state.options = agentOptions
       state.status = 'idle'
+      state.sections.clear()
       live.set(sessionId, state)
       const handle = handleOf(state)
       invoke(createdListeners, handle)
@@ -137,6 +157,7 @@ export function createMemoryHost(options = {}) {
         dispose: async () => {
           if (!live.has(sessionId)) return
           live.delete(sessionId)
+          state.sections.clear()
           state.status = 'ended'
           invoke(disposedListeners, handle)
         },
@@ -175,6 +196,7 @@ export function createMemoryHost(options = {}) {
     async withPresetScope(preset, fn) { return fn(undefined) },
     onCreated(callback) { createdListeners.push(callback) },
     onDisposed(callback) { disposedListeners.push(callback) },
+    supportsScopedSystemPrompt: () => systemPromptEnabled,
   }
 
   const toolPolicy = {
@@ -243,5 +265,12 @@ export function createMemoryHost(options = {}) {
     },
   }
 
-  return { agentRuntime, toolPolicy, workspaces, sessions, teams, models, http, storage, logger: { warn: () => {}, error: () => {} } }
+  return {
+    agentRuntime, toolPolicy, workspaces, sessions, teams, models, http, storage, logger: { warn: () => {}, error: () => {} },
+    /** Test-only probe: the live system prompt sections of one session. */
+    systemPromptSections(sessionId) {
+      const state = live.get(sessionId)
+      return state === undefined ? [] : [...state.sections.values()].map(section => ({ ...section }))
+    },
+  }
 }

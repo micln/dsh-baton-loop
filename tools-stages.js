@@ -8,9 +8,31 @@
  * @module dsh-baton-loop/tools-stages
  */
 import { acceptanceGaps, parseEvidence } from './issue.js'
-import { stageIndex, STAGE_OUTPUT_LIMIT } from './stage-model.js'
+import { readProjectStages, stageIndex, STAGE_OUTPUT_LIMIT } from './stage-model.js'
 
 export { stageView } from './stage-model.js'
+
+/**
+ * The project's stage definitions as the panel shows them (same shape as
+ * service.js `stageDefsView`); [] when the project has none or unreadable.
+ */
+export function stageDefsView(workspacePath) {
+  const { stages } = readProjectStages(workspacePath)
+  return (stages ?? []).map(stage => ({
+    id: stage.id,
+    label: stage.label,
+    gate: stage.gate,
+    bot: stage.bot ?? null,
+    reviewer: stage.reviewer ?? null,
+    criteria: (stage.criteria ?? []).map(criterion => ({
+      id: criterion.id,
+      text: criterion.text,
+      ...(typeof criterion.command === 'string' && criterion.command !== '' ? { command: criterion.command } : {}),
+    })),
+    maxRounds: stage.maxRounds ?? null,
+    timeoutMs: stage.timeoutMs ?? null,
+  }))
+}
 
 const ANY_OBJECT = Object.freeze({ type: 'object', additionalProperties: true })
 

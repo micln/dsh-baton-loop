@@ -145,3 +145,56 @@ test('a crash replay rebuilds the recorded prompt decision, not the current bind
   assert.equal(target.received.length, 2)
   assert.match(target.received[1].content[0].text, /^运维机器人\n\n/)
 })
+
+test('two wakes dispatched before the first wake settles prepend the prompt only once', async () => {
+  const main = fakeAgent(MAIN)
+  const target = fakeAgent('session-target')
+  // The first turn never finishes: settle stays pending for its full window, so
+  // the second wake is built while the first wake has not marked itself delivered.
+  target.whenIdle = () => new Promise(() => {})
+  const { tools, api } = await boot({
+    agents: new Map([[MAIN, main], ['session-target', target]]),
+    config: { rulesSeed: [RULE], wakeFlushTimeoutMs: 20 },
+  })
+  await callTool(tools, 'baton_bot_save', { id: 'dev', name: 'Dev', prompt: '你是开发机器人' }, main)
+  await callTool(tools, 'baton_bot_bind', { sessionId: 'session-target', botId: 'dev' }, main)
+
+  await Promise.all([emitEvent(api, 1), emitEvent(api, 2)])
+  await api.pumpNow()
+
+  assert.equal(target.received.length, 2)
+  assert.match(target.received[0].content[0].text, /^你是开发机器人\n\n/, 'the first wake opens with the prompt')
+  assert.doesNotMatch(target.received[1].content[0].text, /你是开发机器人/, 'the second wake must not repeat the prompt')
+  assert.match(target.received[1].content[0].text, /^\[wb:e/, 'the second wake starts with its event line')
+})
+
+test('a replay rebuilds the prompt text frozen in the intent, not an edited prompt', async () => {
+  const main = fakeAgent(MAIN)
+  const target = fakeAgent('session-target')
+  let flushes = 0
+  const { tools, api } = await boot({
+    agents: new Map([[MAIN, main], ['session-target', target]]),
+    config: { rulesSeed: [RULE], retryDelayMs: 10 },
+    // First delivery reaches the session but the flush fails: the intent
+    // survives without a delivered mark, exactly like a crash after followup.
+    sessionFlush: () => Promise.resolve((flushes += 1) > 1),
+  })
+  await callTool(tools, 'baton_bot_save', { id: 'dev', name: 'Dev', prompt: '开发机器人旧版' }, main)
+  await callTool(tools, 'baton_bot_bind', { sessionId: 'session-target', botId: 'dev' }, main)
+
+  await emitEvent(api, 1)
+  await api.pumpNow()
+  assert.equal(target.received.length, 1)
+  assert.match(target.received[0].content[0].text, /^开发机器人旧版\n\n/)
+
+  // The prompt is edited before the retry. The queued message still holds the
+  // old text, so the retry must rebuild from the frozen intent text — not the
+  // current prompt, which would trip the identity check and dead-letter the wake.
+  await callTool(tools, 'baton_bot_save', { id: 'dev', name: 'Dev', prompt: '开发机器人新版' }, main)
+  target.status = 'running'
+  await new Promise(resolve => setTimeout(resolve, 40))
+  await api.pumpNow()
+
+  assert.equal(target.received.length, 1, 'the retry reconciles instead of delivering twice')
+  assert.equal(api.getStore().get('meta', 'rolePrompt_session-target')?.value.role, 'dev')
+})

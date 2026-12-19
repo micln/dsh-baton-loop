@@ -23,7 +23,7 @@
 1. `issue.submitted` 被 dispatch 消费时（在闸门之前），`autoReview.onEvent` 检查：开关开着、需求当前仍是 `awaiting_acceptance`、`reviewRequest.submittedEventId` 不是这次提交。
 2. 机器人不存在 → 写 `issue.review_skipped`（`reason: 'reviewer-missing'`）。开了 `reviewerDifferentModel` 且模型相同/取不到 → `issue.review_skipped`（`same-model` / `reviewer-model-unknown` / `follower-model-unknown`）。
 3. 否则预先生成 `session-wb-<uuid>`，`bindRole(sessionId, botId)`，必要时写模型钉 `meta/sessionModel_<sessionId>`，然后写 `issue.review_requested`：`payload.wake = { mode: 'fresh' }`、`payload.sessionId`、`payload.summary` = 审查简报（需求、提交说明、逐条验收标准与对应证据）、`submittedEventId`。
-4. 这条事件按普通 dispatch 走：L-target fresh → `wake()` 用预定的 session id 建会话、挂 `wakePreset`、首唤醒注入机器人提示词、套工具策略。唤醒文案（`wake-message.js`）在简报后追加：「逐条复核：有 command 的断言就自己重跑一遍……核完调用 `baton_issue_review`」。
+4. 这条事件按普通 dispatch 走：L-target fresh → `wake()` 用预定的 session id 建会话、挂 `wakePreset`、按宿主能力套用机器人提示词（agent 作用域 system prompt section；旧宿主回退首唤醒前缀）、套工具策略。唤醒文案（`wake-message.js`）在简报后追加：「逐条复核：有 command 的断言就自己重跑一遍……核完调用 `baton_issue_review`」。
 5. `issue.review_requested` / `issue.review_skipped` 都由 `foldIssue` 折叠成 `issue.reviewRequest = { status: 'requested'|'skipped', roleId, sessionId, submittedEventId, reason?, at }`（只在 `awaiting_acceptance` 时生效）。
 
 ### 审查员的结论（`commands-api.reviewIssue`）

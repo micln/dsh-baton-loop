@@ -4,7 +4,7 @@
  */
 import { resolve } from 'node:path'
 import { deriveWakeMessageId } from './bus.js'
-import { PROGRESS_WAKE_TYPES, progressReminder, progressWakeSection } from './progress.js'
+import { PROGRESS_WAKE_TYPES, TRUNCATION_MARK, progressReminder, progressWakeSection } from './progress.js'
 
 /**
  * The "上次进度" section a resuming wake carries, frozen when the wake intent is
@@ -15,6 +15,87 @@ export function progressNoteFor(event, issue) {
   if (!PROGRESS_WAKE_TYPES.includes(event.type)) return ''
   if (event.type === 'issue.reviewed' && event.payload?.verdict === 'accept') return ''
   return progressWakeSection(issue)
+}
+
+/** Longest payload brief one wake message carries, including any truncation hint. */
+export const PAYLOAD_BRIEF_LIMIT = 1500
+
+/**
+ * Payload fields that are bookkeeping or routing noise: the event envelope and
+ * the requirement state already say more, and they crowd out the real content.
+ */
+const NOISE_KEYS = new Set(['bySessionId', 'labels', 'state', 'phase', 'assignee', 'wake', 'sessionOrigin', 'automated'])
+
+/** The issue id a payload brief points at for `baton_issue_get`; null when none. */
+function issueIdOf(event) {
+  const payload = event?.payload ?? {}
+  const id = payload.issueId ?? (event?.subject?.kind === 'issue' ? event.subject.id : undefined)
+  return typeof id === 'string' && id !== '' ? id : null
+}
+
+/** One payload value as text; strings stay verbatim, structured values stay compact. */
+function compactValue(value) {
+  if (typeof value === 'string') return value
+  const text = JSON.stringify(value)
+  return typeof text === 'string' ? text : ''
+}
+
+/**
+ * Deterministic `key: value` lines for a payload, with noise fields filtered out.
+ * Used only when the event carries no non-empty `summary`.
+ */
+export function compactPayload(payload) {
+  if (payload === null || typeof payload !== 'object' || Array.isArray(payload)) return ''
+  const lines = []
+  for (const key of Object.keys(payload).sort()) {
+    if (NOISE_KEYS.has(key)) continue
+    const value = payload[key]
+    if (value === undefined || value === null || value === '') continue
+    if (Array.isArray(value) && value.length === 0) continue
+    const text = compactValue(value)
+    if (text === '') continue
+    lines.push(`${key}: ${text}`)
+  }
+  return lines.join('\n')
+}
+
+/** Actor + comment body as one brief; '' when the payload has no usable comment. */
+function commentBrief(payload) {
+  const comment = payload.comment
+  if (comment === null || typeof comment !== 'object' || Array.isArray(comment)) return ''
+  const actor = typeof comment.actor === 'string' ? comment.actor.trim() : ''
+  const body = typeof comment.body === 'string' ? comment.body : ''
+  if (actor === '' && body === '') return ''
+  const head = actor === '' ? '评论' : `评论（${actor}）`
+  return `${head}：${body}`
+}
+
+/** Clip a brief to the payload budget, marking the cut and saying where the rest is. */
+function clipBrief(text, issueId) {
+  if (text.length <= PAYLOAD_BRIEF_LIMIT) return text
+  const hint = issueId === null ? '' : ` 完整内容用 baton_issue_get(issueId=${issueId}) 查看`
+  const tail = `${TRUNCATION_MARK}${hint}`
+  const room = PAYLOAD_BRIEF_LIMIT - tail.length
+  if (room <= 0) return TRUNCATION_MARK
+  return `${text.slice(0, room).trimEnd()}${tail}`
+}
+
+/**
+ * The payload part of a wake message. Pure and deterministic:
+ * - a non-empty `payload.summary` wins unchanged (stage briefs, MR briefs, CI);
+ * - `issue.commented` without a summary shows actor + full body, clipped if long;
+ * - anything else falls back to a compact `key: value` digest with noise removed.
+ * A clipped brief carries `…[已截断]` and, when the event has an issueId, where
+ * to read the whole content.
+ */
+export function payloadBrief(event) {
+  const payload = event?.payload ?? {}
+  if (typeof payload.summary === 'string' && payload.summary !== '') return payload.summary
+  let brief = ''
+  if (event?.type === 'issue.commented') brief = commentBrief(payload)
+  if (brief === '') brief = compactPayload(payload)
+  if (brief === '') return ''
+  return clipBrief(brief, issueIdOf(event))
 }
 
 /**
@@ -42,8 +123,8 @@ export function wakeMessageText(event, decision, context = {}) {
   ]
   if (event.subject !== undefined) lines.push(`对象：${event.subject.kind}/${event.subject.id}`)
   const payload = event.payload ?? {}
-  if (typeof payload.summary === 'string' && payload.summary !== '') lines.push(payload.summary)
-  else if (Object.keys(payload).length > 0) lines.push(JSON.stringify(payload).slice(0, 1_500))
+  const brief = payloadBrief(event)
+  if (brief !== '') lines.push(brief)
   lines.push(...worktreeLines(payload.worktree ?? opts.worktree, opts.workspacePath))
   if (progressNote !== '') lines.push(progressNote)
   // The closing line is the only place that tells a freshly woken agent what the
@@ -52,6 +133,9 @@ export function wakeMessageText(event, decision, context = {}) {
   if (event.type === 'issue.started' || event.type === 'issue.recovery') {
     const issueId = event.payload?.issueId ?? event.subject?.id
     lines.push(`你现在负责需求 ${issueId}：在本次会话里把它做完。`)
+    // The requirement body, criteria and comments live on the issue, not in this
+    // message. Stage briefs already point to baton_issue_get; don't repeat it.
+    if (!brief.includes('baton_issue_get')) lines.push(`先调用 baton_issue_get（issueId=${issueId}）查看需求正文、验收标准、进度与评论，再动手。`)
     // Staged requirements (stages.js) finish each stage with baton_stage_advance.
     if (typeof payload.stage === 'string') lines.push(`这条需求按阶段推进（当前阶段 ${payload.stage}）：非最后阶段做完调用 baton_stage_advance（issueId=${issueId}，output=阶段产出），最后阶段做完才调用 baton_issue_submit；中途被卡住就调用 baton_issue_block（issueId=${issueId}，reason=原因），别默默停下。`)
     else lines.push(`做完了调用 baton_issue_submit（issueId=${issueId}，summary 一句话说明改了什么）；中途被卡住就调用 baton_issue_block（issueId=${issueId}，reason=原因），别默默停下。`)
