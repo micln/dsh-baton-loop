@@ -12,6 +12,7 @@
 import { decide, gate, decisionKey } from './policy.js'
 import { reviewStillWanted } from './auto-review.js'
 import { mrReviewStillWanted } from './mr-link.js'
+import { isSessionStartFailure } from './agent-sessions.js'
 
 const SUBSCRIPTION_PROJECTION = 'projection'
 const SUBSCRIPTION_DISPATCH = 'dispatch'
@@ -45,11 +46,13 @@ const HUMAN_WAKE_SOURCES = new Set(['comment', 'workbench', 'panel', 'tool', 'di
  * @param {Function} deps.pumpQueues promotion step.
  * @param {Function} deps.reconcileStalledIssues promotion step.
  * @param {Function} deps.reconcileStalledTasks promotion step.
+ * @param {(input: object) => Promise<object>} deps.emit append one event.
  */
 export function createDispatchLoop({
   runtime, config, trace, quietRanges, loadRules, knob, projectAvailable, isLocalOrigin, refreshProjects,
   stages, retirement, worktrees, wake, notify, autoReview, ciLink, mrLink,
   pumpAssignments, pumpQueues, reconcileStalledIssues, reconcileStalledTasks,
+  emit,
 }) {
   /** How many drain passes one pump may run before it yields to the next tick. */
   const PUMP_PASSES = 6
@@ -352,6 +355,38 @@ export function createDispatchLoop({
       return { status: 'done', slot, delivered: started.delivered === true, issueId, humanWake }
     } catch (error) {
       slot?.release()
+      // A fresh wake whose session could not be created (or whose preset mount
+      // failed and rolled the session back) delivered nothing: projecting
+      // `task.failed` lets the dispatcher know instead of retrying to a dead
+      // letter while the task stays queued for ever. Errors whose delivery is
+      // uncertain keep the retry path so a possibly running session is safe.
+      if (event.type === 'task.dispatched' && isSessionStartFailure(error)) {
+        const reason = `无法启动派发任务的会话: ${error?.message ?? error}`
+        try {
+          await emit({
+            source: 'workbench',
+            type: 'task.failed',
+            partition: `task:${event.payload.taskId}`,
+            dedupeKey: `task-dispatch-failed:${event.id}`,
+            subject: { kind: 'task', id: event.payload.taskId },
+            payload: {
+              taskId: event.payload.taskId,
+              issueId: event.payload.issueId ?? task?.issueId,
+              summary: reason,
+              notify: true,
+              automated: true,
+              by: 'workbench',
+              bySessionId: 'workbench',
+            },
+          })
+          runtime.status.lastError = `dispatch#${event.seq}: ${reason}`
+          trace(`dispatch:task-failed ${event.id} ${reason}`)
+          return { status: 'done' }
+        } catch (reportError) {
+          // Reporting failed too: fall back to the original retry path.
+          trace(`dispatch:task-failed-error ${event.id}: ${reportError?.message ?? reportError}`)
+        }
+      }
       throw error
     }
   }

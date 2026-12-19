@@ -3,8 +3,23 @@
 从 `AGENTS.md` 拆出（2026-11-22，AGENTS.md 已顶到宿主 65536 字节注入预算）。内容与拆分前逐字一致；
 结论的时效性以小节标题里的日期为准，最新一条在最上面。**未验证项不要当成已完成。**
 
+**最新一条（优先看）：派发启动失败投影与坏 task 记录（2026-12-19，工作树）**
 
-**最新一条（优先看）：worktree 验收后手动合入 + PR/MR 管理（2026-12-19，分支 `feat/worktree-merge-actions`）**
+| 项目 | 结果 |
+|---|---|
+| 单测 | `node --test dispatch-failure.test.js` 3/3 通过（新增文件）；相关回归 `plugin-task-budget` / `plugin-compose-tasks` / `plugin-session-rollback` / `plugin-recovery` / `dispatch-preset` 37/37 通过；全量 `npm test` **889 tests / 889 pass / 0 fail**（2026-12-19 实测）；`npm pack --dry-run` 64 files |
+| 行为 | `task.dispatched` 的 `createAgent`/挂预设失败（会话已回滚）→ `task.failed`（带原因、`notify:true`、稳定 dedupe）+ 原事件 ack，无 queued 残留/死信/残留会话，派发者收到；delivery uncertain 仍 `bus.fail` 重试且任务保持 queued；坏 task（`resume` 报 `session not found`）第一次 sweep 即 `task.failed` + `issue.blocked`，`maxTaskAttempts` 未消耗，重复 sweep 不重发 |
+| 未验证 | 真实宿主上的预设挂载失败链路（离线 stub 覆盖）；真实 LLM 会话；`session not found` 之外的宿主 resume 错误文案差异只按现有 host-dsh/host-memory 契约匹配 |
+
+**上一条：worktree 非 git 检测不依赖英文 git 报错（2026-12-19，zh_CN locale）**
+
+| 项目 | 结果 |
+|---|---|
+| 单测 | `node --test worktree.test.js` **17/17 pass**、`node --test plugin-worktree.test.js` **9/9 pass**（原「per-issue on a workspace that is not a git repository starts without a worktree」在 `LANG=zh_CN.UTF-8` 下通过）；新增 `worktree.test.js` 2 个用例：中文 stderr「致命错误：不是 Git 仓库…」仍降级为 `not-git`，以及 `LC_ALL=zh_CN` 时 `execGit(['rev-parse','--show-toplevel'])` 的 stderr 仍为英文 `not a git repository`（退出码 128） |
+| 全量 | `npm test` 888 tests / 887 pass / 1 fail：唯一失败 `wire-misc.test.js`「a narrow list keeps the role name…」来自其他会话未提交的 `client.styles.js` 改动（新增 `@container (max-width:520px){.wb-detail-project,.wb-detail-sep{display:none}}`，测试期望只隐藏 `.wb-role-pills`），与本次无关；`worktree*.test.js` 共 40/40 pass |
+| 修复 | `worktree.js` 的 `execGit` 环境强制 `LANG=C` / `LC_ALL=C` / `LC_MESSAGES=C`（真实 git 报错固定英文）；`notARepository` 同时匹配英文与 zh_CN 文案（覆盖不经 `execGit` 环境的注入 `exec`） |
+
+**上一条（优先看）：worktree 验收后手动合入 + PR/MR 管理（2026-12-19，分支 `feat/worktree-merge-actions`）**
 
 | 项目 | 结果 |
 |---|---|

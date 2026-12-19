@@ -109,7 +109,7 @@ export function fakeContext({ storage, agents = new Map(), createHook, workspace
         }
         if (hideCreated && created.has(resumeSessionId)) throw new Error(`session "${resumeSessionId}" is already owned by an active write handle`)
         const agent = agents.get(resumeSessionId)
-        if (agent === undefined) throw new Error(`no session ${resumeSessionId}`)
+        if (agent === undefined) throw new Error(`cannot resume ${resumeSessionId}: session not found`)
         return handleOf(agent)
       },
       async create(options) {

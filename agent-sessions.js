@@ -9,6 +9,32 @@ import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { sessionModelKey } from './auto-review.js'
 
+const SESSION_START_FAILED = 'session_start_failed'
+
+/**
+ * Mark a failure while opening a fresh session (creation or preset mount).
+ *
+ * `createAgent` has either created no session or rolled the half-made one back
+ * before throwing, so nothing can ever have received the wake. The marker is a
+ * separate property because host errors may carry their own `code`.
+ */
+export function sessionStartFailure(error) {
+  const message = String(error?.message ?? error)
+  const marked = error !== null && typeof error === 'object' ? error : new Error(message)
+  if (marked.wakeFailure === SESSION_START_FAILED) return marked
+  try {
+    Object.defineProperty(marked, 'wakeFailure', { value: SESSION_START_FAILED, configurable: true })
+    return marked
+  } catch {
+    return Object.assign(new Error(message), { cause: error, wakeFailure: SESSION_START_FAILED })
+  }
+}
+
+/** Whether an error came from a failed fresh-session start (session rolled back). */
+export function isSessionStartFailure(error) {
+  return error?.wakeFailure === SESSION_START_FAILED
+}
+
 /**
  * @param {object} deps
  * @param {object} deps.agentRuntime host agent port (get/resume/create/selectPreset/defaultModel).
@@ -115,11 +141,11 @@ async function createAgent(preset, issueId, sessionId = `session-wb-${randomUUID
       return handle.agent
     } catch (error) {
       lastError = error
-      if (!String(error?.message ?? '').includes('no agent factory registered')) throw error
+      if (!String(error?.message ?? '').includes('no agent factory registered')) throw sessionStartFailure(error)
       await new Promise(resolve => setTimeout(resolve, config.factoryRetry.delayMs))
     }
   }
-  throw lastError ?? new Error('cannot create a wake session')
+  throw sessionStartFailure(lastError ?? new Error('cannot create a wake session'))
 }
 
 

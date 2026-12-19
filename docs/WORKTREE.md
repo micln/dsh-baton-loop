@@ -26,11 +26,11 @@
 4. `git worktree list --porcelain`：目标路径已登记且分支是 `baton/<issueId>` → 复用；登记在别的分支 → 失败；目录存在但没登记 → 失败（不覆盖手工目录）。
 5. 分支 `baton/<issueId>` 已存在（上一次清理保留的、或上次启动建了 worktree 后建会话失败）→ `git worktree add <path> baton/<id>`，`base` 记 `merge-base`；不存在 → `git worktree add -b baton/<id> <path> <baseSha>`。
 
-位置固定为 `<workspace>/.baton/worktrees/<issueId>`，分支固定为 `baton/<issueId>`（需求 id 已受 `[A-Za-z0-9_-]` 约束，是合法分支名）。所有 git 调用走注入的 `exec(args, { cwd, timeoutMs })`，默认实现是 `node:child_process` 的 `execFile('git', …)`，异步、带超时、`GIT_TERMINAL_PROMPT=0`。
+位置固定为 `<workspace>/.baton/worktrees/<issueId>`，分支固定为 `baton/<issueId>`（需求 id 已受 `[A-Za-z0-9_-]` 约束，是合法分支名）。所有 git 调用走注入的 `exec(args, { cwd, timeoutMs })`，默认实现是 `node:child_process` 的 `execFile('git', …)`，异步、带超时、`GIT_TERMINAL_PROMPT=0`，并强制 `LC_ALL=C` / `LANG=C` / `LC_MESSAGES=C`（git 报错固定英文，不随本机 locale 变化）。
 
 ### 失败语义（第 2 点的选择）
 
-- **不是 git 仓库**（`rev-parse` 退出码 128 且 stderr 含 `not a git repository`）→ **降级**：照常开工、不建 worktree，诊断写 `runtime.status.lastWorktree = { issueId, status: 'skipped-not-git', reason, at }`。理由：worktree 要保护的是「主干/默认分支」，非 git 目录没有主干可保护；若按启动失败处理，开了全局 `per-issue` 的实例里所有非 git 项目都会在 3 次后被 blocked，这是配置范围问题，不该让需求停摆。
+- **不是 git 仓库**（`rev-parse` 退出码 128，且 stderr 是英文 `not a git repository` 或 zh_CN 的 `不是 Git 仓库`）→ **降级**：照常开工、不建 worktree，诊断写 `runtime.status.lastWorktree = { issueId, status: 'skipped-not-git', reason, at }`。默认 `execGit` 强制 C locale，所以真实 git 始终输出英文；中文匹配是为了不经过 `execGit` 环境、直接注入 `exec` 的调用方。理由：worktree 要保护的是「主干/默认分支」，非 git 目录没有主干可保护；若按启动失败处理，开了全局 `per-issue` 的实例里所有非 git 项目都会在 3 次后被 blocked，这是配置范围问题，不该让需求停摆。
 - **git 不可用或任一步失败**（git 不在 PATH、超时、`worktree add` 报错、目录被占用…）→ **抛错，走现有启动失败/退避语义**（LIFECYCLE「启动失败按冷却重试，用尽才 blocked」）：不建会话、需求留在 `ready`、`meta/start:<id>` 计次退避，用尽后自动 blocked 并带上 git 的 stderr。理由：用户明确要求隔离而仓库确实存在，静默退回到在工作区里干活正是「禁改主干」要防的事。
 - 建了 worktree 但后面 `createAgent()` 失败：worktree 留着，下次重试按第 4/5 步复用，不会重复建。
 

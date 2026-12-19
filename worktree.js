@@ -46,7 +46,16 @@ export function execGit(args, { cwd, timeoutMs = WORKTREE_TIMEOUT_MS } = {}) {
       cwd,
       timeout: timeoutMs,
       windowsHide: true,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      // Pin git's messages to the C locale. `notARepository` matches stderr
+      // text, and a localized git (zh_CN prints "致命错误：不是 Git 仓库…")
+      // would otherwise make a non-git workspace look like a git failure.
+      env: {
+        ...process.env,
+        GIT_TERMINAL_PROMPT: '0',
+        LANG: 'C',
+        LC_ALL: 'C',
+        LC_MESSAGES: 'C',
+      },
     }, (error, stdout, stderr) => {
       if (error) {
         fail(Object.assign(error, { stdout: String(stdout ?? ''), stderr: String(stderr ?? '') }))
@@ -62,8 +71,12 @@ function gitMessage(error) {
   return stderr !== '' ? stderr : String(error?.message ?? error)
 }
 
+// English (from the pinned C locale) plus the zh_CN wording, for callers that
+// inject their own `exec` without going through `execGit`'s environment.
+const NOT_A_REPOSITORY = /not a git repository|不是\s*git\s*仓库/i
+
 function notARepository(error) {
-  return typeof error?.code === 'number' && /not a git repository/i.test(String(error?.stderr ?? ''))
+  return typeof error?.code === 'number' && NOT_A_REPOSITORY.test(String(error?.stderr ?? ''))
 }
 
 function real(path) {

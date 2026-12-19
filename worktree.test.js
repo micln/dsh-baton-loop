@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { EXCLUDE_LINE, createWorktrees, ensureExcluded, ensureWorktree, parseWorktreeList, removeWorktree, worktreeBranch } from './worktree.js'
+import { EXCLUDE_LINE, createWorktrees, ensureExcluded, ensureWorktree, execGit, parseWorktreeList, removeWorktree, worktreeBranch } from './worktree.js'
 
 /** Fresh workspace with a fake `.git` common dir. */
 function workspace(t) {
@@ -56,6 +56,32 @@ test('a workspace that is not a git repository degrades without further git call
   assert.equal(result.status, 'not-git')
   assert.match(result.reason, /not a git repository/)
   assert.equal(calls.length, 1)
+})
+
+test('a zh_CN localized not-a-repository error still degrades', async t => {
+  const root = workspace(t)
+  const { exec, calls } = fakeExec({ 'rev-parse --show-toplevel': gitError(128, '致命错误：不是 Git 仓库（或者任何父目录）：.git') })
+  const result = await ensureWorktree({ exec, workspace: root, issueId: 'issue-1' })
+  assert.equal(result.status, 'not-git')
+  assert.match(result.reason, /不是 Git 仓库/)
+  assert.equal(calls.length, 1)
+})
+
+test('execGit forces the C locale so git stderr is not localized', async t => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'baton-nogit-')))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const previous = process.env.LC_ALL
+  process.env.LC_ALL = 'zh_CN.UTF-8'
+  try {
+    await assert.rejects(execGit(['rev-parse', '--show-toplevel'], { cwd: root }), error => {
+      assert.equal(error.code, 128)
+      assert.match(error.stderr, /not a git repository/i)
+      return true
+    })
+  } finally {
+    if (previous === undefined) delete process.env.LC_ALL
+    else process.env.LC_ALL = previous
+  }
 })
 
 test('a missing git binary is a failure, not a silent degrade', async t => {

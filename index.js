@@ -285,7 +285,7 @@ export function apply(ctx, rawConfig, testBackend) {
   pumpLoop = createDispatchLoop({
     runtime, config, trace, quietRanges, loadRules, knob, projectAvailable, isLocalOrigin, refreshProjects,
     stages, retirement, worktrees, wake, notify, autoReview, ciLink, mrLink,
-    pumpAssignments, pumpQueues, reconcileStalledIssues, reconcileStalledTasks,
+    pumpAssignments, pumpQueues, reconcileStalledIssues, reconcileStalledTasks, emit,
   })
 
   const queries = createQueries({

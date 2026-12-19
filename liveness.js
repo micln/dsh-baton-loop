@@ -11,6 +11,11 @@
 import { randomUUID } from 'node:crypto'
 import { inQuietHours } from './policy.js'
 
+/** A resume failure that says the recorded session itself does not exist. */
+function isSessionMissing(error) {
+  return String(error?.message ?? error).includes('session not found')
+}
+
 /**
  * @param {object} deps
  * @param {object} deps.agentRuntime host agent port (get/list/flush).
@@ -106,7 +111,7 @@ async function stopIssue(issue, stored, reason) {
  * uuid, so re-sending the same stop after a partial failure is recognised as the
  * same intent and swallowed by the bus instead of appending a second report.
  */
-async function stopTask(task, stored, reason) {
+async function stopTask(task, stored, reason, issueReason) {
   const at = stored?.at ?? 0
   const limit = config.maxTaskAttempts
   await emit({
@@ -136,7 +141,7 @@ async function stopTask(task, stored, reason) {
     subject: { kind: 'issue', id: issue.id },
     payload: {
       issueId: issue.id,
-      reason: `子任务 ${task.id} 自动续跑已达 ${limit} 次，需人工处理`,
+      reason: issueReason ?? `子任务 ${task.id} 自动续跑已达 ${limit} 次，需人工处理`,
       automated: true,
       by: 'workbench',
       bySessionId: 'workbench',
@@ -325,9 +330,11 @@ async function reconcileStalledTasks() {
       // dedupe keys, so re-sending is free when they did land and required when
       // they did not — otherwise the task would sit queued with nobody on it.
       if (mark?.gaveUp === true) {
-        runtime.status.lastTaskRecovery = { taskId: task.id, action: 'stopped', error: reason }
+        const stopReason = typeof mark.stopReason === 'string' && mark.stopReason !== '' ? mark.stopReason : reason
+        const issueReason = typeof mark.issueReason === 'string' && mark.issueReason !== '' ? mark.issueReason : undefined
+        runtime.status.lastTaskRecovery = { taskId: task.id, action: 'stopped', error: stopReason }
         trace(`relive-task:exhausted retry ${task.id} attempts=${mark.attempts ?? 0}`)
-        await stopTask(task, mark, reason)
+        await stopTask(task, mark, stopReason, issueReason)
         continue
       }
       if (Date.now() - (task.updatedAt ?? 0) < Math.max(cooldown, 60000)) continue
@@ -355,6 +362,22 @@ async function reconcileStalledTasks() {
         }
         if (await wakePending(agent, key, mark, stillValid)) continue
       } catch (error) {
+        if (isSessionMissing(error)) {
+          // The recorded session really is gone (host `resume` reports it as
+          // missing, not merely busy or unavailable): retrying the sweep would
+          // only burn `maxTaskAttempts` on a session that can never be resumed.
+          // Stop on the first sweep and let a human dispatch the task again.
+          const at = Date.now()
+          const stopReason = `原会话 ${task.sessionId} 不存在，需人工重新派发`
+          const issueReason = `子任务 ${task.id} 的原会话不存在，需人工重新派发`
+          const stopped = { ...mark, gaveUp: true, at }
+          runtime.store.put('meta', key, { value: { ...stopped, missingSession: true, stopReason, issueReason } })
+          if (!await runtime.store.flush()) throw new Error('cannot persist task recovery stop')
+          runtime.status.lastTaskRecovery = { taskId: task.id, action: 'stopped', error: stopReason }
+          trace(`relive-task:missing-session ${task.id} session=${task.sessionId}`)
+          await stopTask(task, stopped, stopReason, issueReason)
+          continue
+        }
         runtime.store.put('meta', key, { value: { ...runtime.store.get('meta', key)?.value, attempts: mark.attempts + 1, at: Date.now() } })
         if (!await runtime.store.flush()) throw new Error('cannot persist recovery attempt')
         runtime.status.lastTaskRecovery = { taskId: task.id, action: 'failed', error: error?.message ?? String(error) }
