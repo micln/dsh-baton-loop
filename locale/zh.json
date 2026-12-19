@@ -1,6 +1,6 @@
 {
   "meta": {
-    "title": "Baton Loop · 工作台",
+    "title": "Baton",
     "description": "把需求交出去、再交回来验收：持久事件总线 + 显式唤醒决策。"
   }
 }

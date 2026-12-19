@@ -1,4 +1,4 @@
-# dsh-baton-loop (Baton Loop · Workbench)
+# dsh-baton-loop (Baton)
 
 **Your super workbench. Why should it be only a chat box?**
 

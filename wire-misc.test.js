@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { client } from './wire-fixture.js'
 import { DICTS, chunk } from './client-chunks.mjs'
@@ -33,6 +34,15 @@ test('both locales carry every key the panel renders', () => {
   for (const key of en) {
     assert.ok(DICTS.en[key].length > 0, `en.${key} is empty`)
     assert.ok(DICTS.zh[key].length > 0, `zh.${key} is empty`)
+  }
+})
+
+test('the display name is Baton in both locales', () => {
+  for (const lang of ['en', 'zh']) {
+    assert.equal(DICTS[lang].entry, 'Baton')
+    assert.equal(DICTS[lang].title, 'Baton')
+    const meta = JSON.parse(readFileSync(new URL(`./locale/${lang}.json`, import.meta.url), 'utf8'))
+    assert.equal(meta.meta.title, 'Baton')
   }
 })
 

@@ -1,6 +1,6 @@
-# dsh-baton-loop（Baton Loop）— agent notes
+# dsh-baton-loop（Baton）— agent notes
 
-包名 `dsh-baton-loop`，显示名 **Baton Loop**；界面标签补上「工作台」这两个字的语义（侧栏行与面板标题都是 `Baton Loop · 工作台`，英文 `Baton Loop · Workbench`），因为只写 Baton Loop 用户看不出这是干什么的。改标签要同时改 `client.js` 的 `title` **与** `entry`（侧栏行读 `entry`）以及两份 `locale/*.json` 的 `meta.title`。
+包名 `dsh-baton-loop`，显示名 **Baton**；侧栏行与面板标题都是 `Baton`（英文同），不再加「工作台」/`Workbench` 后缀。改标签要同时改 `client.dicts.js` 的 `title` **与** `entry`（侧栏行读 `entry`）以及两份 `locale/*.json` 的 `meta.title`。
 Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench`，工具前缀是 `wb_*`，本地存储域为 `baton`。项目存储和机器人术语集成仍在进行；不得把旧实现的验证或迁移结果当成新实现已验证。
 
 面向后续维护者（人和 agent）。用户文档在 `README.md` / `README.zh.md`，本文件只写结构、命令、硬约束、已验证/未验证的边界。
