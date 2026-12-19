@@ -338,6 +338,22 @@ window.__ModuleLoader__.load({
         result: RECORD,
       },
       {
+        method: 'stages',
+        description: 'One project\'s stage flow file: raw text, parsed definitions, validation error and revision.',
+        params: [arg('workspace', STRING, 'Workspace id or path.')],
+        result: RECORD,
+      },
+      {
+        method: 'saveStages',
+        description: 'Validate and save one project\'s stage flow file under a revision check.',
+        params: [
+          arg('workspace', STRING, 'Workspace id or path.'),
+          arg('text', STRING, 'Complete .baton/stages.json body.'),
+          arg('revision', STRING, 'Revision returned by stages.'),
+        ],
+        result: RECORD,
+      },
+      {
         method: 'listIssues',
         description: 'Issues for the board, newest first.',
         params: [
@@ -1640,6 +1656,16 @@ window.__ModuleLoader__.load({
       settingsDraft: undefined,
       settingsBusy: false,
       settingsError: undefined,
+      // Stage pipeline editor (project layer of the settings tab): the last
+      // read of `.baton/stages.json`, its form draft, and the raw text used
+      // when the file is invalid and cannot be shown as a form.
+      stages: undefined,
+      stagesWorkspace: '',
+      stagesDraft: undefined,
+      stagesText: undefined,
+      stagesRaw: false,
+      stagesBusy: false,
+      stagesError: undefined,
     }
       const listeners = new Set()
       let selectionRevision = 0
@@ -2402,6 +2428,12 @@ window.__ModuleLoader__.load({
           settingsDraft: settingsFormValues(data.global, project?.values, layer),
           settingsBusy: false,
         })
+        // The stage pipeline is per project: load it with the project layer and
+        // drop the previous project's draft when the scope moves.
+        if (layer === 'project') void loadStages(remote, t, requested)
+        else if (panel.get().stages !== undefined || panel.get().stagesWorkspace !== '') {
+          panel.set({ stages: undefined, stagesWorkspace: '', stagesDraft: undefined, stagesText: undefined, stagesRaw: false, stagesBusy: false, stagesError: undefined })
+        }
         return true
       } catch (error) {
         if (generation === settingsGeneration) panel.set({ settingsBusy: false, settingsError: `${t('failed')}: ${messageOf(error)}` })
@@ -2447,6 +2479,137 @@ window.__ModuleLoader__.load({
           const message = messageOf(error)
           const stale = message.includes('gateway/arguments-invalid') && message.includes('revision')
           panel.set({ settingsBusy: false, settingsError: stale ? t('settingsNeedsRestart') : `${t('failed')}: ${message}` })
+        }
+        return false
+      }
+    }
+
+    // ---- stage pipeline editor ---------------------------------------------
+
+    /** Form rows for the editor: every field a string so inputs stay controlled. */
+    function toStageDrafts(stages) {
+      return (Array.isArray(stages) ? stages : []).map(stage => ({
+        id: typeof stage?.id === 'string' ? stage.id : '',
+        label: typeof stage?.label === 'string' ? stage.label : '',
+        bot: typeof stage?.bot === 'string' ? stage.bot : '',
+        reviewer: typeof stage?.reviewer === 'string' ? stage.reviewer : '',
+        gate: stage?.gate === 'reviewer' || stage?.gate === 'human' ? stage.gate : 'none',
+        maxRounds: Number.isInteger(stage?.maxRounds) ? String(stage.maxRounds) : '',
+        timeoutMs: Number.isInteger(stage?.timeoutMs) ? String(stage.timeoutMs) : '',
+        criteria: (Array.isArray(stage?.criteria) ? stage.criteria : []).map(criterion => ({
+          text: typeof criterion?.text === 'string' ? criterion.text : '',
+          command: typeof criterion?.command === 'string' ? criterion.command : '',
+        })),
+      }))
+    }
+
+    /** The stages array a form draft describes; the host parser validates it. */
+    function stagesFromDrafts(drafts) {
+      return (Array.isArray(drafts) ? drafts : []).map(stage => {
+        const entry = { id: String(stage?.id ?? '').trim(), label: String(stage?.label ?? '').trim() }
+        const bot = String(stage?.bot ?? '').trim()
+        if (bot !== '') entry.bot = bot
+        const reviewer = String(stage?.reviewer ?? '').trim()
+        if (reviewer !== '') entry.reviewer = reviewer
+        if (stage?.gate === 'reviewer' || stage?.gate === 'human') entry.gate = stage.gate
+        const maxRounds = String(stage?.maxRounds ?? '').trim()
+        if (maxRounds !== '') entry.maxRounds = Number(maxRounds)
+        const timeoutMs = String(stage?.timeoutMs ?? '').trim()
+        if (timeoutMs !== '') entry.timeoutMs = Number(timeoutMs)
+        const criteria = (Array.isArray(stage?.criteria) ? stage.criteria : [])
+          .map(criterion => ({
+            text: String(criterion?.text ?? '').trim(),
+            ...(String(criterion?.command ?? '').trim() !== '' ? { command: String(criterion?.command).trim() } : {}),
+          }))
+          .filter(criterion => criterion.text !== '' || criterion.command !== undefined)
+        if (criteria.length > 0) entry.criteria = criteria
+        return entry
+      })
+    }
+
+    /** The complete `.baton/stages.json` body the form draft saves. */
+    function stagesFileText(drafts) {
+      return `${JSON.stringify({ version: 1, stages: stagesFromDrafts(drafts) }, null, 2)}\n`
+    }
+
+    let stagesGeneration = 0
+    /**
+     * Read one project's stage file for the editor. A host that predates the
+     * `stages` Remote method (hot-swapped client, hard constraint 20) gets an
+     * explicit restart message instead of an empty editor.
+     */
+    async function loadStages(remote, t, workspace) {
+      const generation = ++stagesGeneration
+      const key = typeof workspace === 'string' ? workspace : ''
+      if (key === '') {
+        panel.set({ stages: undefined, stagesWorkspace: '', stagesDraft: undefined, stagesText: undefined, stagesRaw: false, stagesBusy: false, stagesError: undefined })
+        return false
+      }
+      if (typeof remote.stages !== 'function' || typeof remote.saveStages !== 'function') {
+        panel.set({ stages: undefined, stagesWorkspace: key, stagesDraft: undefined, stagesText: undefined, stagesRaw: false, stagesBusy: false, stagesError: t('stagesNeedsRestart') })
+        return false
+      }
+      panel.set({ stagesBusy: true, stagesError: undefined })
+      try {
+        const data = await callRpc(remote.stages(key))
+        if (generation !== stagesGeneration) return false
+        const invalid = typeof data?.error === 'string' && data.error !== ''
+        panel.set({
+          stages: data,
+          stagesWorkspace: key,
+          stagesDraft: invalid ? undefined : { stages: toStageDrafts(data?.stages) },
+          stagesText: typeof data?.text === 'string' ? data.text : '',
+          stagesRaw: invalid,
+          stagesBusy: false,
+        })
+        return true
+      } catch (error) {
+        if (generation !== stagesGeneration) return false
+        panel.set({ stagesBusy: false, stagesWorkspace: key, stages: undefined, stagesDraft: undefined, stagesText: undefined, stagesRaw: false, stagesError: `${t('failed')}: ${messageOf(error)}` })
+        return false
+      }
+    }
+
+    /** Validate + save the editor's draft (form or raw) under its loaded revision. */
+    async function saveStages(remote, t) {
+      const state = panel.get()
+      const workspace = state.stagesWorkspace ?? ''
+      const data = state.stages
+      if (workspace === '' || data === null || data === undefined) return false
+      if (typeof remote.saveStages !== 'function') {
+        panel.set({ stagesError: t('stagesNeedsRestart') })
+        return false
+      }
+      const revision = typeof data.revision === 'string' ? data.revision : ''
+      if (revision === '') {
+        panel.set({ stagesError: t('stagesNeedsRestart') })
+        return false
+      }
+      const text = state.stagesRaw === true || (typeof data.error === 'string' && data.error !== '')
+        ? (state.stagesText ?? '')
+        : stagesFileText(state.stagesDraft?.stages ?? [])
+      const generation = stagesGeneration
+      panel.set({ stagesBusy: true, stagesError: undefined })
+      try {
+        const result = await callRpc(remote.saveStages(workspace, text, revision))
+        if (generation !== stagesGeneration || panel.get().stagesWorkspace !== workspace) return true
+        panel.set({
+          stages: result,
+          stagesWorkspace: workspace,
+          stagesDraft: { stages: toStageDrafts(result?.stages) },
+          stagesText: typeof result?.text === 'string' ? result.text : text,
+          stagesRaw: false,
+          stagesBusy: false,
+          notice: t('stagesSaved'),
+        })
+        // The detail's stageDefs and the relation view both read this file.
+        const opened = panel.get().issueId
+        if (opened !== null && opened !== undefined && opened !== '') void openIssue(remote, t, opened)
+        if ((panel.get().tab ?? 'req') === 'flows') void loadFlows(remote, t)
+        return true
+      } catch (error) {
+        if (generation === stagesGeneration && panel.get().stagesWorkspace === workspace) {
+          panel.set({ stagesBusy: false, stagesError: `${t('failed')}: ${messageOf(error)}` })
         }
         return false
       }
@@ -3905,12 +4068,54 @@ window.__ModuleLoader__.load({
           h('b', null, nameOf(t, item.id)),
           h('span', { className: 'wb-flow-muted' }, hintOf(t, item.id)))))
     }
+    /** The project's stages as configured, plus the designed stage transitions. */
+    function StageFlowBody({ t, data }) {
+      const stages = Array.isArray(data.stages) ? data.stages : []
+      const edges = Array.isArray(data.stageFlow) ? data.stageFlow : []
+      return h('div', { className: 'wb-flow-stages' },
+        h('h3', { className: 'wb-subhead' }, t('flowStagesTitle')),
+        h('p', { className: 'wb-hint' }, t('flowStagesHint')),
+        h('div', { className: 'wb-stage-flow' }, stages.map((stage, index) => h(React.Fragment, { key: stage.id },
+          index === 0 ? null : h('span', { className: 'wb-stage-flow-arrow', 'aria-hidden': 'true' }, '→'),
+          h('div', { className: 'wb-stage-flow-card' },
+            h('div', { className: 'wb-stage-flow-head' },
+              h('b', null, `${index + 1}. ${stage.label}`),
+              h('span', { className: 'wb-devtag' }, stage.id)),
+            h('p', { className: 'wb-hint' },
+              `${t('flowStageBot')}: ${typeof stage.bot === 'string' && stage.bot !== '' ? stage.bot : t('flowStageOwner')}`
+              + ` · ${t('flowStageGate')}: ${stage.gate === 'reviewer' ? t('stagesGateReviewer') : stage.gate === 'human' ? t('stagesGateHuman') : t('stagesGateNone')}`),
+            stage.gate === 'reviewer' ? h('p', { className: 'wb-hint' }, `${t('stagesReviewer')}: ${stage.reviewer ?? t('stagesReviewerInherit')}`) : null,
+            Number.isInteger(stage.maxRounds) || Number.isInteger(stage.timeoutMs)
+              ? h('p', { className: 'wb-hint' }, [
+                Number.isInteger(stage.maxRounds) ? `${t('stagesMaxRounds')}: ${stage.maxRounds}` : null,
+                Number.isInteger(stage.timeoutMs) ? `${t('stagesTimeoutMs')}: ${stage.timeoutMs}` : null,
+              ].filter(Boolean).join(' · '))
+              : null,
+            Array.isArray(stage.criteria) && stage.criteria.length > 0
+              ? h('ul', { className: 'wb-stage-flow-criteria' }, stage.criteria.map(criterion => h('li', { key: criterion.id },
+                `${criterion.text}${criterion.command ? ` — ${t('stageCommand')}: ${criterion.command}` : ''}`)))
+              : h('p', { className: 'wb-hint' }, t('stagesCriteriaEmpty')))))),
+        edges.length === 0 ? null : h('div', { className: 'wb-flow-table wb-flow-stage-moves' },
+          h('div', { className: 'wb-flow-row wb-flow-mhead' },
+            h('span', null, t('flowEvent')),
+            h('span', null, t('flowStageMove')),
+            h('span', null, t('flowFrom')),
+            h('span', null, t('flowTo')),
+            h('span', null, t('flowCondition'))),
+          edges.map((edge, index) => h('div', { key: `stage-${index}-${edge.event}-${edge.to}`, className: 'wb-flow-row' },
+            h('span', { className: 'wb-flow-event' }, eventLabel(t, edge.event)),
+            h('span', null, tokenLabel(t, 'flowStageMove_', edge.stage)),
+            h('span', { className: 'wb-flow-states-inline' }, h('span', { className: 'wb-pill', 'data-tone': stateTone(edge.from) }, flowStateName(t, edge.from))),
+            h('span', { className: 'wb-flow-states-inline' }, h('span', { className: 'wb-pill', 'data-tone': stateTone(edge.to) }, flowStateName(t, edge.to))),
+            h('span', { className: 'wb-flow-muted' }, flowCond(t, edge.condition))))))
+    }
     function StateFlowBody({ t, data }) {
       return h('div', { className: 'wb-flow-view' },
         h('p', { className: 'wb-flow-counts' }, t('flowStateCounts')
           .replace('{issue}', String(data.counts.issueStates))
           .replace('{task}', String(data.counts.taskStates))
           .replace('{moves}', String(data.transitions.issue.length + data.transitions.task.length))),
+        data.stages === undefined ? null : StageFlowBody({ t, data }),
         h('h3', { className: 'wb-subhead' }, t('flowIssueDiagram')),
         IssueStateDiagram({ t, data }),
         h('p', { className: 'wb-hint' }, t('flowStateDiagramHint')),
@@ -3968,6 +4173,9 @@ window.__ModuleLoader__.load({
         state.flowsError === undefined
           ? null
           : h('div', { className: 'wb-callout', 'data-tone': 'warn' }, h(Glyph, { name: 'alert', size: 14 }), h('span', null, state.flowsError)),
+        typeof data?.stagesError !== 'string' || data.stagesError === ''
+          ? null
+          : h('div', { className: 'wb-callout', 'data-tone': 'warn' }, h(Glyph, { name: 'alert', size: 14 }), h('span', null, `${t('stagesFileInvalid')}: ${data.stagesError}`)),
         data === undefined
           ? h('div', { className: 'wb-evempty' }, state.flowsBusy === true ? t('flowsLoading') : t('flowsEmpty'))
           : view === 'event'
@@ -4358,6 +4566,10 @@ window.__ModuleLoader__.load({
       const gated = stageGated(issue)
       const order = defs.length > 0 ? defs.map(item => item.id) : Object.keys(outputs)
       const before = id => (index === -1 || defs.length === 0 ? id !== issue.stage : order.indexOf(id) < index)
+      // A host that predates `bot` in stageDefs has no `bot` key at all: null
+      // means "unknown here", [] or '' means "configured to keep the owner".
+      const nextDef = defs[index + 1]
+      const nextBot = nextDef === undefined ? null : Object.hasOwn(nextDef, 'bot') ? (typeof nextDef.bot === 'string' ? nextDef.bot : '') : null
       return {
         id: issue.stage,
         label: defs[index]?.label ?? issue.stage,
@@ -4367,7 +4579,16 @@ window.__ModuleLoader__.load({
         maxRounds: Number.isInteger(defs[index]?.maxRounds) ? defs[index].maxRounds : null,
         stayMs: typeof issue.stageStartedAt === 'number' ? Math.max(0, now - issue.stageStartedAt) : null,
         gate: gated ? (issue.stageGate.gate === 'reviewer' ? 'reviewer' : 'human') : null,
-        stages: defs.map(item => ({ id: item.id, label: item.label ?? item.id })),
+        stages: defs.map(item => ({ id: item.id, label: item.label ?? item.id, bot: typeof item.bot === 'string' ? item.bot : '' })),
+        current: defs[index] === undefined ? null : {
+          id: defs[index].id,
+          bot: typeof defs[index].bot === 'string' ? defs[index].bot : '',
+          reviewer: typeof defs[index].reviewer === 'string' ? defs[index].reviewer : '',
+          gate: defs[index].gate === 'reviewer' || defs[index].gate === 'human' ? defs[index].gate : 'none',
+          criteria: (Array.isArray(defs[index].criteria) ? defs[index].criteria : [])
+            .filter(criterion => typeof criterion?.id === 'string' && typeof criterion?.text === 'string'),
+        },
+        next: nextDef === undefined ? null : { id: nextDef.id, label: nextDef.label ?? nextDef.id, bot: nextBot },
         outputs: order.filter(id => typeof outputs[id]?.text === 'string' && (before(id) || (gated && id === issue.stage)))
           .map(id => ({ id, label: defs.find(item => item.id === id)?.label ?? id, text: outputs[id].text, at: outputs[id].at ?? null, current: id === issue.stage })),
       }
@@ -4440,15 +4661,36 @@ window.__ModuleLoader__.load({
         }, `CI ${t(`ci_${ci.status}`)}${ci.name === '' ? '' : ` · ${ci.name}`}`))
     }
 
-    /** Stage track and the outputs of earlier stages, each folded. */
+    /** Stage track, who runs the current stage, and the outputs of earlier stages. */
     function StageSection({ t, issue }) {
       const stage = stageInfo(issue)
       if (stage === null) return null
+      const current = stage.current
+      const next = stage.next
+      const gateName = current?.gate === 'reviewer' ? t('stagesGateReviewer') : current?.gate === 'human' ? t('stagesGateHuman') : t('stagesGateNone')
       return h('section', { className: 'wb-loop' },
         h('h3', { className: 'wb-section-title' }, h(Glyph, { name: 'branch', size: 12 }), t('stageTitle')),
         stage.stages.length === 0 ? null : h('div', { className: 'wb-loop-row' }, stage.stages.map((item, n) => h('span', {
           key: item.id, className: 'wb-pill', 'data-tone': item.id === stage.id ? 'stage' : 'muted',
+          title: item.bot === '' ? undefined : `${t('stagesBot')}: ${item.bot}`,
         }, `${n + 1}. ${item.label}`))),
+        current === null ? null : h('p', { className: 'wb-hint' },
+          `${t('stageRunsAs').replace('{bot}', current.bot === '' ? (issue.assignee ?? t('unassigned')) : current.bot)}`
+          + ` · ${t('stageGateLine').replace('{gate}', gateName)}`
+          + (current.gate === 'reviewer' ? ` (${current.reviewer === '' ? t('stagesReviewerInherit') : current.reviewer})` : '')),
+        current !== null && current.criteria.length > 0
+          ? h('div', { className: 'wb-stage-criteria' },
+            h('span', { className: 'wb-field-name' }, t('stageCriteriaTitle')),
+            current.criteria.map(criterion => h('div', { key: criterion.id, className: 'wb-stage-criterion-row' },
+              h('span', { className: 'wb-devtag' }, criterion.id),
+              h('span', null, criterion.text),
+              typeof criterion.command === 'string' && criterion.command !== '' ? h('code', { className: 'wb-devtag' }, criterion.command) : null)))
+          : null,
+        next === null ? null : h('p', { className: 'wb-hint' }, next.bot === null
+          ? t('stageNextPlain').replace('{stage}', next.label)
+          : next.bot === '' || next.bot === issue.assignee
+            ? t('stageNextSame').replace('{stage}', next.label)
+            : t('stageNextBot').replace('{stage}', next.label).replace('{bot}', next.bot)),
         stage.outputs.length === 0 ? h('p', { className: 'wb-hint' }, t('stageNoOutputs')) : stage.outputs.map(item => h('details', { key: item.id, className: 'wb-fold' },
           h('summary', null, t(item.current ? 'stageOutputCurrent' : 'stageOutputOf').replace('{stage}', item.label), item.at === null ? null : h('span', { className: 'wb-devtag' }, relTime(item.at))),
           renderMarkdown(item.text))))
@@ -5416,6 +5658,152 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Per-project stage pipeline editor (settings tab, project layer only).
+     * Structured stage cards edit a local draft; Save builds the exact
+     * `.baton/stages.json` body and the host validates it with parseStagesFile.
+     * A file that fails to parse drops to a raw textarea until the repair saves.
+     */
+    function StageEditor({ t, state, remote }) {
+      const workspace = state.settingsWorkspace ?? ''
+      const loaded = workspace !== '' && state.stagesWorkspace === workspace
+      const busy = state.stagesBusy === true || state.settingsBusy === true
+      const head = h('div', { className: 'wb-card-title' }, t('stagesTitle'))
+      const reload = () => { void loadStages(remote, t, workspace) }
+      const save = () => { void saveStages(remote, t) }
+      const failure = state.stagesError === undefined ? null : h('div', { className: 'wb-error' }, state.stagesError)
+      if (!loaded) {
+        return h('div', { className: 'wb-card wb-stages-editor' }, head,
+          state.stagesError === undefined
+            ? h('p', { className: 'wb-hint' }, state.stagesBusy === true ? t('settingsLoading') : t('stagesLoadFirst'))
+            : failure)
+      }
+      const data = state.stages
+      if (data === undefined || data === null) {
+        return h('div', { className: 'wb-card wb-stages-editor' }, head,
+          h('p', { className: 'wb-hint' }, busy ? t('settingsLoading') : t('stagesLoadFirst')),
+          failure,
+          h('div', { className: 'wb-actions' },
+            h('button', { type: 'button', className: 'wb-btn', 'data-tone': 'muted', disabled: busy, onClick: reload }, t('stagesReload'))))
+      }
+      const callout = typeof data.error === 'string' && data.error !== ''
+        ? h('div', { className: 'wb-callout', 'data-tone': 'warn' }, h(Glyph, { name: 'alert', size: 14 }), h('span', null, `${t('stagesFileInvalid')}: ${data.error}`))
+        : null
+      const file = h('p', { className: 'wb-hint' }, `${t('stagesFile')} ${data.file ?? '.baton/stages.json'}`)
+      const actions = h('div', { className: 'wb-actions' },
+        h('button', { type: 'button', className: 'wb-btn', 'data-tone': 'muted', disabled: busy, onClick: reload }, t('stagesReload')),
+        h('button', { type: 'button', className: 'wb-btn', 'data-primary': true, disabled: busy, onClick: save }, t('stagesSave')))
+
+      if (state.stagesRaw === true || (typeof data.error === 'string' && data.error !== '')) {
+        return h('div', { className: 'wb-card wb-stages-editor' }, head, file,
+          h('p', { className: 'wb-hint' }, t('stagesEditorHint')),
+          h('p', { className: 'wb-hint' }, t('stagesRawHint')),
+          callout,
+          h('textarea', {
+            className: 'wb-stages-json',
+            rows: 16,
+            spellCheck: false,
+            value: state.stagesText ?? '',
+            'aria-label': t('stagesTitle'),
+            onChange: event => panel.set({ stagesText: event.target.value, stagesError: undefined }),
+          }),
+          actions, failure)
+      }
+
+      const draft = state.stagesDraft?.stages ?? []
+      const roles = Array.isArray(state.settings?.roles) ? state.settings.roles : []
+      const patch = stages => panel.set({ stagesDraft: { stages }, stagesError: undefined })
+      const update = (index, key, value) => patch(draft.map((stage, n) => (n === index ? { ...stage, [key]: value } : stage)))
+      const updateCriterion = (index, n, key, value) => update(index, 'criteria', draft[index].criteria.map((item, i) => (i === n ? { ...item, [key]: value } : item)))
+      const moveStage = (index, delta) => {
+        const target = index + delta
+        if (target < 0 || target >= draft.length) return
+        const next = draft.slice()
+        const [item] = next.splice(index, 1)
+        next.splice(target, 0, item)
+        patch(next)
+      }
+      const roleOptions = (current, emptyLabel) => [
+        h('option', { key: '@empty', value: '' }, emptyLabel),
+        ...roles.map(role => h('option', { key: role.id, value: role.id }, roleOptionLabel(role))),
+        ...(current !== '' && !roles.some(role => role.id === current)
+          ? [h('option', { key: current, value: current }, `${current} (${t('stagesMissingBot')})`)]
+          : []),
+      ]
+      const stageCard = (stage, index) => {
+        const updateCriteria = criteria => update(index, 'criteria', criteria)
+        const missingBot = stage.bot !== '' && !roles.some(role => role.id === stage.bot)
+        const missingReviewer = stage.gate === 'reviewer' && stage.reviewer !== '' && !roles.some(role => role.id === stage.reviewer)
+        return h('div', { className: 'wb-stage-card', key: `stage-${index}` },
+          h('div', { className: 'wb-stage-card-head' },
+            h('b', null, `${index + 1}. ${stage.label.trim() === '' ? t('stagesStage') : stage.label.trim()}`),
+            h('div', { className: 'wb-actions' },
+              h('button', { type: 'button', className: 'wb-btn', 'data-tone': 'muted', disabled: index === 0, title: t('stagesMoveUp'), 'aria-label': t('stagesMoveUp'), onClick: () => moveStage(index, -1) }, '↑'),
+              h('button', { type: 'button', className: 'wb-btn', 'data-tone': 'muted', disabled: index === draft.length - 1, title: t('stagesMoveDown'), 'aria-label': t('stagesMoveDown'), onClick: () => moveStage(index, 1) }, '↓'),
+              h('button', { type: 'button', className: 'wb-btn', 'data-tone': 'muted', onClick: () => patch(draft.filter((_, n) => n !== index)) }, t('stagesRemove')))),
+          h('div', { className: 'wb-grid' },
+            h('label', { className: 'wb-field' },
+              h('span', null, t('stagesId')),
+              h('input', { type: 'text', value: stage.id, placeholder: 'dev', spellCheck: false, onChange: event => update(index, 'id', event.target.value) })),
+            h('label', { className: 'wb-field' },
+              h('span', null, t('stagesLabel')),
+              h('input', { type: 'text', value: stage.label, onChange: event => update(index, 'label', event.target.value) })),
+            h('label', { className: 'wb-field' },
+              h('span', null, t('stagesBot')),
+              h('select', { value: stage.bot, onChange: event => update(index, 'bot', event.target.value) }, roleOptions(stage.bot, t('stagesBotInherit')))),
+            h('label', { className: 'wb-field' },
+              h('span', null, t('stagesGate')),
+              h('select', { value: stage.gate, onChange: event => update(index, 'gate', event.target.value) },
+                h('option', { value: 'none' }, t('stagesGateNone')),
+                h('option', { value: 'reviewer' }, t('stagesGateReviewer')),
+                h('option', { value: 'human' }, t('stagesGateHuman')))),
+            h('label', { className: 'wb-field' },
+              h('span', null, t('stagesReviewer')),
+              h('select', { value: stage.reviewer, onChange: event => update(index, 'reviewer', event.target.value) }, roleOptions(stage.reviewer, t('stagesReviewerInherit')))),
+            h('label', { className: 'wb-field' },
+              h('span', null, t('stagesMaxRounds')),
+              h('input', { type: 'number', min: 1, max: 50, step: 1, value: stage.maxRounds, placeholder: '∞', onChange: event => update(index, 'maxRounds', event.target.value) })),
+            h('label', { className: 'wb-field' },
+              h('span', null, t('stagesTimeoutMs')),
+              h('input', { type: 'number', min: 1000, max: 2592000000, step: 1000, value: stage.timeoutMs, placeholder: '∞', onChange: event => update(index, 'timeoutMs', event.target.value) }))),
+          missingBot || missingReviewer
+            ? h('p', { className: 'wb-hint wb-stage-warn' }, t('stagesMissingBotHelp'))
+            : null,
+          h('div', { className: 'wb-stage-criteria' },
+            h('span', { className: 'wb-field-name' }, t('stagesCriteria')),
+            stage.criteria.map((criterion, n) => h('div', { className: 'wb-stage-criterion', key: `criterion-${n}` },
+              h('input', {
+                type: 'text', value: criterion.text, placeholder: t('stagesCriterionText'), 'aria-label': t('stagesCriterionText'),
+                onChange: event => updateCriterion(index, n, 'text', event.target.value),
+              }),
+              h('input', {
+                type: 'text', value: criterion.command, placeholder: t('stagesCriterionCommand'), 'aria-label': t('stagesCriterionCommand'),
+                onChange: event => updateCriterion(index, n, 'command', event.target.value),
+              }),
+              h('button', {
+                type: 'button', className: 'wb-btn', 'data-tone': 'muted', title: t('stagesRemoveCriterion'), 'aria-label': t('stagesRemoveCriterion'),
+                onClick: () => updateCriteria(stage.criteria.filter((_, i) => i !== n)),
+              }, '×'))),
+            h('button', {
+              type: 'button', className: 'wb-btn', 'data-tone': 'muted',
+              onClick: () => updateCriteria([...stage.criteria, { text: '', command: '' }]),
+            }, t('stagesAddCriterion'))))
+      }
+
+      return h('div', { className: 'wb-card wb-stages-editor' }, head, file,
+        h('p', { className: 'wb-hint' }, t('stagesEditorHint')),
+        draft.length === 0
+          ? h('p', { className: 'wb-hint' }, t('stagesEmptyHint'))
+          : draft.map(stageCard),
+        h('div', { className: 'wb-actions' },
+          h('button', {
+            type: 'button', className: 'wb-btn', 'data-tone': 'muted', disabled: busy || draft.length >= 12, onClick: () => patch([...draft, {
+              id: '', label: '', bot: '', reviewer: '', gate: 'none', maxRounds: '', timeoutMs: '', criteria: [],
+            }]),
+          }, t('stagesAdd'))),
+        actions, failure)
+    }
+
+    /**
      * Settings tab. The scope is a flat row of tabs: "Global" first, then one
      * tab per workspace. The global layer lives in this instance's store; the
      * project layer lives in `<workspace>/.agents/baton-loop.json` and records
@@ -5600,6 +5988,7 @@ window.__ModuleLoader__.load({
               onClick: () => { void saveSettings(remote, t) },
             }, t('settingsSave'))),
           state.settingsError === undefined ? null : h('div', { className: 'wb-error' }, state.settingsError)),
+        layer === 'project' && workspace !== '' ? h(StageEditor, { t, state, remote }) : null,
         state.settingsBusy === true ? h('p', { className: 'wb-hint' }, t('settingsLoading')) : null)
     }
 
@@ -6056,6 +6445,13 @@ window.__ModuleLoader__.load({
       settingsOverridden,
       loadSettings,
       saveSettings,
+      /** Stage pipeline editor: loader/saver, draft conversion and the card component. */
+      loadStages,
+      saveStages,
+      toStageDrafts,
+      stagesFromDrafts,
+      stagesFileText,
+      StageEditor,
       refresh,
       openIssue,
       reopenSelection,
@@ -6114,6 +6510,7 @@ window.__ModuleLoader__.load({
       /** Relations tab: the state/event model views, their diagrams and wording. */
       FlowsBody,
       StateFlowBody,
+      StageFlowBody,
       EventFlowBody,
       FlowMatrix,
       IssueStateDiagram,

@@ -120,6 +120,10 @@ async function mount(client, { remote, layout } = {}) {
     locale: { register() {}, bind: () => key => key },
     remote: { $mount: async () => {} },
     inject(names, callback) {
+      if (names.includes('uiSession')) {
+        callback({ uiSession: undefined, effect })
+        return
+      }
       assert.deepEqual(names, ['remote.workbench'], 'the panel resolves inside its Remote scope')
       callback(scope)
     },

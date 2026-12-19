@@ -2,7 +2,7 @@
 
 2026-11-30 落地。把一条需求拆成若干阶段（例如需求评审 → 技术设计 → 技术开发 → 功能测试），每个阶段有自己的执行机器人、验收标准、放行方式（gate）、轮次上限与超时；阶段之间自动接力，上游产出交给下游。
 
-代码：`stage-model.js`（定义校验、折叠、唤醒文案，纯函数）、`stages.js`（运行时：推进、gate、轮次/超时升级）、`tools-stages.js`（`wb_stage_advance` 与最后阶段提交校验）。测试：`stage-model.test.js`、`plugin-stages.test.js`。
+代码：`stage-model.js`（定义校验、折叠、唤醒文案，纯函数）、`stages.js`（运行时：推进、gate、轮次/超时升级）、`stage-store.js`（面板编辑器的读写、锁与修订号）、`tools-stages.js`（`wb_stage_advance` 与最后阶段提交校验）。测试：`stage-model.test.js`、`plugin-stages.test.js`、`stages-ui.test.js`、`loop-panel.test.js`。
 
 ## 1. 存储：`.baton/stages.json`（不放进 `settings.json`）
 
@@ -25,7 +25,7 @@
 为什么单独一个文件：
 
 - `settings.json` 是**扁平标量旋钮**，有面板编辑、全局/项目两层合并、`keepUnlistedSettings` 和严格的「不认识的键就拒绝整个文件」。把数组塞进去，要么让旧版本插件读到它直接判整个设置文件非法（项目变不可用），要么要改面板的 diff/继承逻辑。
-- 阶段是**项目自己的流程定义**，只有项目层、没有全局层，也没有面板编辑入口；单独文件坏了只影响阶段，不影响设置。
+- 阶段是**项目自己的流程定义**，只有项目层、没有全局层；2026-12-19 起面板「设置 → 项目层 → 阶段流程」可以结构化编辑它（§8），但存储仍是独立文件：单独文件坏了只影响阶段，不影响设置。
 
 字段：
 
@@ -84,6 +84,17 @@
 
 ## 4. 换机器人
 
+### 首阶段 bot 也生效（2026-12-19）
+
+需求第一次开工前（`ready` 且还没进入任何 `stage`）读 `stages[0].bot`：
+
+- 写了且不是当前 `assignee`：先发一条 `source: 'workbench'` 的 `issue.assigned` 把负责人对齐到该 bot（`bySessionId: 'workbench'`，summary 指明第一阶段），下一次泵按普通队列路径为该 bot 开唯一一个会话；自动认领到的大总管/手工指派都会被阶段定义覆盖（阶段定义优先）。`stages[0].bot` 等于当前负责人且该 bot 存在时什么都不做。
+- `stages[0].bot` 不存在：`pumpQueues` 不创建任何会话，直接发 `issue.blocked`（`automated: true`、`needs: 'human'`、`bySessionId: 'workbench'`，原因 `第一阶段「label」（id）指定的机器人「bot」不存在，需人工处理`；写入 `runtime.status.lastStagesError`），人修好后解除阻塞重新对齐。防重沿用 `blockIssue` 的 `start-gaveup:<issueId>:<at>` 键。
+- 已经进入过阶段的需求（包括 handoff 回 `ready` 的）不做首阶段对齐，因为 `issue.stage_advanced` 已经把 assignee 改成下一阶段的 bot。
+- 判断在 `stages.startStage(issue)`，唯一调用点是 `queue.js` 的 `pumpQueues` 循环开头（在 `attempted` 和负载判断之前，所以不会开错会话或占错并发槽）。
+
+### 下一阶段
+
 下一阶段写了 `bot` 且与当前 `assignee` 不同：`issue.stage_advanced` 带 `handoff: true, assignee, previousSessionId`，折叠把需求放回 `ready`、改 `assignee`、清 `leadSessionId`。之后就是普通的开工路径：
 
 - `queue.js` 的 `pumpQueues` 按新机器人的并发容量开新会话、绑定机器人（提示词与工具策略）、复用 worktree（`worktreeMode`）、走启动重试/退避；
@@ -124,13 +135,31 @@ CI 门禁（`requireCiPass`，见 [`CI-LINK.md`](CI-LINK.md)）同样只在最�
 
 另外：`issue.started` 可选 `stage`，`issue.recovery` 可选 `stage` 且多了 `state` 消费方（它会给阶段轮次 +1）。排队中的阶段唤醒若需求已变化则作废（`stageWakeStillWanted`，wake 与 dispatch 两处检查）。
 
-## 8. 关系视图
+## 8. 面板编辑与关系视图（2026-12-19 更新）
 
-`queries.flows({ workspace })` 读该工作区的 `stages.json`：有阶段时 `buildFlows` 返回 `source: 'project'`、`stages`（校验后的定义）与 `stageFlow`（阶段迁移表，见 `flows.js` 的 `STAGE_FLOW`）；否则与原来一样 `source: 'builtin'`、无这两个键。关系页（`client.js`）尚未渲染 `stages` / `stageFlow`，只会显示「项目覆盖」来源（需求详情的阶段展示见下文 §9）；`client.dicts.js` 已有三个新事件的中英文名、含义与唤醒说明。
+### 阶段流程编辑器（设置 tab → 项目层）
+
+- 结构化的阶段卡片，不是裸 JSON：每段可编辑 `id / label / bot / gate / reviewer / maxRounds / timeoutMs`，criteria 按行增删（`text` + 可选 `command`）；上移/下移/删除/添加阶段。`bot` / `reviewer` 用机器人下拉，空值分别表示“沿用当前负责人”和“沿用 `autoReviewer`”。`bot`/`reviewer` 暂时不存在时显示警告但允许保存（运行时缺 bot 会阻断/跳过，见 §4 与审查员的既有行为）。
+- 保存时客户端把卡片转成完整 `.baton/stages.json` 文本，宿主用 `parseStagesFile` 严格校验（与运行时同一套）。文件当前非法时编辑区回退为原文 `<textarea>` 并显示 parser 错误；修好保存成功后恢复表单。空 `stages: []` 合法，等于无阶段。
+- 旧宿主没有新 RPC：编辑器显示 `stagesNeedsRestart`（“重启 DSH 后再打开这个面板”），不画空表单。
+- 需求详情（`getIssue` 详情，列表行不带）的阶段区块现在还会显示：当前阶段执行 bot（没写就是当前负责人）、本阶段标准（含 command）、下一站是否换 bot/新会话还是原会话继续。`stageDefsView` 因此新增 `bot` / `reviewer` / `criteria`（criteria 仍是 `{id,text,command?}`）。老宿主的 `stageDefs` 没有 `bot` 键时详情只说“下一站：<阶段名>”，不猜会不会换会话。
+
+### RPC 与写入
+
+- `stages(workspace)`：读一个项目的阶段文件，返回 `{ workspace, id, title, path, file, exists, text, stages, error, revision }`。文件不存在时 `exists:false, stages:[], revision:'missing'`；文件非法时仍返回 `text` 与 `revision`（`error` 非空，`stages: []`），面板据此进入原文修复模式。
+- `saveStages(workspace, text, revision)`：写入前用 `parseStagesFile` 校验（非法直接抛错、不落盘），revision 必须是读到原文件时的那一个；返回形状同上并多一个 `backup`。
+- 写盘在 `stage-store.js`（`writeStagesFile`）：per-file `.lock`、内容 sha256 revision 乐观并发、旧文件 `.backup-<uuid>`、临时文件 + `rename`（首次写入用 `link` 防止覆盖别人刚写的文件）、读回比对；成功后 `clearStagesCache()` 清 `stage-model` 的 mtime+size 缓存并 `schedulePump()`，所以保存完立刻生效。项目写保护沿用 `prepareProjectWrite` + `verifyProjectOwner`，与 `saveSettings` 同级。
+- 缓存说明：编辑器读 `readStagesDetail`（每次都读盘）；运行时读 `readProjectStages`（mtime+size 缓存，保存后由上面的清理失效）。
+
+### 关系视图
+
+`queries.flows({ workspace })` 读该工作区的 `stages.json`：有阶段时 `buildFlows` 返回 `source: 'project'`、`stages`（校验后的定义）与 `stageFlow`（阶段迁移表，见 `flows.js` 的 `STAGE_FLOW`）；否则与原来一样 `source: 'builtin'`。非法文件时额外带上 `stagesError`（此时 `source` 仍是 `builtin`），关系页用警告条显示。
+
+关系页的状态模型视图现在在开头渲染「项目阶段流程」：阶段卡片（执行 bot / gate / reviewer / 轮次 / 超时 / 标准）+ `STAGE_FLOW` 迁移表（事件 / 阶段动作 / from / to / condition）。文案 key：`flowStages*`、`flowStage*`、`flowStageMove_<code>`、`flowCond_<condition>`；`client.dicts.js` 中英都有。事件模型视图不重复渲染阶段管线（阶段事件仍在事件定义/矩阵中）。
 
 ## 9. 未做 / 已知边界
 
-- 面板（2026-11-30）：详情头部显示「阶段 第几/共几 · 名称 · 第 n/上限 轮 · 已停留」，正文下方是阶段轨道与上游产出（折叠；停 gate 时连同待放行的本阶段产出）；停 gate 时验收卡改成「阶段放行 / 打回本阶段」，文案写明「阶段放行，不是需求验收」，不显示需求级标准与「仍要通过」，仍走 `remote.reviewIssue`。阶段名与 `maxRounds` 来自 `getIssue` 详情新带的 `stageDefs`（`service.stageDefsView` 读该需求项目的 `stages.json`），列表行不带。关系页的 `stages` / `stageFlow` 仍未渲染。已在隔离真实宿主 + 浏览器里点过一次 human gate 放行（design → dev），但用的是 ingress 注入的事件，不是真实 agent 走 `wb_stage_advance`。
+- 面板（2026-12-19 更新）：详情头部显示「阶段 第几/共几 · 名称 · 第 n/上限 轮 · 已停留」，正文下方是阶段轨道、当前阶段执行 bot / 本阶段标准 / 下一站、与上游产出（折叠；停 gate 时连同待放行的本阶段产出）；停 gate 时验收卡改成「阶段放行 / 打回本阶段」，文案写明「阶段放行，不是需求验收」，不显示需求级标准与「仍要通过」，仍走 `remote.reviewIssue`。关系页已渲染阶段管线与 `stageFlow`，设置页项目层可编辑阶段流程（§8）。2026-11-30 只在隔离真实宿主 + 浏览器里点过一次 human gate 放行（design → dev），用的是 ingress 注入事件；**新编辑器、阶段详情补充、关系页阶段渲染还没有真实浏览器 / 真实宿主验证**（只有 `stages-ui.test.js`、`loop-panel.test.js`、`plugin-stages.test.js` 的离线测试）。
 - 需求进行中修改 `stages.json`：当前阶段 id 被删掉时 `wb_stage_advance` 报错指路，需求仍可用 `wb_issue_submit` 收尾；阶段顺序改变按新文件计算「下一个」。
 - 阶段 gate 的审查员不受 `reviewerDifferentModel` 约束（那是最终验收派审的规则）。
 - 换机器人后原会话的退役依赖 `retirement` 跟踪到该会话的 handle（本插件开的会话都会跟踪）。

@@ -215,6 +215,18 @@ export async function loadWorkbenchService(api) {
       return api.saveSettings({ scope, workspace, values, revision })
     }
 
+    /** Stage editor: one project's stage file, raw text, parsed stages and revision. */
+    stages(workspace) {
+      if (typeof workspace !== 'string' || workspace === '') throw new Error('workspace is required')
+      return api.stagesFile(workspace)
+    }
+
+    /** Save a project's stage file; validation and revision checks run on the host. */
+    saveStages(workspace, text, revision) {
+      if (typeof workspace !== 'string' || workspace === '') throw new Error('workspace is required')
+      return api.saveStages({ workspace, text, revision })
+    }
+
     /** One issue with its comment stream and the decisions that mention it. */
     getIssue(issueId) {
       const issue = api.getIssue(issueId)
@@ -449,7 +461,20 @@ export function issueView(issue, wakeCount, withEvidence = false) {
 /** The project's stage definitions as the panel shows them; [] when unreadable. */
 export function stageDefsView(workspacePath) {
   const { stages } = readProjectStages(workspacePath)
-  return (stages ?? []).map(stage => ({ id: stage.id, label: stage.label, gate: stage.gate, maxRounds: stage.maxRounds ?? null, timeoutMs: stage.timeoutMs ?? null }))
+  return (stages ?? []).map(stage => ({
+    id: stage.id,
+    label: stage.label,
+    gate: stage.gate,
+    bot: stage.bot ?? null,
+    reviewer: stage.reviewer ?? null,
+    criteria: (stage.criteria ?? []).map(criterion => ({
+      id: criterion.id,
+      text: criterion.text,
+      ...(typeof criterion.command === 'string' && criterion.command !== '' ? { command: criterion.command } : {}),
+    })),
+    maxRounds: stage.maxRounds ?? null,
+    timeoutMs: stage.timeoutMs ?? null,
+  }))
 }
 
 /** Panel-shaped bus event. */

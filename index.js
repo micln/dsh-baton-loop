@@ -242,10 +242,14 @@ export function apply(ctx, rawConfig, testBackend) {
   }
 
   // Per-project multi-stage requirements (.baton/stages.json): stages.js, docs/STAGES.md.
-  const stages = runtime.stages = createStages({ runtime, trace, emit, knob, getRole, bindRole, projectAvailable, refreshProjects, quietRanges, internal: () => internalApi })
+  const stages = runtime.stages = createStages({
+    runtime, trace, emit, knob, getRole, bindRole, projectAvailable, refreshProjects, quietRanges, internal: () => internalApi,
+    settingsWorkspace, prepareProjectWrite, schedulePump,
+  })
   const { pumpAssignments, pumpQueues, startStatus } = createQueue({
     runtime, config, trace, emit, commandKey, localSessionOrigin, refreshProjects, projectAvailable, knob,
     autoAssignTarget, getRole, bindRole, applyRolePolicy, applyRoleSkills, createAgent, discardAgent, prepareWorktree: worktrees.prepare, stageStart: stages.startPayload,
+    stageFirst: stages.startStage,
   })
   const { wakePending, reconcileStalledIssues, reconcileStalledTasks } = createLiveness({
     agentRuntime: host.agentRuntime, runtime, config, trace, emit, commandKey, isLocalOrigin, refreshProjects, projectAvailable, knob, reuseAgent, applyRolePolicy, applyRoleSkills, quietRanges, beforeRecovery: stages.beforeRecovery,
@@ -271,7 +275,10 @@ export function apply(ctx, rawConfig, testBackend) {
     pumpAssignments, pumpQueues, reconcileStalledIssues, reconcileStalledTasks,
   })
 
-  const queries = createQueries({ agentRuntime: host.agentRuntime, teams: host.teams, runtime, refreshProjects, listRegistryWorkspaces, describeWorkspace, roleOf, startStatus, stagesForWorkspace: stages.stagesForWorkspace })
+  const queries = createQueries({
+    agentRuntime: host.agentRuntime, teams: host.teams, runtime, refreshProjects, listRegistryWorkspaces, describeWorkspace, roleOf, startStatus,
+    stagesForWorkspace: stages.stagesForWorkspace, stagesInfoForWorkspace: stages.stagesInfoForWorkspace,
+  })
   const settingsApi = createSettingsApi({
     agentRuntime: host.agentRuntime, runtime, config, trace, schedulePump, pumpNow: () => api.pumpNow(),
     refreshProjects, refreshProjectSettings, settingsWorkspace, projectDirectoryExists, prepareProjectWrite,

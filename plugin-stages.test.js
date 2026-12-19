@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { writeFileSync } from 'node:fs'
+import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, boot, fixture, fakeAgent, callTool } from './plugin-fixture.js'
 
@@ -93,6 +93,80 @@ test('start enters the first stage; gate none advances in the same session and r
   assert.equal(created.length, 1)
   const [event] = ofType(api, 'issue.stage_advanced')
   assert.equal(event.payload.bySessionId, lead)
+})
+
+test('the first stage bot takes over before start: the auto-assigned steward opens no session', async () => {
+  const { api, agents, issueId, lead, created } = await started({
+    stages: [
+      { id: 'dev', label: '技术开发', bot: 'coder', criteria: [{ text: 'suite passes' }] },
+      { id: 'qa', label: '功能测试', bot: 'tester' },
+    ],
+    saveBots: [
+      { id: 'coder', name: 'coder', prompt: 'You code.' },
+      { id: 'tester', name: 'tester', prompt: 'You test.' },
+    ],
+  })
+  const issue = api.getIssue(issueId)
+  assert.equal(issue.state, 'in_progress')
+  assert.equal(issue.assignee, 'coder')
+  assert.equal(issue.stage, 'dev')
+  assert.equal(api.roleOf(lead), 'coder')
+  assert.equal(created.length, 1, 'no steward session was opened')
+  assert.equal(agents.size, 1)
+  const assigned = ofType(api, 'issue.assigned').filter(event => event.payload.assignee === 'coder')
+  assert.equal(assigned.length, 1)
+  assert.equal(assigned[0].payload.by, 'workbench')
+  assert.equal(assigned[0].payload.bySessionId, 'workbench')
+  const first = textsOf(agents.get(lead))[0]
+  assert.match(first, /You code\./)
+  assert.match(first, /当前阶段 1\/2：技术开发（dev）/)
+  assert.match(first, /\[dev\.1\] suite passes/)
+})
+
+test('the first stage bot wins over an explicit assignee', async () => {
+  const created = []
+  writeStages([{ id: 'dev', label: '技术开发', bot: 'coder' }])
+  const plugin = await boot({ createHook: options => created.push(options), config: { agentLoadDefault: 2 } })
+  plugin.api.saveRole({ id: 'coder', name: 'coder' })
+  const issue = await plugin.api.createIssue({ title: 'first stage wins', body: 'x', assignee: 'steward' })
+  await plugin.api.pumpNow()
+  const after = plugin.api.getIssue(issue.id)
+  assert.equal(after.assignee, 'coder')
+  assert.equal(after.state, 'in_progress')
+  assert.equal(after.stage, 'dev')
+  assert.equal(created.length, 1)
+  assert.equal(ofType(plugin.api, 'issue.assigned').filter(event => event.payload.by === 'workbench').length, 1)
+})
+
+test('an assignee that is already the first stage bot is left alone', async () => {
+  const same = []
+  writeStages([{ id: 'dev', label: '技术开发', bot: 'coder' }])
+  const plugin = await boot({ createHook: options => same.push(options), config: { agentLoadDefault: 2 } })
+  plugin.api.saveRole({ id: 'coder', name: 'coder' })
+  const issue = await plugin.api.createIssue({ title: 'already coder', body: 'x', assignee: 'coder' })
+  await plugin.api.pumpNow()
+  const after = plugin.api.getIssue(issue.id)
+  assert.equal(after.assignee, 'coder')
+  assert.equal(after.state, 'in_progress')
+  assert.equal(after.stage, 'dev')
+  assert.equal(same.length, 1)
+  assert.equal(ofType(plugin.api, 'issue.assigned').filter(event => event.payload.by === 'workbench').length, 0)
+})
+
+test('a missing first-stage bot blocks the requirement instead of opening a session', async () => {
+  const { api, agents, issueId, created } = await started({ stages: [{ id: 'dev', label: '技术开发', bot: 'ghost' }] })
+  const issue = api.getIssue(issueId)
+  assert.equal(issue.state, 'blocked')
+  assert.equal(issue.blockedNeeds, 'human')
+  assert.equal(issue.resumeState, 'ready')
+  assert.match(issue.blockedReason, /第一阶段「技术开发」（dev）指定的机器人「ghost」不存在，需人工处理/)
+  assert.equal(created.length, 0)
+  assert.equal(agents.size, 0)
+  assert.match(api.runtime.status.lastStagesError, /ghost/)
+  const blocked = ofType(api, 'issue.blocked')
+  assert.equal(blocked.length, 1)
+  assert.equal(blocked[0].payload.automated, true)
+  assert.equal(blocked[0].payload.bySessionId, 'workbench')
 })
 
 test('gate reviewer: a fresh reviewer session decides; reject costs a round, accept moves on and wakes the lead with upstream output', async () => {
@@ -285,4 +359,68 @@ test('the relations model of a project with stages reports them with source proj
   assert.equal(model.source, 'project')
   assert.deepEqual(model.stages.map(stage => stage.id), ['review', 'dev'])
   assert.equal(api.flows({}).source, 'builtin', 'no workspace, no project override')
+})
+
+test('the stage file editor reads, validates and saves with a revision', async () => {
+  const plugin = await boot({ config: {} })
+  const root = fixture().root
+  const before = plugin.api.stagesFile(root)
+  assert.equal(before.exists, false)
+  assert.equal(before.file, join('.baton', 'stages.json'))
+  assert.equal(before.revision, 'missing')
+  assert.deepEqual(before.stages, [])
+  assert.equal(before.error, null)
+  const body = `${JSON.stringify({
+    version: 1,
+    stages: [{ id: 'dev', label: '技术开发', bot: 'coder', maxRounds: 3, criteria: [{ text: 'suite passes', command: 'npm test' }] }],
+  }, null, 2)}\n`
+  const saved = await plugin.api.saveStages({ workspace: root, text: body, revision: before.revision })
+  assert.equal(saved.exists, true)
+  assert.equal(saved.error, null)
+  assert.equal(saved.revision.length, 64)
+  assert.deepEqual(saved.stages.map(stage => [stage.id, stage.label, stage.bot, stage.maxRounds]), [['dev', '技术开发', 'coder', 3]])
+  assert.deepEqual(saved.stages[0].criteria, [{ id: 'dev.1', text: 'suite passes', command: 'npm test' }])
+  assert.equal(saved.backup, null)
+  assert.equal(readFileSync(join(root, '.baton', 'stages.json'), 'utf8'), body)
+  const runtimeRead = plugin.api.runtime.stages.stagesFor({ workspacePath: root })
+  assert.equal(runtimeRead[0].id, 'dev', 'the runtime reads the new file immediately (cache cleared)')
+  await assert.rejects(
+    plugin.api.saveStages({ workspace: root, text: '{"version":1,"stages":[]}', revision: before.revision }),
+    /changed since it was read/,
+  )
+  await assert.rejects(
+    plugin.api.saveStages({ workspace: root, text: '{"version":1,"stages":[{"id":"dev","label":"D","maxRound":3}]}', revision: saved.revision }),
+    /invalid stage definitions/,
+  )
+  assert.equal(readFileSync(join(root, '.baton', 'stages.json'), 'utf8'), body, 'an invalid write leaves the file untouched')
+  const cleared = await plugin.api.saveStages({ workspace: root, text: '{"version":1,"stages":[]}\n', revision: saved.revision })
+  assert.deepEqual(cleared.stages, [])
+  assert.equal(cleared.backup !== null, true)
+  assert.equal(plugin.api.runtime.stages.stagesFor({ workspacePath: root }), null)
+})
+
+test('an existing invalid stage file is returned with its text and revision for repair', async () => {
+  const plugin = await boot({ config: {} })
+  const root = fixture().root
+  const broken = '{"version":1,"stages":[{"id":"dev","label":"D","bogus":1}]}'
+  writeFileSync(join(root, '.baton', 'stages.json'), broken)
+  const read = plugin.api.stagesFile(root)
+  assert.equal(read.exists, true)
+  assert.equal(read.text, broken)
+  assert.deepEqual(read.stages, [])
+  assert.match(read.error, /bogus is not a stage field/)
+  assert.equal(read.revision.length, 64)
+  assert.equal(plugin.api.runtime.stages.stagesFor({ workspacePath: root }), null)
+  const fixed = '{"version":1,"stages":[{"id":"dev","label":"开发"}]}\n'
+  const saved = await plugin.api.saveStages({ workspace: root, text: fixed, revision: read.revision })
+  assert.equal(saved.error, null)
+  assert.deepEqual(saved.stages.map(stage => stage.id), ['dev'])
+})
+
+test('flows carries the stage file parse error instead of hiding it', async () => {
+  writeFileSync(join(fixture().root, '.baton', 'stages.json'), '{"version":1,"stages":[{"id":"dev","label":"D","maxRound":3}]}')
+  const plugin = await boot({ config: {} })
+  const model = plugin.api.flows({ workspace: fixture().root })
+  assert.equal(model.source, 'builtin')
+  assert.match(model.stagesError, /maxRound is not a stage field/)
 })

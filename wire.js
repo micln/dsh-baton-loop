@@ -330,6 +330,22 @@ export const WORKBENCH_SPEC = Object.freeze([
     result: RECORD,
   },
   {
+    method: 'stages',
+    description: 'One project\'s stage flow file: raw text, parsed definitions, validation error and revision.',
+    params: [arg('workspace', STRING, 'Workspace id or path.')],
+    result: RECORD,
+  },
+  {
+    method: 'saveStages',
+    description: 'Validate and save one project\'s stage flow file under a revision check.',
+    params: [
+      arg('workspace', STRING, 'Workspace id or path.'),
+      arg('text', STRING, 'Complete .baton/stages.json body.'),
+      arg('revision', STRING, 'Revision returned by stages.'),
+    ],
+    result: RECORD,
+  },
+  {
     method: 'listIssues',
     description: 'Issues for the board, newest first.',
     // The gateway rejects an argument object that lacks a declared field, and

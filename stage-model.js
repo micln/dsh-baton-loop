@@ -148,6 +148,11 @@ export function readProjectStages(workspacePath) {
   return result
 }
 
+/** Drop cached reads; used by the editor after it writes the file. */
+export function clearStagesCache() {
+  cache.clear()
+}
+
 /** Index of a stage id in a definition list, -1 when absent. */
 export function stageIndex(stages, id) {
   return Array.isArray(stages) ? stages.findIndex(stage => stage.id === id) : -1

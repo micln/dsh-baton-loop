@@ -29,6 +29,7 @@
     "tools-stages.js",
     "stages.js",
     "stage-model.js",
+    "stage-store.js",
     "progress.js",
     "commands.js",
     "service.js",
