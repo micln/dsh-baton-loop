@@ -48,6 +48,17 @@ function findComponent(node, name, seen = new Set()) {
   return findComponent(children, name, seen)
 }
 
+/** Collect every element built by a named component, so its DOM props can be asserted. */
+function findAll(node, predicate, out = [], seen = new Set()) {
+  if (node === null || node === undefined || typeof node !== 'object' || seen.has(node)) return out
+  seen.add(node)
+  if (predicate(node)) out.push(node)
+  const children = node.children ?? node.props?.children
+  if (Array.isArray(children)) for (const child of children) findAll(child, predicate, out, seen)
+  else findAll(children, predicate, out, seen)
+  return out
+}
+
 function pageTree(tab, composing) {
   core.panel.set({ tab, composing, issues: [], status: { counts: {} } })
   const tree = core.WorkbenchPage({ t: key => key, remote: {}, shell: undefined })
@@ -73,4 +84,29 @@ test('the compose drawer stays closed until the user opens it', () => {
     const tree = pageTree(tab, false)
     assert.equal(findComponent(tree, 'ComposeCard'), false, `${tab}: no drawer while composing is false`)
   }
+})
+
+test('the compose drawer shows the worktree checkbox only when the host reports the workspace default', () => {
+  const options = [
+    { id: 'w1', title: 'One', path: '/one', worktreeMode: 'per-issue' },
+    { id: 'w2', title: 'Two', path: '/two', worktreeMode: 'off' },
+  ]
+  core.panel.set({
+    tab: 'req', composing: true, issues: [], status: { counts: {} },
+    workspaceOptions: options, newWorkspace: 'w1', newWorktree: undefined,
+  })
+  const render = () => core.ComposeCard({ t: key => key, state: core.panel.get(), remote: {}, panel: core.panel })
+  const checkboxes = () => findAll(render(), node => node.type === 'input' && node.props?.type === 'checkbox')
+  assert.equal(checkboxes().length, 1, 'the drawer carries one worktree checkbox')
+  assert.equal(checkboxes()[0].props.checked, true, 'checked when the workspace default is per-issue')
+
+  core.panel.set({ newWorkspace: 'w2', newWorktree: undefined })
+  assert.equal(checkboxes()[0].props.checked, false, 'unchecked when the workspace default is off')
+  core.panel.set({ newWorkspace: 'w1', newWorktree: false })
+  assert.equal(checkboxes()[0].props.checked, false, 'an explicit toggle wins over the workspace default')
+
+  // An old host has no worktreeMode on workspaceOptions: hide the checkbox and
+  // let the old host's project setting decide, rather than showing a dead choice.
+  core.panel.set({ workspaceOptions: [{ id: 'w1', title: 'One', path: '/one' }], newWorktree: undefined })
+  assert.equal(checkboxes().length, 0)
 })

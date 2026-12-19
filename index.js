@@ -299,6 +299,7 @@ export function apply(ctx, rawConfig, testBackend) {
   const queries = createQueries({
     agentRuntime: host.agentRuntime, teams: host.teams, runtime, refreshProjects, listRegistryWorkspaces, describeWorkspace, roleOf, startStatus,
     stagesForWorkspace: stages.stagesForWorkspace, stagesInfoForWorkspace: stages.stagesInfoForWorkspace,
+    worktreeModeForWorkspace: path => knob({ workspacePath: path }, 'worktreeMode'),
   })
   const settingsApi = createSettingsApi({
     agentRuntime: host.agentRuntime, runtime, config, trace, schedulePump, pumpNow: () => api.pumpNow(),

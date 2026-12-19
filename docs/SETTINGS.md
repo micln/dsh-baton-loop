@@ -20,7 +20,7 @@
 | `reliveLimit` | 全局 + 项目 | 1–50 |
 | `reliveCooldownMs` | 全局 + 项目 | 0–86400000 |
 | `perIssueWakeBudget` | 全局 + 项目 | 1–1000；只拦并只统计自动唤醒；仅本地可信来源（`comment`/`workbench`/`panel`/`tool`/`dispatch`）的人类评论/验收/指派不占额度也不受预算拦截（`skipBudget`，其余闸门仍生效），外部 ingress（`github`/`generic`/未知 source）即使 payload 声称 human 也不豁免；重新指派或解除阻塞清零；agent/`external:*` 唤醒仍受预算限制 |
-| `worktreeMode` | 全局 + 项目 | `off`（默认）/ `per-issue`：每条需求开工时建独立 git worktree，见 [`WORKTREE.md`](WORKTREE.md)；设置页是下拉（选项来自 RPC 的 `options`） |
+| `worktreeMode` | 全局 + 项目 | `off`（默认）/ `per-issue`：新需求开工时建独立 git worktree 的**默认值**，见 [`WORKTREE.md`](WORKTREE.md)；新建需求抽屉的「创建 worktree」复选框（`issue.created.useWorktree`，缺省跟随本设置）可按需求覆盖；设置页是下拉（选项来自 RPC 的 `options`） |
 | `autoReviewer` | 全局 + 项目 | 文本；`''` / `none` = 关（默认），机器人 id = 提交后自动派审，见 [`REVIEW-NOTIFY.md`](REVIEW-NOTIFY.md)；设置页是机器人下拉，第一项「关闭」写 `none` |
 | `mrReviewer` | 全局 + 项目 | 文本；`''` / `none` = 关（默认），机器人 id = 关联 MR 新提交时为新会话派只读代码审查，见 [`MR-LINK.md`](MR-LINK.md)；设置页是机器人下拉，第一项「关闭」写 `none`；与 `autoReviewer` 独立 |
 | `mrWatch` | 全局 + 项目 | enum：`off`（默认）/ `auto` / `gh` / `glab` / `gt`。设置页是下拉（关闭 / 自动（按仓库 remote）/ GitHub（gh）/ GitLab（glab）/ Gitea（gt））：用本机已登录的 `gh` / `glab` / `gt` 自动发现 worktree 需求的 MR 与评论，默认每 60s 轮询，保存设置后立即 kick 扫描；需对应 CLI 已安装并登录；`auto` 读取全部 git remote 选 CLI（未知自建 host 按 gh→glab→gt 探测；多个 remote 指向不同已知 provider 时写 ambiguous 诊断并跳过该 workspace）；评论首扫只建基线、仅新评论 emit（分页每类最多 20×100 条）。详见 [`MR-LINK.md`](MR-LINK.md) §13 |

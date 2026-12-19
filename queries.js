@@ -144,7 +144,9 @@ function eventRow(entry, decision, roleOf) {
  * @param {(workspace: string) => (Array|null)} [deps.stagesForWorkspace] a project's stage definitions (stages.js).
  * @param {(workspace: string) => {stages: (Array|null), error: (string|null)}} [deps.stagesInfoForWorkspace] the same read with its parse error.
  */
-export function createQueries({ agentRuntime, teams, runtime, refreshProjects, listRegistryWorkspaces, describeWorkspace, roleOf, startStatus, stagesForWorkspace, stagesInfoForWorkspace }) {
+export function createQueries({ agentRuntime, teams, runtime, refreshProjects, listRegistryWorkspaces, describeWorkspace, roleOf, startStatus, stagesForWorkspace, stagesInfoForWorkspace, worktreeModeForWorkspace }) {
+  /** Effective worktreeMode for one workspace path; omitted in older test fixtures. */
+  const worktreeModeOf = path => typeof worktreeModeForWorkspace === 'function' ? worktreeModeForWorkspace(path) : undefined
   const methods = {
     listIssues({ state, label, limit, workspace } = {}) {
       refreshProjects()
@@ -182,7 +184,10 @@ export function createQueries({ agentRuntime, teams, runtime, refreshProjects, l
       const issues = (runtime.store?.entries('issues') ?? []).map(([, row]) => row.issue)
       const registered = listRegistryWorkspaces()
       if (registered === undefined) {
-        const items = methods.workspaces()
+        const items = methods.workspaces().map(item => {
+          const worktreeMode = worktreeModeOf(item.path)
+          return worktreeMode === undefined ? item : { ...item, worktreeMode }
+        })
         return { items, total: items.length }
       }
       const counts = new Map()
@@ -190,13 +195,19 @@ export function createQueries({ agentRuntime, teams, runtime, refreshProjects, l
         const key = workspaceIdOf(issue)
         counts.set(key, (counts.get(key) ?? 0) + 1)
       }
-      const items = registered.map(workspace => ({
-        id: workspace.id,
-        title: workspace.title,
-        path: workspace.path,
-        // Legacy issues carry the path but no id: both keys count.
-        count: (counts.get(workspace.id) ?? 0) + (counts.get(workspace.path) ?? 0),
-      }))
+      const items = registered.map(workspace => {
+        const worktreeMode = worktreeModeOf(workspace.path)
+        return {
+          id: workspace.id,
+          title: workspace.title,
+          path: workspace.path,
+          // Legacy issues carry the path but no id: both keys count.
+          count: (counts.get(workspace.id) ?? 0) + (counts.get(workspace.path) ?? 0),
+          // The compose drawer uses this as the checkbox default: the project
+          // layer overrides the global one, exactly like `knob` at start time.
+          ...(worktreeMode === undefined ? {} : { worktreeMode }),
+        }
+      })
       const ownedIds = new Set(registered.map(workspace => workspace.id))
       const ownedPaths = new Set(registered.map(workspace => workspace.path))
       const extras = new Map()
@@ -206,7 +217,14 @@ export function createQueries({ agentRuntime, teams, runtime, refreshProjects, l
         if (ownedIds.has(issue.workspaceId)) continue
         const current = extras.get(path)
         if (current === undefined) {
-          extras.set(path, { id: issue.workspaceId ?? null, title: issue.workspaceTitle ?? basename(path), path, count: 1 })
+          const worktreeMode = worktreeModeOf(path)
+          extras.set(path, {
+            id: issue.workspaceId ?? null,
+            title: issue.workspaceTitle ?? basename(path),
+            path,
+            count: 1,
+            ...(worktreeMode === undefined ? {} : { worktreeMode }),
+          })
         } else current.count += 1
       }
       items.push(...[...extras.values()].sort((left, right) => right.count - left.count))

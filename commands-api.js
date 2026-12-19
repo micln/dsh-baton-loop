@@ -60,7 +60,7 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
       return runtime.store.get('issues', issueId)?.issue
     },
     /** Create a requirement from the panel (a human, not an agent, is the author). */
-    async createIssue({ title, body, labels, workspace, assignee, autoAssign, criteria }) {
+    async createIssue({ title, body, labels, workspace, assignee, autoAssign, criteria, useWorktree }) {
       if (typeof title !== 'string' || title.trim() === '') throw new Error('title is required')
       // An explicitly chosen agent skips the auto-assignment pass: validate it
       // before anything is written so a typo cannot leave a half-created issue.
@@ -92,6 +92,9 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
           // An empty list is not written: old readers and old snapshots then
           // behave exactly as before (no criteria, no acceptance gate).
           ...(parsedCriteria.length > 0 ? { criteria: parsedCriteria } : {}),
+          // Per-requirement worktree choice; omitted means "follow the project
+          // worktreeMode setting", so records without it keep their old meaning.
+          ...(typeof useWorktree === 'boolean' ? { useWorktree } : {}),
           cwd,
           ...(selected === undefined
             ? describeWorkspace(cwd)

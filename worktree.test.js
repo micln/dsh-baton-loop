@@ -180,7 +180,7 @@ test('the porcelain list keeps detached entries without a branch', () => {
 function wiring(t, { mode = 'off', routes = {}, issue, tracked = [] } = {}) {
   const root = workspace(t)
   const runtime = { status: {} }
-  const { exec, calls } = fakeExec(routes)
+  const { exec, calls } = fakeExec(typeof routes === 'function' ? routes(root) : routes)
   const record = issue?.(root)
   const worktrees = createWorktrees({
     runtime, config: { worktreeTimeoutMs: 50 }, knob: (_issue, key) => (key === 'worktreeMode' ? mode : undefined),
@@ -193,6 +193,20 @@ test('mode off never calls git', async t => {
   const { root, calls, worktrees } = wiring(t)
   assert.equal(await worktrees.prepare({ id: 'issue-1', workspacePath: root }), undefined)
   assert.equal(calls.length, 0)
+})
+
+test('an explicit useWorktree true creates a worktree even when the setting is off', async t => {
+  const { root, runtime, worktrees } = wiring(t, { mode: 'off', routes: root => repoRoutes(root) })
+  const worktree = await worktrees.prepare({ id: 'issue-1', workspacePath: root, useWorktree: true })
+  assert.deepEqual(worktree, { path: '.baton/worktrees/issue-1', branch: 'baton/issue-1', base: SHA })
+  assert.equal(runtime.status.lastWorktree.status, 'created')
+})
+
+test('an explicit useWorktree false stays on the current branch even under per-issue mode', async t => {
+  const { root, runtime, calls, worktrees } = wiring(t, { mode: 'per-issue', routes: root => repoRoutes(root) })
+  assert.equal(await worktrees.prepare({ id: 'issue-1', workspacePath: root, useWorktree: false }), undefined)
+  assert.equal(calls.length, 0)
+  assert.equal(runtime.status.lastWorktree, undefined)
 })
 
 test('per-issue on a non-git workspace records a diagnostic and starts without a worktree', async t => {

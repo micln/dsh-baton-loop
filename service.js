@@ -202,11 +202,17 @@ export async function loadWorkbenchService(api) {
       return { issue: issueView(issue) }
     }
 
-    /** Create a requirement from the panel, optionally starting a chosen agent and carrying criteria. */
-    async createIssue(title, body, workspace, assignee, autoAssign, criteria) {
+    /** Create a requirement from the panel, optionally starting a chosen agent, carrying criteria and choosing a worktree. */
+    async createIssue(title, body, workspace, assignee, autoAssign, criteria, useWorktree) {
       if (typeof title !== 'string' || title.trim() === '') throw new Error('title is required')
       const parsed = parseCriteriaJson(criteria)
-      return { issue: await api.createIssue({ title, body, workspace, assignee, autoAssign, ...(parsed === undefined ? {} : { criteria: parsed }) }) }
+      return {
+        issue: await api.createIssue({
+          title, body, workspace, assignee, autoAssign,
+          ...(parsed === undefined ? {} : { criteria: parsed }),
+          ...(typeof useWorktree === 'boolean' ? { useWorktree } : {}),
+        }),
+      }
     }
 
     /** Team board of one lead session. */

@@ -117,6 +117,10 @@ export function buildTools(api) {
             required: ['text'],
           },
         },
+        worktree: {
+          type: 'boolean',
+          description: 'Create a dedicated git worktree and branch for this requirement. false works directly on the current branch; omit to follow the project worktreeMode setting.',
+        },
       },
       required: ['title'],
     },
@@ -146,6 +150,7 @@ export function buildTools(api) {
           bySessionId: actor.bySessionId,
           cwd: actor.cwd,
           ...(args.criteria === undefined ? {} : { criteria: parseCriteria(args.criteria) }),
+          ...(typeof args.worktree === 'boolean' ? { useWorktree: args.worktree } : {}),
           ...(typeof args.workspace === 'string' && args.workspace !== ''
             ? api.describeWorkspaceById(args.workspace)
             : api.describeWorkspace(actor.cwd)),

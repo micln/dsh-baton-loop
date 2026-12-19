@@ -3,6 +3,14 @@
 从 `AGENTS.md` 拆出（2026-11-22，AGENTS.md 已顶到宿主 65536 字节注入预算）。内容与拆分前逐字一致；
 结论的时效性以小节标题里的日期为准，最新一条在最上面。**未验证项不要当成已完成。**
 
+**最新一条（优先看）：新建需求可选 worktree（2026-12-19，分支 `feat/issue-worktree-toggle`）**
+
+| 项目 | 结果 |
+|---|---|
+| 单测 | 全量 `npm test` **941 tests / 933 pass / 8 skipped / 0 fail**（基线 931/923/8，新增 10 个测试）；`worktree.test.js` +2（`useWorktree:true` 在 mode off 下建、`false` 在 per-issue 下零 git 调用）；`plugin-worktree.test.js` +3（真实 git：工具 `worktree:true` 在设置 off 下建；工具 `worktree:false` 在 per-issue 下不建且留在当前分支；`api.createIssue` 双向选择 + `workspaceOptions` 带 `worktreeMode: 'per-issue'`）；`issue.test.js` +1（`useWorktree` 折叠/缺省不出现键）；`wire-criteria.test.js` 参数表 7 项；`wire-refresh-compose.test.js` +3（helper、7 参传值、旧宿主 stub `arguments-invalid ... useWorktree` 默认值降级 6 参 / 显式偏离 `composeHeldNeedsRestart` 保持抽屉）；`compose-drawer.test.js` +1（复选框显隐/默认勾选/显式切换/旧宿主隐藏）；`wire-panel-state.test.js` 草稿 `worktree` 往返；`size-limit.test.js` 通过（`client.js` 7328，LEGACY 同步）；`npm pack --dry-run` 66 files（无新增运行时文件） |
+| 行为 | ① `ComposeCard` 工作区下拉后新增「创建 worktree」复选框；默认取所选工作区有效 `worktreeMode`（`workspaceOptions` 每项带 `worktreeMode`，`queries.js` 注入 `worktreeModeForWorkspace(path)` → `knob`）；切换工作区清掉显式勾选、跟随新默认；显式布尔值存 `state.newWorktree` 和草稿 `COMPOSE_KEY.worktree`；旧宿主无 `worktreeMode` 时不显示复选框、继续 6 参调用。② `issue.created.useWorktree`（boolean）折叠到 issue；`worktree.prepare()` 优先用它，`false` 零 git 调用并留在当前分支，`true` 即使项目设置 off 也建；缺省回退 `knob(issue,'worktreeMode')`。③ `createIssue` RPC 第 7 参 `useWorktree`（wire/client 双写）；旧宿主仅当选择等于工作区默认时退回 6 参，显式偏离则 hold。④ `baton_issue_create` 加可选布尔 `worktree`（MCP 共用），`baton_issue_get` 回显 `useWorktree` |
+| 未验证 | 真实宿主浏览器手动勾选复选框并创建（只有 stub React 树 + 离线 RPC 测试）；旧宿主降级仅 stub 模拟 gateway 拒绝，未在真实旧 host 半跑；`node scripts/host-smoke.mjs` 未跑（当前宿主基线 `/plugins/events` 404）。详见 [`docs/HANDOFF-2026-12-19-issue-worktree-toggle.md`](HANDOFF-2026-12-19-issue-worktree-toggle.md) |
+
 **最新一条（优先看）：项目级机器人、禁用与研发小队预设（2026-12-19，分支 `feat/project-bots`）**
 
 | 项目 | 结果 |

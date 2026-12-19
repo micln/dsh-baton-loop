@@ -59,6 +59,13 @@ test('auto-assignment is on unless the created event opts out', () => {
   assert.equal(emptyIssue('issue-x', { title: 't', ts: 1 }).autoAssign, true)
 })
 
+test('an explicit per-requirement worktree choice folds, and stays absent without one', () => {
+  assert.equal(foldIssue(undefined, created({ useWorktree: true })).useWorktree, true)
+  assert.equal(foldIssue(undefined, created({ useWorktree: false })).useWorktree, false)
+  assert.equal(Object.hasOwn(foldIssue(undefined, created()), 'useWorktree'), false)
+  assert.equal(Object.hasOwn(emptyIssue('issue-x', { title: 't', ts: 1 }), 'useWorktree'), false)
+})
+
 test('comments append in order and carry their event sequence', () => {
   let issue = foldIssue(undefined, created())
   issue = foldIssue(issue, event('issue.commented', { issueId: 'issue-1', comment: { id: 'c1', actor: 'human', body: 'first' } }))

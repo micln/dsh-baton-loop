@@ -248,6 +248,7 @@ window.__ModuleLoader__.load({
           arg('assignee', STRING, 'Bot to start on immediately; empty leaves the choice to automatic assignment.'),
           arg('autoAssign', BOOLEAN, 'Only when no bot is chosen: true lets automatic assignment claim it, false keeps it in the pool.'),
           arg('criteria', STRING, '验收标准 JSON 数组（[{text, command?}]）；空串表示没有。'),
+          arg('useWorktree', BOOLEAN, 'Create a dedicated git worktree and branch for this requirement; false works directly on the current branch. Absent follows the project worktreeMode setting.'),
         ],
         result: {
           type: 'object',
@@ -1046,6 +1047,34 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The selected workspace's effective worktreeMode as reported by the
+     * host's workspaceOptions. `undefined` means an old host without the field
+     * (or no selected workspace): the checkbox stays hidden and the host's
+     * project setting decides, exactly as before this option existed.
+     */
+    function composeWorktreeDefault(state) {
+      const options = Array.isArray(state?.workspaceOptions) ? state.workspaceOptions : []
+      const key = textOf(state?.newWorkspace)
+      const picked = options.find(item => projectKey(item) === key)
+      const mode = typeof picked?.worktreeMode === 'string' ? picked.worktreeMode : undefined
+      if (mode === undefined) return undefined
+      return mode === 'per-issue'
+    }
+
+    /** The checkbox value: an explicit toggle wins, otherwise follow the workspace default. */
+    function composeWorktreeChoice(state) {
+      const fallback = composeWorktreeDefault(state)
+      if (fallback === undefined) return undefined
+      return typeof state?.newWorktree === 'boolean' ? state.newWorktree : fallback
+    }
+
+    /** A host that has not reloaded `wire.js` rejects the seventh `useWorktree` argument. */
+    function staleWorktreeSignature(error) {
+      const text = messageOf(error)
+      return text.includes('arguments-invalid') && text.includes('useWorktree')
+    }
+
+    /**
      * `wire.js` is host half, so a client hot swap lands at once while the host
      * keeps the signature it started with: the panel can be newer than the
      * descriptor it calls, and the gateway refuses the extra field instead of
@@ -1176,6 +1205,9 @@ window.__ModuleLoader__.load({
           assignee: textOf(parsed.assignee),
           // A draft stored before criteria existed simply has none.
           criteria: textOf(parsed.criteria),
+          // Only an explicit boolean is a choice; absent (old draft) follows the
+          // workspace default and keeps the historical object shape.
+          ...(typeof parsed.worktree === 'boolean' ? { worktree: parsed.worktree } : {}),
         }
       } catch {
         return empty
@@ -1200,7 +1232,10 @@ window.__ModuleLoader__.load({
         const criteria = textOf(state?.newCriteria)
         const composing = state?.composing === true
         if (!composing && title === '' && body === '' && criteria === '') return
-        storage.setItem(COMPOSE_KEY, JSON.stringify({ composing, title, body, workspace, assignee, criteria }))
+        storage.setItem(COMPOSE_KEY, JSON.stringify({
+          composing, title, body, workspace, assignee, criteria,
+          ...(typeof state?.newWorktree === 'boolean' ? { worktree: state.newWorktree } : {}),
+        }))
       } catch {}
     }
 
@@ -1638,13 +1673,14 @@ window.__ModuleLoader__.load({
         textOf(next?.newWorkspace),
         textOf(next?.newAssignee),
         textOf(next?.newCriteria),
+        next?.newWorktree ?? null,
         typeof next?.issueId === 'string' && next.issueId !== '' ? next.issueId : null,
         tabOf(next?.tab),
         next?.roleDraft ?? null,
       ])
     }
     function persistDraftState(next, storage = panelStorage(), previous = {}) {
-      const compose = value => JSON.stringify([value?.composing, value?.newTitle, value?.newBody, value?.newWorkspace, value?.newAssignee, value?.newCriteria])
+      const compose = value => JSON.stringify([value?.composing, value?.newTitle, value?.newBody, value?.newWorkspace, value?.newAssignee, value?.newCriteria, value?.newWorktree ?? null])
       const selection = value => JSON.stringify([value?.issueId, value?.tab])
       if (compose(next) !== compose(previous)) persistCompose(storage, next)
       if (selection(next) !== selection(previous)) persistSelection(storage, next)
@@ -1735,6 +1771,7 @@ window.__ModuleLoader__.load({
       newWorkspace: restoreCompose.workspace,
       newAssignee: restoreCompose.assignee,
       newCriteria: restoreCompose.criteria,
+      newWorktree: restoreCompose.worktree,
       listWidth: readListWidth(),
       recentProjects: readRecentProjects(panelStorage()),
       project: readProject(panelStorage()),
@@ -3221,6 +3258,9 @@ window.__ModuleLoader__.load({
       // so a five-argument host can still be retried without losing anything.
       const criteria = parseCriteriaText(state.newCriteria)
       const criteriaJson = criteria.length === 0 ? '' : JSON.stringify(criteria)
+      // undefined = old host (no worktreeMode on workspaceOptions): keep the old
+      // six-argument call. A real choice travels as the seventh argument.
+      const worktree = composeWorktreeChoice(state)
       if (title === '' || (needsWorkspace && state.newWorkspace === '')) return
       const selection = panel.get().issueId
       const project = panel.get().project
@@ -3228,30 +3268,51 @@ window.__ModuleLoader__.load({
       const selectionRevision = panel.selectionRevision()
       panel.set({ busy: true, error: undefined })
       try {
-        let created
-        try {
-          created = await callRpc(remote.createIssue(title, state.newBody, state.newWorkspace ?? '', assignee, autoAssign, criteriaJson))
-        } catch (error) {
-          // A host that has not reloaded `wire.js` yet declares fewer arguments.
-          // "Automatic assignment" and a named role mean exactly the same thing
-          // there, so they degrade; "no agent" has no four-argument spelling, and
-          // quietly turning it into automatic assignment would ignore what the
-          // human picked. Criteria have no old spelling at all: dropping them
-          // would file a requirement nobody can verify, so hold instead.
-          const stale = staleCreateSignature(error) || staleCriteriaSignature(error)
-          if (!stale) throw error
-          // A host that started before `autoAssign` also cannot express "no bot";
-          // one from before `criteria` still can, so only the former holds.
-          const lacksAutoAssign = messageOf(error).includes('autoAssign')
-          if (criteriaJson !== '' || (lacksAutoAssign && !autoAssign)) {
-            panel.set({ busy: false, error: t('composeHeldNeedsRestart') })
-            return
+        // A host that has not reloaded `wire.js` yet declares fewer arguments.
+        // "Automatic assignment" and a named role mean exactly the same thing
+        // there, so they degrade; "no agent" has no four-argument spelling, and
+        // quietly turning it into automatic assignment would ignore what the
+        // human picked. Criteria have no old spelling at all: dropping them
+        // would file a requirement nobody can verify, so hold instead.
+        const legacy = async () => {
+          try {
+            return { created: await callRpc(remote.createIssue(title, state.newBody, state.newWorkspace ?? '', assignee, autoAssign, criteriaJson)) }
+          } catch (error) {
+            const stale = staleCreateSignature(error) || staleCriteriaSignature(error)
+            if (!stale) throw error
+            // A host that started before `autoAssign` also cannot express "no bot";
+            // one from before `criteria` still can, so only the former holds.
+            const lacksAutoAssign = messageOf(error).includes('autoAssign')
+            if (criteriaJson !== '' || (lacksAutoAssign && !autoAssign)) {
+              panel.set({ busy: false, error: t('composeHeldNeedsRestart') })
+              return { held: true }
+            }
+            // Retry with the signature this host actually has: four arguments
+            // without `autoAssign`, five with it.
+            const args = lacksAutoAssign ? [assignee] : [assignee, autoAssign]
+            return { created: await callRpc(remote.createIssue(title, state.newBody, state.newWorkspace ?? '', ...args)) }
           }
-          // Retry with the signature this host actually has: four arguments
-          // without `autoAssign`, five with it.
-          const legacy = lacksAutoAssign ? [assignee] : [assignee, autoAssign]
-          created = await callRpc(remote.createIssue(title, state.newBody, state.newWorkspace ?? '', ...legacy))
         }
+        let outcome
+        if (worktree === undefined) outcome = await legacy()
+        else {
+          try {
+            outcome = { created: await callRpc(remote.createIssue(title, state.newBody, state.newWorkspace ?? '', assignee, autoAssign, criteriaJson, worktree)) }
+          } catch (error) {
+            // A host that has not reloaded wire.js has no seventh argument. Only
+            // retry when the checkbox still sits on the workspace default the old
+            // host applies anyway; a deliberate deviation has no old spelling and
+            // must hold rather than silently create on the wrong branch.
+            if (!staleWorktreeSignature(error)) throw error
+            if (worktree !== composeWorktreeDefault(state)) {
+              panel.set({ busy: false, error: t('composeHeldNeedsRestart') })
+              return
+            }
+            outcome = await legacy()
+          }
+        }
+        if (outcome.held === true) return
+        const created = outcome.created
         persistCompose(panelStorage(), undefined, true)
         panel.set({
           composing: false,
@@ -3259,6 +3320,7 @@ window.__ModuleLoader__.load({
           newBody: '',
           newAssignee: '',
           newCriteria: '',
+          newWorktree: undefined,
           busy: false,
           notice: assignee === ''
             ? (autoAssign ? t('createdNotice') : t('createdHeld'))
@@ -3282,9 +3344,13 @@ window.__ModuleLoader__.load({
       // With no workspace to name, the host falls back to its configured cwd, so
       // an empty picker must not block the human from filing the requirement.
       const needsWorkspace = options.length > 0
+      // Hidden on an old host (no worktreeMode reported): the server's project
+      // setting then decides, exactly as before this option existed.
+      const worktreeDefault = composeWorktreeDefault(state)
+      const worktree = composeWorktreeChoice(state)
       const close = () => {
         persistCompose(panelStorage(), panel.get(), true)
-        panel.set({ composing: false, newTitle: '', newBody: '', newAssignee: '', newCriteria: '' })
+        panel.set({ composing: false, newTitle: '', newBody: '', newAssignee: '', newCriteria: '', newWorktree: undefined })
       }
       // The drawer is dismissed like every other overlay in the shell: Escape or
       // a click on the backdrop. It never pushes the two columns around.
@@ -3353,12 +3419,25 @@ window.__ModuleLoader__.load({
             ? h('span', { className: 'wb-hint' }, t('composeNoWorkspace'))
             : h('select', {
               value: state.newWorkspace ?? '',
-              onChange: event => panel.set({ newWorkspace: event.target.value }),
+              // The checkbox default belongs to the selected workspace: switching
+              // projects drops an explicit toggle so the new default applies.
+              onChange: event => panel.set({ newWorkspace: event.target.value, newWorktree: undefined }),
             },
             options.map(project => h('option', {
               key: projectKey(project),
               value: projectKey(project),
             }, projectTitle(t, project))))),
+        worktreeDefault === undefined
+          ? null
+          : h('div', { className: 'wb-field' },
+            h('label', { className: 'wb-check' },
+              h('input', {
+                type: 'checkbox',
+                checked: worktree === true,
+                onChange: event => panel.set({ newWorktree: event.target.checked }),
+              }),
+              h('span', null, t('composeFieldWorktree'))),
+            h('span', { className: 'wb-hint' }, t('composeWorktreeHint'))),
         h('label', { className: 'wb-field' },
           h('span', null, t('composeFieldAgent')),
           h('select', {
@@ -5611,6 +5690,8 @@ window.__ModuleLoader__.load({
               // cannot silently apply to the next requirement.
               newAssignee: '',
               newCriteria: '',
+              // Follow the selected workspace's worktreeMode default.
+              newWorktree: undefined,
               // Start from the project the board is filtered to, otherwise the
               // first registered workspace, so the usual case needs no extra click.
               newWorkspace: (state.project ?? '') !== ''
@@ -6882,9 +6963,12 @@ window.__ModuleLoader__.load({
       /** Compose picker: the "no agent" sentinel and the call it maps to. */
       NO_ASSIGNEE,
       composeAssignment,
+      composeWorktreeDefault,
+      composeWorktreeChoice,
       staleCreateSignature,
       staleUpdateSignature,
       staleCriteriaSignature,
+      staleWorktreeSignature,
       staleOverrideSignature,
       /** Acceptance criteria: panel text both ways plus per-criterion state. */
       criteriaText,

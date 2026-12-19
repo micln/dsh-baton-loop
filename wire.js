@@ -240,6 +240,7 @@ export const WORKBENCH_SPEC = Object.freeze([
       arg('assignee', STRING, 'Bot to start on immediately; empty leaves the choice to automatic assignment.'),
       arg('autoAssign', BOOLEAN, 'Only when no bot is chosen: true lets automatic assignment claim it, false keeps it in the pool.'),
       arg('criteria', STRING, '验收标准 JSON 数组（[{text, command?}]）；空串表示没有。'),
+      arg('useWorktree', BOOLEAN, 'Create a dedicated git worktree and branch for this requirement; false works directly on the current branch. Absent follows the project worktreeMode setting.'),
     ],
     result: {
       type: 'object',

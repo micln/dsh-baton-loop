@@ -320,7 +320,7 @@ function foldIssueBase(issue, event) {
   const { type, payload } = event
   const ts = event.ts
   if (type === 'issue.created') {
-    return {
+    const created = {
       ...emptyIssue(payload.issueId, {
         title: payload.title,
         body: payload.body,
@@ -338,6 +338,12 @@ function foldIssueBase(issue, event) {
       createdAt: ts,
       updatedAt: ts,
     }
+    // Explicit per-requirement choice recorded at creation: true creates a
+    // worktree at start, false works on the current branch. Absent keeps the
+    // historical behaviour (the project worktreeMode setting decides).
+    return typeof payload.useWorktree === 'boolean'
+      ? { ...created, useWorktree: payload.useWorktree }
+      : created
   }
   if (issue === undefined) return issue
 

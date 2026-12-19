@@ -110,6 +110,7 @@ export function issueGetTool(api) {
           workspaceId: issue.workspaceId ?? null,
           workspaceTitle: issue.workspaceTitle ?? null,
           workspacePath: issue.workspacePath ?? null,
+          useWorktree: typeof issue.useWorktree === 'boolean' ? issue.useWorktree : null,
           worktree: issue.worktree == null ? null : { ...issue.worktree },
           criteria: issue.criteria ?? [],
           evidence: issue.evidence ?? [],
