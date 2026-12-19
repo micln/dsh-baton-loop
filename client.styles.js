@@ -354,6 +354,13 @@ details.wb-loop>summary.wb-section-title{font-size:var(--wb-meta);line-height:va
 .wb-btn[data-tone=muted]{background:transparent;color:${MUTED}}
 .wb-btn[data-tone=muted]:hover{color:${TEXT};background:${HOVER}}
 .wb-btn:disabled{opacity:.5;cursor:default}
+/* Session-header jump chip. It sits in the conversation header, outside
+   .wb-panel, so it carries its own metrics; the seat clips on overflow, which is
+   why the trigger is one compact chip (arrow + requirement code) and not a label. */
+.wb-jump{display:inline-flex;align-items:center;gap:4px;min-height:28px;padding:3px 4px;border:0;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:${MUTED};font:inherit;font-size:12px;line-height:18px;font-variant-numeric:tabular-nums;cursor:pointer;white-space:nowrap}
+.wb-jump:hover{background:${HOVER};color:${TEXT}}
+.wb-jump:focus-visible{outline:2px solid ${ACCENT};outline-offset:1px}
+.wb-jump svg{flex:none;display:block}
 .wb-hint{font-size:var(--wb-meta);color:${MUTED};line-height:var(--wb-meta-lh);margin:0}
 .wb-composer{display:flex;flex-direction:row;align-items:flex-end;gap:8px;border:1px solid ${BORDER};border-radius:10px;background:${SURFACE};padding:8px 10px}
 .wb-composer textarea{flex:1 1 auto;width:auto;min-width:0;box-sizing:border-box;border:0;background:transparent;color:${TEXT};font-family:var(--dsw-font-family);font-size:var(--dsh-content-font-size,14px);line-height:calc(24px + var(--dsh-content-font-delta,0px));resize:none;outline:none;min-height:calc(24px + var(--dsh-content-font-delta,0px) + 4px);max-height:160px;padding:2px}
