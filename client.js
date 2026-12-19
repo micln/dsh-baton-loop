@@ -698,6 +698,11 @@ window.__ModuleLoader__.load({
       return { id: newRoleId(roles), name: '', avatar: '', prompt: '', ...roleDraftPolicy(null, tools), model: '', load: '' }
     }
 
+    /** The editor draft for an existing roster entry (also used to auto-select one). */
+    function roleDraftOf(role, tools) {
+      return { id: role.id, name: role.name, avatar: role.avatar ?? '', prompt: role.prompt, ...roleDraftPolicy(role, tools), model: role.model ?? '', load: role.load ?? '' }
+    }
+
     /** Names ticked for a bot's MCP/skills selection given the current catalog. */
     function selectedAccess(value, catalog) {
       return !Array.isArray(value) ? [...catalog] : catalog.filter(name => value.includes(name))
@@ -2875,6 +2880,16 @@ window.__ModuleLoader__.load({
           roles = await botRpc(remote, 'bots', 'roles')
         }
         if (!isCurrent()) return false
+        // A fresh install used to open the bot editor on an empty "new bot"
+        // draft even though the roster was seeded. Pick the first enabled bot
+        // when nothing is selected and the draft is still untouched; a typed
+        // draft or a saved selection always wins.
+        const draftNow = panel.get().roleDraft
+        const untouchedDraft = draftNow?.originalPolicy?.id === '' && textOf(draftNow.name) === '' && textOf(draftNow.prompt) === '' && draftNow.toolsChanged !== true
+        const roleIdNow = panel.get().roleId
+        const firstRole = untouchedDraft && (roleIdNow === '' || !roles.items.some(role => role.id === roleIdNow))
+          ? roles.items.find(role => role.disabled !== true) ?? roles.items[0]
+          : undefined
         panel.set({
           issues: list.items,
           projects: projects.items,
@@ -2888,6 +2903,7 @@ window.__ModuleLoader__.load({
           ...(!current.catalog && panel.get().roleDraft?.originalPolicy?.id === '' && panel.get().roleDraft.toolsChanged !== true
             ? { roleDraft: { ...panel.get().roleDraft, allow: selectedTools(panel.get().roleDraft.originalPolicy, catalog.tools) } }
             : {}),
+          ...(firstRole === undefined ? {} : { roleId: firstRole.id, roleDraft: roleDraftOf(firstRole, catalog.tools) }),
           catalog: true,
           status,
           dev: status.dev === true,
@@ -5818,15 +5834,7 @@ window.__ModuleLoader__.load({
                     'data-disabled': role.disabled === true,
                     onClick: () => panel.set({
                       roleId: role.id,
-                      roleDraft: {
-                        id: role.id,
-                        name: role.name,
-                        avatar: role.avatar ?? '',
-                        prompt: role.prompt,
-                        ...roleDraftPolicy(role, state.tools ?? []),
-                        model: role.model ?? '',
-                        load: role.load ?? '',
-                      },
+                      roleDraft: roleDraftOf(role, state.tools ?? []),
                       roleError: undefined,
                       notice: undefined,
                     }),

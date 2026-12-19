@@ -577,7 +577,183 @@ details.wb-loop>summary.wb-section-title{font-size:var(--wb-meta);line-height:va
 @media (max-width:760px){.wb-head{padding:4px 14px}.wb-toolbar{padding-left:14px;padding-right:14px}.wb-detail-head,.wb-detail-scroll{padding-left:14px;padding-right:14px}}
 @container (max-width:520px){.wb-detail-project,.wb-detail-sep{display:none}}
 @container (max-width:380px){.wb-role-pills{display:none}}
-@container (max-width:340px){.wb-owner-name{display:none}}`
+@container (max-width:340px){.wb-owner-name{display:none}}/* ===== 2026-12-19 visual refresh ============================================
+   A calm, layered "modern settings" look on top of the host tokens: a pill tab
+   track, softer chip tones, hairline cards with one soft elevation, roomier
+   type rhythm, and stateful focus/hover rings. Everything below overrides the
+   older rules by source order, using the same theme aliases so light and dark
+   follow the shell. Keep the older rule literals the tests pin intact. */
+.wb-panel,.wb-backdrop,.wb-avatar-pop,.wb-avatar-card{--wb-ring:color-mix(in srgb,${ACCENT} 22%,transparent);--wb-accent-soft:color-mix(in srgb,${ACCENT} 8%,${SURFACE});--wb-wash:color-mix(in srgb,${TEXT} 6%,${SURFACE});--wb-line:color-mix(in srgb,${TEXT} 11%,transparent);--wb-line-soft:color-mix(in srgb,${TEXT} 7%,transparent);--wb-shadow:0 1px 2px rgba(16,24,40,.04),0 10px 30px -22px rgba(16,24,40,.32)}
+
+/* Header: brand mark, pill tab track, quiet actions. */
+.wb-head{gap:8px 18px;padding:10px 24px;min-height:56px;box-sizing:border-box;background:${SURFACE}}
+.wb-head h2{display:inline-flex;align-items:center;gap:9px;font-size:16px;line-height:22px;font-weight:600;letter-spacing:-.01em;margin:0;white-space:nowrap}
+.wb-head h2::before{content:'';flex:none;width:26px;height:26px;border-radius:8px;background:linear-gradient(150deg,color-mix(in srgb,${ACCENT} 72%,#8fb4ff),${ACCENT});box-shadow:0 3px 8px -3px color-mix(in srgb,${ACCENT} 55%,transparent);-webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M13 2 3 14h9l-1 8 10-12h-9l1-8z'/%3E%3C/svg%3E") center/14px no-repeat;mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M13 2 3 14h9l-1 8 10-12h-9l1-8z'/%3E%3C/svg%3E") center/14px no-repeat}
+.wb-tabs{gap:2px;padding:3px;border-radius:11px;background:var(--wb-wash)}
+.wb-tab{display:inline-flex;align-items:center;height:30px;padding:0 13px;border:0;border-radius:8px;color:${MUTED};font-size:var(--wb-ui);line-height:20px;font-weight:500;transition:background .15s ease,color .15s ease,box-shadow .15s ease}
+.wb-tab:hover{background:${HOVER};color:${TEXT}}
+.wb-tab[data-on="true"]{border-bottom-color:transparent;background:${SURFACE};color:${TEXT};font-weight:600;box-shadow:0 1px 2px rgba(16,24,40,.10),0 0 0 1px color-mix(in srgb,${BORDER} 58%,transparent)}
+.wb-head-right{gap:8px}
+.wb-head .wb-btn{display:inline-flex;align-items:center;justify-content:center;gap:5px;height:32px;padding:0 12px;border-radius:9px}
+.wb-head .wb-btn:not([data-primary=true]){background:transparent;border-color:transparent;color:${MUTED}}
+.wb-head .wb-btn:not([data-primary=true]):hover{background:${HOVER};color:${TEXT}}
+.wb-stat{padding:5px 10px;border-radius:9px;background:var(--wb-wash);gap:2px;font-size:12px;line-height:18px}
+
+/* Toolbar: one quiet control row. */
+.wb-toolbar{gap:10px;padding:12px 24px;border-bottom:1px solid ${BORDER}}
+.wb-search-wrap{height:34px;padding:0 10px;gap:7px;border:1px solid var(--wb-line);border-radius:10px;background:${SURFACE};transition:border-color .15s ease,box-shadow .15s ease}
+.wb-search-wrap:hover{border-color:color-mix(in srgb,${BORDER} 72%,${MUTED})}
+.wb-search-wrap:focus-within{border-color:${ACCENT};box-shadow:0 0 0 3px var(--wb-ring)}
+.wb-search{padding:0;height:30px;width:208px}
+.wb-seg{padding:3px;border-radius:11px;gap:1px;background:var(--wb-wash)}
+.wb-seg-item{height:28px;padding:0 10px;border-radius:8px;font-weight:500;transition:background .15s ease,color .15s ease,box-shadow .15s ease}
+.wb-seg-item:hover{background:${HOVER};color:${TEXT}}
+.wb-seg-item[data-on=true]{background:${SURFACE};color:${TEXT};font-weight:600;box-shadow:0 1px 2px rgba(16,24,40,.12),0 0 0 1px color-mix(in srgb,${BORDER} 55%,transparent)}
+.wb-seg-count{font-weight:500;opacity:.68}
+.wb-toolbar-end{gap:6px}
+.wb-project-trigger,.wb-recent-item{height:32px;border-radius:9px;border-color:transparent;background:var(--wb-wash)}
+.wb-project-trigger:hover,.wb-project-trigger[aria-expanded=true]{background:${HOVER}}
+.wb-recent-item{height:30px;padding:4px 8px;background:transparent;color:${MUTED}}
+.wb-recent-item:hover{background:${HOVER};color:${TEXT}}
+.wb-viewmenu-btn{width:32px;height:32px;border-radius:9px}
+.wb-project-menu-inner,.wb-viewmenu-pop{border-radius:12px;padding:5px;border-color:${BORDER};box-shadow:0 12px 32px -8px rgba(16,24,40,.25),0 2px 6px rgba(16,24,40,.08)}
+.wb-project-item,.wb-viewmenu-item{border-radius:8px;padding:7px 9px}
+
+/* List + rows: soft cards, one accent edge for the selected row. */
+.wb-body{padding-top:0}
+.wb-list{padding:10px 10px 16px 12px;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,${MUTED} 32%,transparent) transparent}
+.wb-row{padding:11px 12px;border-radius:12px;margin-bottom:2px;transition:background .14s ease,border-color .14s ease,box-shadow .14s ease}
+.wb-row:hover{background:${HOVER}}
+.wb-row[data-active=true]{background:var(--wb-accent-soft);border-color:color-mix(in srgb,${ACCENT} 22%,transparent);box-shadow:inset 3px 0 0 ${ACCENT}}
+.wb-row[data-active=true] .wb-row-title{font-weight:500}
+.wb-row-head{gap:10px}
+.wb-row-meta{gap:7px;margin-top:6px}
+.wb-row-title{letter-spacing:-.005em}
+.wb-role-line{line-height:18px}
+.wb-role-pills{gap:5px}
+.wb-label,.wb-tag{border-color:transparent;background:var(--wb-wash);border-radius:6px}
+.wb-avatar{box-shadow:inset 0 0 0 1px rgba(16,24,40,.06)}
+
+/* Detail: a readable document column with calmer section headings. */
+.wb-detail-head{padding:18px 24px 14px;border-bottom:1px solid ${BORDER}}
+.wb-title{font-size:19px;line-height:27px;font-weight:600;letter-spacing:-.012em;margin:0 0 12px}
+.wb-title-row{gap:10px}
+.wb-detail-meta{gap:6px}
+.wb-more-btn{padding:2px 8px;border-radius:8px}
+.wb-detail-more{margin-top:6px;padding-top:10px;gap:6px}
+.wb-detail-scroll{padding:20px 24px 28px;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,${MUTED} 32%,transparent) transparent}
+.wb-detail-scroll .wb-md{max-width:76ch}
+.wb-detail-foot{padding:12px 24px 16px;background:${SURFACE}}
+.wb-pick{gap:10px;font-size:var(--wb-ui);line-height:20px}
+.wb-pick svg{padding:12px;width:20px;height:20px;border-radius:14px;background:${RAISED};box-sizing:content-box}
+.wb-section-title{margin:20px 0 8px;font-size:12px;line-height:18px;letter-spacing:.02em;color:${MUTED}}
+.wb-issue-body{background:transparent;padding:0;margin:0 0 4px;border-radius:0}
+.wb-issue-body[data-editable=true]{border-radius:10px}
+.wb-issue-body[data-editable=true]:hover{background:${RAISED}}
+.wb-criteria-list{gap:8px;margin-top:8px}
+.wb-criteria-row{gap:10px;padding:10px 12px;border-radius:10px;border-color:var(--wb-line);background:${SURFACE}}
+.wb-criteria-status{font-size:var(--wb-tag);line-height:18px;padding:1px 8px;border-radius:999px;background:var(--wb-wash);font-weight:500}
+.wb-criteria-row[data-status=pass] .wb-criteria-status{color:var(--dsw-alias-state-success-primary,#16a34a)}
+.wb-timeline{gap:10px}
+.wb-comment{padding:12px 14px;border-radius:12px;border-color:var(--wb-line);background:${SURFACE};box-shadow:0 1px 2px rgba(16,24,40,.03)}
+.wb-comment-head{gap:6px;margin-bottom:6px}
+.wb-event{padding:4px 2px}
+.wb-event-icon{width:22px;height:22px;background:var(--wb-wash)}
+.wb-event-group>summary{padding:6px 2px}
+.wb-event-body{gap:6px}
+.wb-composer{border-radius:12px;padding:10px 12px;border-color:var(--wb-line);background:${SURFACE};transition:border-color .15s ease,box-shadow .15s ease}
+.wb-composer:focus-within{border-color:${ACCENT};box-shadow:0 0 0 3px var(--wb-ring)}
+.wb-review{border-radius:12px;padding:10px 12px}
+.wb-callout{border-radius:12px;padding:10px 12px}
+.wb-card{border-radius:14px;padding:14px 16px}
+.wb-empty{padding:28px 22px;text-align:center}
+
+/* Form controls: one 10px-radius rhythm and a real focus ring. */
+.wb-field{gap:6px;margin-bottom:14px}
+.wb-field input,.wb-field select,.wb-field textarea{padding:8px 11px;border-radius:10px;border:1px solid var(--wb-line);background:${SURFACE};line-height:20px;transition:border-color .15s ease,box-shadow .15s ease}
+.wb-field input:focus,.wb-field select:focus,.wb-field textarea:focus{outline:none;border-color:${ACCENT};box-shadow:0 0 0 3px var(--wb-ring)}
+.wb-field select{appearance:auto}
+
+/* Compose drawer: a real surface with a calm scrim and generous fields. */
+.wb-backdrop{background:rgba(15,23,42,.42);backdrop-filter:blur(4px);-webkit-backdrop-filter:blur(4px)}
+.wb-drawer{width:min(560px,94vw);border-left:1px solid ${BORDER};box-shadow:-24px 0 60px -16px rgba(15,23,42,.35);animation:wb-slide .22s cubic-bezier(.2,.8,.2,1)}
+.wb-drawer-head{padding:18px 24px 16px;border-bottom:1px solid ${BORDER}}
+.wb-drawer-head h3{font-size:16px;line-height:24px;letter-spacing:-.01em}
+.wb-drawer-head .wb-btn{width:30px;height:30px;padding:0;border-radius:9px}
+.wb-drawer-body{padding:18px 24px 20px}
+.wb-drawer-body>.wb-hint:first-child{padding:10px 12px;margin:0 0 18px;border:1px solid var(--wb-line-soft);border-radius:10px;background:var(--wb-wash);line-height:18px}
+.wb-drawer .wb-field{margin-bottom:16px}
+.wb-drawer .wb-field>span{font-size:12px;font-weight:500;color:${TEXT};letter-spacing:.01em}
+.wb-drawer .wb-hint{font-size:12px;line-height:18px}
+.wb-drawer-foot{padding:14px 24px 16px;background:${SURFACE}}
+.wb-drawer .wb-check{font-size:var(--wb-ui);line-height:20px;color:${TEXT}}
+
+/* Settings: centered cards, two-column field rhythm, check options as rows. */
+.wb-settings{padding:24px 28px 48px;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,${MUTED} 32%,transparent) transparent}
+.wb-settings>.wb-card{max-width:900px;margin:0 auto 16px;padding:20px 24px;border-radius:16px;background:${SURFACE};border:1px solid var(--wb-line);box-shadow:var(--wb-shadow)}
+.wb-settings>.wb-card>.wb-card-title{font-size:16px;line-height:24px;letter-spacing:-.01em;margin-bottom:6px}
+.wb-settings .wb-hint{font-size:12px;line-height:18px}
+.wb-settings-scope{margin:12px 0 10px}
+.wb-settings .wb-grid{grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px 22px}
+.wb-settings .wb-field{margin-bottom:0;gap:6px}
+.wb-settings .wb-field-name{font-size:var(--wb-ui);font-weight:500;color:${TEXT}}
+.wb-settings .wb-field-help{font-size:12px;line-height:18px}
+.wb-settings .wb-actions{margin-top:20px;padding-top:14px;border-top:1px solid color-mix(in srgb,${BORDER} 55%,transparent)}
+.wb-settings .wb-check{display:flex;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--wb-line-soft);border-radius:10px;background:var(--wb-wash);width:100%;box-sizing:border-box;font-size:var(--wb-ui);line-height:20px;color:${TEXT}}
+.wb-settings .wb-check input{accent-color:${ACCENT}}
+
+/* Bots: bordered white cards, a settings-row for ownership, a switch for disabled. */
+.wb-role .wb-card{padding:20px 22px;border-radius:16px;border-color:var(--wb-line);background:${SURFACE};box-shadow:var(--wb-shadow)}
+.wb-role .wb-card-title{letter-spacing:-.005em}
+.wb-role .wb-card .wb-role-lead{font-size:12px;line-height:18px;margin:0 0 6px}
+.wb-role .wb-role-attrs{padding:12px 14px;border-radius:12px;background:var(--wb-wash);border:1px solid var(--wb-line-soft);margin:0 0 16px}
+.wb-role-attrs .wb-role-disabled input[type=checkbox]{appearance:none;-webkit-appearance:none;flex:none;width:36px;height:21px;padding:0;margin:0;border:0;border-radius:999px;background:color-mix(in srgb,${MUTED} 30%,transparent);position:relative;cursor:pointer;transition:background .16s ease}
+.wb-role-attrs .wb-role-disabled input[type=checkbox]::after{content:'';position:absolute;top:2.5px;left:2.5px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(16,24,40,.25);transition:transform .16s ease}
+.wb-role-attrs .wb-role-disabled input[type=checkbox]:checked{background:${ACCENT}}
+.wb-role-attrs .wb-role-disabled input[type=checkbox]:checked::after{transform:translateX(15px)}
+.wb-role .wb-field input:focus,.wb-role .wb-field select:focus,.wb-role .wb-field textarea:focus{box-shadow:0 0 0 3px var(--wb-ring)}
+.wb-role .wb-checks{padding:10px 10px;border-radius:12px;border-color:var(--wb-line-soft);background:var(--wb-wash)}
+.wb-role .wb-role-toolsearch .wb-search{height:30px}
+.wb-role-listfoot{border-top-color:transparent;background:var(--dsw-alias-bg-base,${SURFACE})}
+.wb-role-listfoot .wb-btn{display:flex;align-items:center;justify-content:center;gap:6px;height:38px;border-radius:10px;border:1px solid ${BORDER};background:${SURFACE};color:${TEXT};font-weight:500;box-shadow:0 1px 2px rgba(16,24,40,.05);transition:background .15s ease,border-color .15s ease}
+.wb-role-listfoot .wb-btn:hover{background:${HOVER};border-color:color-mix(in srgb,${BORDER} 72%,${MUTED})}
+.wb-role-actions{background:color-mix(in srgb,${SURFACE} 94%,transparent);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px)}
+.wb-role-attrs .wb-role-scope-read .wb-hint:last-child{margin:0;font-size:12px;line-height:18px}
+
+/* Events: a rounded ledger with a sticky header. */
+.wb-events-bar{gap:12px;padding:12px 24px 10px}
+.wb-evlist{padding:0 24px 24px;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,${MUTED} 32%,transparent) transparent}
+.wb-evtable{min-width:900px;border:1px solid var(--wb-line);border-radius:14px;overflow:clip;background:${SURFACE}}
+.wb-evt-grid{gap:0 14px;padding:0 14px}
+.wb-evt-head{padding-top:9px;padding-bottom:9px;background:var(--wb-wash)}
+.wb-evsummary{padding-top:9px;padding-bottom:9px}
+.wb-evrow{contain-intrinsic-size:auto 42px;border-bottom-color:color-mix(in srgb,${BORDER} 60%,transparent)}
+.wb-evrow:last-of-type{border-bottom:0}
+.wb-evt-detail{padding:4px 14px 14px 112px}
+.wb-evjson{border-radius:10px;background:var(--wb-wash)}
+.wb-evempty{padding:36px 24px;text-align:center}
+
+/* Relations: lighter diagrams and ledgers, same geometry. */
+.wb-flow-view{padding:4px 24px 28px;scrollbar-width:thin;scrollbar-color:color-mix(in srgb,${MUTED} 32%,transparent) transparent}
+.wb-flow-diagram{padding:14px 8px;border-radius:14px;border-color:var(--wb-line);background:${SURFACE}}
+.wb-flow-table,.wb-flow-defs{border-radius:12px;border-color:var(--wb-line);background:${SURFACE}}
+.wb-flow-row,.wb-flow-def{padding:9px 12px;border-top-color:color-mix(in srgb,${BORDER} 60%,transparent)}
+.wb-flow-counts{font-size:var(--wb-ui);line-height:20px;font-weight:500;color:${MUTED}}
+.wb-flows .wb-events-bar{padding:12px 24px 10px}
+.wb-stages-editor{margin-top:0}
+.wb-stage-card,.wb-stage-flow-card{border-radius:12px;background:var(--wb-wash)}
+
+/* Motion respects the OS preference. */
+.wb-btn,.wb-tab,.wb-seg-item,.wb-row,.wb-field input,.wb-field select,.wb-field textarea,.wb-composer,.wb-search-wrap{transition:background .15s ease,border-color .15s ease,color .15s ease,box-shadow .15s ease}
+@media (prefers-reduced-motion:reduce){.wb-btn,.wb-tab,.wb-seg-item,.wb-row,.wb-field input,.wb-field select,.wb-field textarea,.wb-composer,.wb-search-wrap{transition:none}.wb-drawer{animation:none}}
+@media (max-width:760px){.wb-head{padding:10px 16px}.wb-toolbar{padding:12px 16px}.wb-detail-head,.wb-detail-scroll,.wb-detail-foot{padding-left:16px;padding-right:16px}.wb-settings{padding:18px 14px 36px}.wb-events-bar{padding-left:16px;padding-right:16px}.wb-evlist{padding-left:16px;padding-right:16px}.wb-flow-view{padding-left:16px;padding-right:16px}}
+
+.wb-head{border-bottom-color:var(--wb-line-soft)}
+.wb-toolbar{border-bottom-color:var(--wb-line-soft)}
+.wb-detail-head{border-bottom-color:var(--wb-line-soft)}
+.wb-detail-foot{border-top-color:var(--wb-line-soft)}
+.wb-drawer-head,.wb-drawer-foot{border-color:var(--wb-line-soft)}
+`
     }
 
     /** Stroked 24×24 icon paths for the panel's `Glyph` (no host icon set dependency). */
