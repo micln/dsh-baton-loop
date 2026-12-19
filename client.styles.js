@@ -51,8 +51,15 @@ window.__ModuleLoader__.load({
 .wb-search-wrap:focus-within{border-color:${ACCENT}}
 .wb-search{width:160px;border:0;outline:none;background:transparent;color:${TEXT};font:inherit;font-size:var(--wb-ui);line-height:var(--wb-ui-lh);padding:5px 0;min-width:0}
 .wb-search::placeholder{color:${MUTED}}
-.wb-density{border:1px solid ${BORDER};background:transparent;color:${MUTED};font:inherit;font-size:var(--wb-meta);line-height:var(--wb-meta-lh);padding:5px 9px;border-radius:8px;cursor:pointer;white-space:nowrap}
-.wb-density:hover{background:${HOVER};color:${TEXT}}
+.wb-viewmenu{position:relative;display:inline-flex}
+.wb-viewmenu-btn{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border:0;border-radius:8px;background:transparent;color:${MUTED};cursor:pointer;list-style:none}
+.wb-viewmenu-btn::-webkit-details-marker{display:none}
+.wb-viewmenu-btn:hover,.wb-viewmenu[open] .wb-viewmenu-btn{background:${HOVER};color:${TEXT}}
+.wb-viewmenu-backdrop{position:fixed;inset:0;z-index:59}
+.wb-viewmenu-pop{position:absolute;top:100%;right:0;z-index:60;margin-top:4px;min-width:132px;padding:4px;background:${SURFACE};border:1px solid ${BORDER};border-radius:10px;box-shadow:0 10px 28px rgba(0,0,0,.28);box-sizing:border-box}
+.wb-viewmenu-item{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:6px 8px;border:0;border-radius:7px;background:transparent;color:${TEXT};font:inherit;font-size:var(--wb-ui);line-height:var(--wb-ui-lh);text-align:left;cursor:pointer}
+.wb-viewmenu-item:hover{background:${HOVER}}
+.wb-viewmenu-item[data-on=true]{background:${SELECTED};font-weight:600}
 .wb-quick{display:inline-flex;align-items:center;margin-right:4px}
 .wb-quick-btn{display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;border:1px solid ${BORDER};border-radius:7px;background:${SURFACE};color:${MUTED};cursor:pointer;padding:0}
 .wb-quick-btn:hover{background:${HOVER};color:${TEXT};border-color:${ACCENT}}
@@ -93,14 +100,27 @@ window.__ModuleLoader__.load({
 .wb-row{display:block;box-sizing:border-box;width:100%;text-align:left;padding:10px;border:1px solid transparent;border-radius:10px;background:transparent;color:inherit;font:inherit;cursor:pointer;margin-bottom:2px}
 .wb-row:hover{background:${HOVER};border-color:${BORDER}}
 .wb-row[data-active=true]{background:${SELECTED};border-color:${BORDER};box-shadow:inset 2px 0 0 ${ACCENT}}
+.wb-row-title{min-width:0;font-weight:400;font-size:14px;line-height:20px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .wb-row-head{display:flex;align-items:flex-start;gap:9px;min-width:0}
-.wb-row-main{flex:1 1 auto;min-width:0;display:flex;align-items:baseline;gap:8px}
-.wb-row-title{flex:1 1 auto;min-width:0;font-weight:400;font-size:14px;line-height:20px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
-.wb-row-side{flex:none;display:flex;align-items:center;margin-left:auto;min-height:22px}
+.wb-row-owner{flex:none;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px}
+.wb-row-side{flex:none;display:flex;align-items:center;gap:4px;margin-left:auto;min-height:22px}
 .wb-idchip{flex:none;display:inline-flex;align-items:center;padding:0 6px;border:1px solid ${BORDER};border-radius:6px;background:${RAISED};color:${MUTED};font:inherit;font-size:12px;line-height:18px;font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer}
 .wb-idchip:hover{background:${HOVER};border-color:${ACCENT};color:${TEXT}}
 .wb-idchip[data-copied=true]{border-color:${ACCENT};color:${ACCENT}}
 .wb-idchip:focus-visible{outline:2px solid ${ACCENT};outline-offset:2px}
+/* In the list the id is a quiet, hover-only affordance: the row hover (or
+   keyboard focus inside it) reveals it, and only pointing at the chip itself
+   highlights it as clickable. */
+.wb-row .wb-idchip{border-color:transparent;background:transparent}
+.wb-row .wb-idchip:hover{background:${SURFACE};border-color:${ACCENT};color:${TEXT}}
+.wb-row .wb-idchip[data-copied=true]{background:${SURFACE};border-color:${ACCENT};color:${ACCENT}}
+@media (hover:hover){
+.wb-row .wb-assign-wrap,.wb-row .wb-idchip{transition:opacity .12s ease}
+.wb-row:not(:hover):not(:focus-within) .wb-assign-wrap{opacity:0;pointer-events:none}
+/* Collapse the hidden chip so it never reserves an empty line in the wrapped meta row. */
+.wb-row:not(:hover):not(:focus-within) .wb-idchip{width:0;padding:0;border-width:0;overflow:hidden;opacity:0;pointer-events:none}
+.wb-row:not(:hover):not(:focus-within) .wb-idchip[data-copied=true]{width:auto;padding:0 6px;border-width:1px;opacity:1;pointer-events:auto}
+}
 .wb-row-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:5px;font-size:var(--wb-meta);line-height:20px;color:${MUTED};min-width:0}
 .wb-meta-item{display:inline-flex;align-items:center;gap:4px;font-variant-numeric:tabular-nums;color:${MUTED};white-space:nowrap}
 .wb-meta-item svg{opacity:.7}
@@ -116,6 +136,9 @@ window.__ModuleLoader__.load({
 .wb-title-row .wb-title{flex:1 1 auto;min-width:0}
 .wb-title{font-size:18px;line-height:26px;font-weight:600;margin:4px 0 8px;overflow-wrap:anywhere;color:${TEXT}}
 .wb-detail-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:var(--wb-meta);line-height:var(--wb-meta-lh);color:${MUTED};min-width:0}
+.wb-more-btn{flex:none;margin-left:auto;display:inline-flex;align-items:center;gap:3px;padding:1px 6px;border:1px solid transparent;border-radius:7px;background:transparent;color:${MUTED};font:inherit;font-size:var(--wb-meta);line-height:var(--wb-meta-lh);cursor:pointer;white-space:nowrap}
+.wb-more-btn:hover{background:${HOVER};color:${TEXT}}
+.wb-detail-more{flex:1 0 100%;display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;margin-top:2px;padding-top:6px;border-top:1px solid ${BORDER}}
 .wb-detail-scroll-wrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
 .wb-detail-scroll{flex:1;min-height:0;overflow:auto;padding:14px 20px 20px;overscroll-behavior:contain}
 .wb-detail-jump{position:absolute;right:14px;z-index:5;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:1px solid ${BORDER};border-radius:50%;background:${RAISED};color:${MUTED};font:inherit;font-size:12px;line-height:1;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.18)}
@@ -472,6 +495,8 @@ details.wb-loop>summary.wb-section-title{font-size:var(--wb-meta);line-height:va
 .wb-role-list li{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:7px;background:${SURFACE};border:1px solid ${BORDER};font-size:var(--wb-ui);line-height:var(--wb-ui-lh)}
 .wb-role-list-title{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .wb-role-toolbar{display:flex;gap:8px;justify-content:flex-end;margin:6px 0}
+.wb-role-toolsearch{display:flex;width:260px;max-width:100%;box-sizing:border-box;margin:2px 0 8px}
+.wb-role-toolsearch .wb-search{flex:1 1 auto;width:auto;min-width:0}
 .wb-dot{flex:none;width:6px;height:6px;border-radius:50%;background:${MUTED};opacity:.6}
 .wb-dot[data-tone=live]{background:var(--dsw-alias-state-success-primary,#16a34a);opacity:1}
 .wb-checks{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:4px 10px;max-height:260px;overflow:auto;padding:8px;border:1px solid ${BORDER};border-radius:9px;background:${SURFACE}}
@@ -501,8 +526,8 @@ details.wb-loop>summary.wb-section-title{font-size:var(--wb-meta);line-height:va
 .wb-drawer .wb-field{margin-bottom:14px}
 .wb-drawer .wb-hint{color:${MUTED}}
 @keyframes wb-slide{from{transform:translateX(20px);opacity:.5}to{transform:translateX(0);opacity:1}}
-.wb-btn:focus-visible,.wb-seg-item:focus-visible,.wb-tab:focus-visible,.wb-row:focus-visible,.wb-assign-wrap:focus-within{outline:2px solid rgba(88,166,255,.55);outline-offset:1px}
-@media (prefers-reduced-motion:reduce){.wb-drawer{animation:none}}
+.wb-btn:focus-visible,.wb-seg-item:focus-visible,.wb-tab:focus-visible,.wb-row:focus-visible,.wb-assign-wrap:focus-within,.wb-more-btn:focus-visible,.wb-viewmenu-btn:focus-visible,.wb-viewmenu-item:focus-visible{outline:2px solid rgba(88,166,255,.55);outline-offset:1px}
+@media (prefers-reduced-motion:reduce){.wb-drawer{animation:none}.wb-row .wb-assign-wrap,.wb-row .wb-idchip{transition:none}}
 /* Stage pipeline editor + relation-view stage cards. */
 .wb-stages-editor{margin-top:12px}
 .wb-stages-json{width:100%;box-sizing:border-box;font-family:var(--dsw-font-mono,ui-monospace,monospace);font-size:var(--wb-meta);line-height:var(--wb-meta-lh);border:1px solid ${BORDER};border-radius:8px;background:${RAISED};color:inherit;padding:8px 10px;resize:vertical}
@@ -519,6 +544,7 @@ details.wb-loop>summary.wb-section-title{font-size:var(--wb-meta);line-height:va
 .wb-stage-flow-arrow{align-self:center;color:${MUTED}}
 .wb-stage-flow-criteria{margin:4px 0 0;padding-left:18px;font-size:var(--wb-meta);line-height:var(--wb-meta-lh);color:${MUTED}}
 .wb-stage-flow-card .wb-hint{margin:2px 0}
+
 @media (max-width:760px){.wb-head{padding:4px 14px}.wb-toolbar{padding-left:14px;padding-right:14px}.wb-detail-head,.wb-detail-scroll{padding-left:14px;padding-right:14px}}
 @container (max-width:380px){.wb-role-pills{display:none}}
 @container (max-width:340px){.wb-owner-name{display:none}}`
@@ -540,6 +566,7 @@ details.wb-loop>summary.wb-section-title{font-size:var(--wb-meta);line-height:va
       edit: ['M12 20h9', 'M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4Z'],
       arrowUp: ['M12 19V5', 'm5 12 7-7 7 7'],
       arrowDown: ['M12 5v14', 'm19 12-7 7-7-7'],
+      more: ['M5 12h.01', 'M12 12h.01', 'M19 12h.01'],
     })
 
     return { stylesheet, GLYPHS }

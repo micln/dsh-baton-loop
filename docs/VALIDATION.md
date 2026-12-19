@@ -4,6 +4,25 @@
 结论的时效性以小节标题里的日期为准，最新一条在最上面。**未验证项不要当成已完成。**
 
 
+**最新一条（优先看）：面板静默化第二批（2026-12-19，分支 `feat/quiet-task-list`）**
+
+| 项目 | 结果 |
+|---|---|
+| 单测 | `npm test` **770 tests / 763 pass / 7 skipped / 0 fail**（基线 764/757 + 6）；新增 `quiet-panel.test.js`（6 个）：DetailMore 默认隐藏/点击展开、ProgressSection 默认折叠且 blocker/rejection 自动展开、groupActivity 常规折叠/异常常显、ViewMenu 选择/关闭、filterToolNames 与 RoleBody 搜索框过滤 + 无匹配、样式与 `more` glyph；`wire-refresh-compose.test.js` 的旧 groupActivity 断言同步改为新语义 |
+| 发布白名单 | `npm pack --dry-run` **57 files**（未新增发布文件）；`client.js` 5937 行（LEGACY 按最终行数上调到 5937 并注明内容）、`client.styles.js` 491 行、`client.dicts.js` 691 行（新增 more/less/viewOptions/roleToolsSearch/roleToolsNoMatch 双语） |
+| 静态预览（非宿主） | 真实 `client.styles.js` + 手写结构镜像，1512px 截图核对：详情头部收起的常驻项只有状态/负责人/会话 + 右端「更多」；展开后唤醒次数/阶段/worktree/CI 失败/标签/指派/结束需求都在 `.wb-detail-more` 内换行；活动流被拦截决策与评论常显、`details.wb-event-group` 默认关闭；进度默认折叠、有 blocker 的变体带 `open`；`.wb-role-toolsearch` 搜索框显示在工具网格上方；`.wb-viewmenu` 的 `⋯` summary 与展开的「舒适/紧凑」菜单（当前项打勾） |
+| 未验证 | 真实宿主里的面板渲染（静态预览不是宿主；host-smoke 已知 404 未跑通）；暗色主题、触屏、真实 React 下 `details`/backdrop/焦点/键盘（单测与预览用 stub React/静态 HTML）；真实数据量的详情头/活动流；view menu 点击 backdrop 在真实浏览器中的命中（样式声明了 z-index） |
+
+**上一条（优先看）：需求行安静化（2026-12-19，分支 `feat/quiet-task-list`）**
+
+| 项目 | 结果 |
+|---|---|
+| 单测 | `npm test` **764 tests / 757 pass / 7 skipped / 0 fail**；新增 `quiet-row.test.js`（4 个测试）：标题独占第一行、owner 槽在最左、ID 在第二行末尾、未指派控件同槽、隐藏/展开/高亮的 CSS 规则 |
+| 发布白名单 | `npm pack --dry-run` **57 files**（未新增发布文件；`client.js` 5878 行未动 LEGACY，`client.styles.js` 478 行） |
+| 预览核对（静态，非宿主） | 用真实 `client.styles.js` 与 `core.IssueRow` 渲染 420px 舒适 / 280px 紧凑预览：标题宽=行内宽（386 / 246px）；idle 列表行 ID 宽 0、opacity 0、`pointer-events:none`，未指派行指派控件 opacity 0；行悬停 ID opacity 1 且边框/底色透明，chip 悬停出现 ACCENT 边框 + SURFACE 底；窄栏无空行（每行 59px）；Tab 进入隐藏的 SELECT / ID chip 时 `:focus-within` 展开。`impeccable detect --json client.styles.js` 返回 `[]` |
+| 未验证 | 真实宿主里的面板渲染（静态预览不是宿主；`node scripts/host-smoke.mjs` 当前已知失败未跑通）；暗色主题、真实触屏 `(hover:none)` 只按 CSS 断言；280px 紧凑栏下行悬停显示 ID 可能让行高 +28px，待真机确认 |
+| 文档 | `README.md`、`README.zh.md`、`AGENTS.md`、`docs/PANEL-CLIENT.md` 同步 |
+
 **最新一条（优先看）：MCP 端点 `/mcp` + 工具改名 `baton_*`（2026-12-19，分支 `feat/mcp-endpoint`**）
 
 | 项目 | 结果 |
