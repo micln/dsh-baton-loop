@@ -232,7 +232,7 @@ export async function boot(options = {}) {
   for (const path of [config.cwd, ...(options.workspaces ?? []).map(workspace => workspace.path)]) {
     mkdirSync(join(path, '.baton'), { recursive: true })
   }
-  const api = apply(harness.ctx, normalizeConfig(config), { storageDomain: harness.ctx.storageDomain, exec: options.exec })
+  const api = apply(harness.ctx, normalizeConfig(config), { storageDomain: harness.ctx.storageDomain, exec: options.exec, cliExec: options.cliExec })
   for (let attempt = 0; attempt < 200 && api.runtime.status.ready !== true; attempt += 1) {
     await new Promise(resolve => setTimeout(resolve, 2))
   }

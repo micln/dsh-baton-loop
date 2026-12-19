@@ -34,6 +34,7 @@ import { createNotify } from './notify.js'
 import { createAutoReview, reviewStillWanted, sessionModelKey } from './auto-review.js'
 import { createCiLink } from './ci-link.js'
 import { createMrLink, mrReviewStillWanted } from './mr-link.js'
+import { createMrWatch } from './mr-watch.js'
 import { createEmitSerial } from './emit-event.js'
 import { createQueue } from './queue.js'
 import { createQueries } from './queries.js'
@@ -474,6 +475,7 @@ export function apply(ctx, rawConfig, testBackend) {
     runtime, trace, emit, knob, getRole, bindRole, reviewerModel: autoReview.reviewerModel,
     ignoreAuthors: Array.isArray(config.ingress?.github?.ignoreAuthors) ? config.ingress.github.ignoreAuthors : [],
   }) // external.received → issue.commented / issue.mr_review_requested
+  const mrWatch = runtime.mrWatch = createMrWatch({ runtime, config, trace, emit, knob, exec: testBackend?.cliExec })
 
   const queries = createQueries({ ctx, runtime, refreshProjects, listRegistryWorkspaces, describeWorkspace, roleOf, startStatus, stagesForWorkspace: stages.stagesForWorkspace })
   const settingsApi = createSettingsApi({
@@ -622,6 +624,7 @@ export function apply(ctx, rawConfig, testBackend) {
     runtime.status.ready = false
     if (runtime.timer !== undefined) clearTimeout(runtime.timer)
     if (runtime.sweep !== undefined) clearInterval(runtime.sweep)
+    mrWatch?.stop()
     workspaceSync.stop()
   }
 
@@ -756,6 +759,7 @@ export function apply(ctx, rawConfig, testBackend) {
       // Catch-up only: a fresh install must not replay history into wakes.
       schedulePump()
       runtime.status.ready = true
+      mrWatch.start()
       trace(`boot:ready ${JSON.stringify(runtime.status)}`)
     } catch (error) {
       runtime.status.bootError = String(error?.message ?? error)

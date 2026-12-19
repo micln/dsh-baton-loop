@@ -40,6 +40,11 @@ export function createSettingsApi({ ctx, runtime, config, trace, schedulePump, p
 /** Meta key holding the global settings layer (per-record keys allow no colon). */
 const GLOBAL_SETTINGS_KEY = 'settingsGlobal'
 
+/** Let the MR watcher run soon after a save (optional; never breaks the save). */
+function kickMrWatch() {
+  try { runtime.mrWatch?.kick?.() } catch (error) { trace(`mr-watch kick failed: ${error?.message ?? error}`) }
+}
+
 /** `autoAssignRole` as the panel edits it: auto, none, or one role id. */
 function autoAssignValue() {
   if (config.autoAssignRole === null) return AUTO_ASSIGN_NONE
@@ -168,6 +173,7 @@ async function presetOptions() {
         applyGlobalSettings(incoming)
         refreshProjectSettings()
         schedulePump()
+        kickMrWatch()
         return { scope: 'global', global: globalSettings(), project: null }
       }
       if (scope !== 'project') throw new Error(`unknown settings scope: ${scope ?? ''}`)
@@ -194,6 +200,7 @@ async function presetOptions() {
       const written = writeProjectSettings(selected.path, overrides, baseline.project)
       refreshProjectSettings()
       schedulePump()
+      kickMrWatch()
       return {
         scope: 'project',
         global,
