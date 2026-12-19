@@ -1,4 +1,4 @@
-# dsh-baton-loop（Baton Loop · 工作台）
+# dsh-baton-loop（Baton）
 
 **你的超级工作台，何必只能是个对话框？**
 

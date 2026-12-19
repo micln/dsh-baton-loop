@@ -11,7 +11,7 @@ window.__ModuleLoader__.load({
   factory: () => {
     const DICTS = {
       en: {
-        entry: 'Baton Loop · Workbench', title: 'Baton Loop · Workbench',
+        entry: 'Baton', title: 'Baton',
         subtitle: 'Your super workbench. Why should it be only a chat box?', close: 'Close',
         compose: '+ New requirement', composeTitle: 'New requirement',
         composeFieldTitle: 'Title', composeFieldBody: 'Body',
@@ -364,7 +364,7 @@ window.__ModuleLoader__.load({
         settingsRequireCi: 'Require green CI', settingsHelpRequireCi: 'Submitting and accepting need the latest CI result to pass (no result also blocks); “accept anyway” in the panel still overrides.', settingsRequireCiOn: 'Block on CI', settingsEnabled: 'On',
       },
       zh: {
-        entry: 'Baton Loop · 工作台', title: 'Baton Loop · 工作台',
+        entry: 'Baton', title: 'Baton',
         subtitle: '你的超级工作台，何必只能是个对话框？', close: '关闭',
         compose: '＋ 新建需求', composeTitle: '新建需求',
         composeFieldTitle: '标题', composeFieldBody: '正文',
