@@ -18,7 +18,7 @@ DSH 已经知道怎么在会话里跑一个 agent，但不知道**什么事件�
 
 | 面 | 作用 |
 |---|---|
-| `wb_issue_create` | 建 issue：标题、正文、标签、**验收标准**、可选主会话、可选所属项目。 |
+| `wb_issue_create` | 建 issue：标题、正文、标签、**验收标准**、可选主会话、可选所属项目、可选 `assignee`。非空 assignee 会在创建后追加 `issue.assigned`，让需求离开需求池、进入队列并按该机器人/预设唤醒；空白或缺省保持旧的留池行为。 |
 | `wb_issue_comment` | 在 issue 下评论，可顺带改状态、标签、负责人。 |
 | `wb_issue_get` / `wb_issue_list` | 读单个 issue 及其评论尾部，或按项目、状态、标签列 issue。 |
 | `wb_issue_submit` / `wb_issue_review` / `wb_issue_block` | 提交验收（带证据）、通过或打回、报告阻塞。 |
@@ -113,7 +113,7 @@ node migrate-lean.mjs --project <项目绝对路径> --source <域目录> [--sou
 
 需求可以带**验收标准**——要满足什么、怎么判定。每条是一行说明加一个可选命令：
 
-- **带命令**的断言由命令的退出码判定（0 = 通过）；
+- **带命令**的断言必须有一条执行同一条命令（trim 后比较）且退出码为 0 的证据才算通过；
 - **不带命令**的断言由提交者自述、由验收人确认。
 
 `wb_issue_create({ criteria: [{ text, command }] })` 建标准；面板新建抽屉里一行一条，写成 `说明 :: 命令`；详情页可以就地编辑同一份清单。改断言会清空旧证据：旧措辞的证据不能拿来支持新断言。等待验收期间断言冻结，写错了先打回。
@@ -125,7 +125,7 @@ node migrate-lean.mjs --project <项目绝对路径> --source <域目录> [--sou
  { "criterionId": "crit-2", "verdict": "pass", "note": "README 补了一节" }]
 ```
 
-有命令的断言没有 exitCode 0、或人工断言没有 verdict 时，提交会被拒绝并点名是哪条；验收同理。没有验收标准的需求保持旧的免证据路径，既有数据和工作流不受影响。
+有命令的断言没有「同 criterionId、同命令、exitCode 0」的证据、或人工断言没有 verdict 时，提交会被拒绝并点名是哪条；验收同理。不同命令的证据算该断言缺少证据，既不算通过也不算失败。没有验收标准的需求保持旧的免证据路径，既有数据和工作流不受影响。
 
 **验收必须独立。** 干活的会话（或提交它的会话）不能给自己的需求验收，需要另一个 agent 或面板上的人来点。人如果看过缺口仍要放行，面板上有「仍要通过（跳过校验）」，会在需求上记 `acceptanceOverride`，而不是假装证据齐全。
 
@@ -192,7 +192,7 @@ GitHub webhook 的 `issue_comment`（仅 PR 评论）、`pull_request_review_com
 - **全局**——对所有需求生效，存在本实例的存储里，重启后仍在，不用改 profile。
 - **项目**——只对某个工作区的需求生效，保存在 `<workspace>/.baton/settings.json`。文件只存覆盖项，其余继承全局；被覆盖字段有重置控件，清空所有覆盖项即恢复继承。项目文件可以随仓库共享。
 
-每个输入框下面都有一句说明这个旋钮是干什么的——只有标题的话看不懂。可改的字段：自动认领的目标（第一个可用机器人 / 关闭 / 指定机器人）、新机器人的默认并发（机器人自己的并发数优先）、唤醒会话的预设（从宿主预设清单生成的下拉单选）、自动续跑次数与冷却、单条需求的自动唤醒预算（人工评论与验收不占额度，重新指派或解除阻塞会清零）、每需求 worktree（关闭 / 每需求下拉）、自动派审（带「关闭」的机器人下拉）、MR 自动 CR（带「关闭」的机器人下拉）、自动发现关联 MR（关闭 / 自动 / GitHub / GitLab / Gitea 下拉）、人工终审、审查员换模型与要求 CI 通过（三个勾选框）、级联深度上限、并发唤醒上限、心跳间隔（0 = 关闭）。其中级联深度、并发唤醒上限和心跳只属于实例，不进项目层。
+每个输入框下面都有一句说明这个旋钮是干什么的——只有标题的话看不懂。可改的字段：自动认领的目标（第一个可用机器人 / 关闭 / 指定机器人）、新机器人的默认并发（机器人自己的并发数优先）、唤醒会话的预设（从宿主预设清单生成的下拉单选）、自动续跑次数与冷却、单条需求的自动唤醒预算（人工评论、验收和指派既不占额度也不受预算拦截，重新指派或解除阻塞会清零）、每需求 worktree（关闭 / 每需求下拉）、自动派审（带「关闭」的机器人下拉）、MR 自动 CR（带「关闭」的机器人下拉）、自动发现关联 MR（关闭 / 自动 / GitHub / GitLab / Gitea 下拉）、人工终审、审查员换模型与要求 CI 通过（三个勾选框）、级联深度上限、并发唤醒上限（最多同时有多少个 wake settle 窗口在途；wake 启动与 followup 仍按事件顺序）、心跳间隔（0 = 关闭）。其中级联深度、并发唤醒上限和心跳只属于实例，不进项目层。
 
 全局层属于本机实例；项目设置是共享文件。revision 用于检测过期的项目设置表单，冲突后须重新读取。遇到错误或冲突时应先检查并解决；并发外部编辑或多个客户端操作并不是分布式事务。
 
@@ -234,10 +234,10 @@ agent 用工具，人用面板（headless 下也可以用工具）。
 ```yaml
 workbench:
   maxDepth: 3              # 级联超过这个深度就不再唤醒
-  maxConcurrentWakes: 3    # 同时在唤醒的会话数上限
+  maxConcurrentWakes: 3    # 最多同时有多少个 wake settle 窗口在后台并发；启动仍按事件顺序
   workspaceSyncMs: 60000   # 把漏挂的会话补到所属工作区的周期；0 = 关
   workspaceSyncBatch: 40   # 每轮补挂条数
-  perIssueWakeBudget: 20   # 单个 issue 的唤醒预算，用完即拦
+  perIssueWakeBudget: 20   # 单个 issue 的自动唤醒预算，用完即拦；人工唤醒跳过预算且不占额度；重新指派/解除阻塞清零
   startRetryLimit: 3       # 启动会话连续失败几次后把需求标为受阻
   maxTaskAttempts: 3       # 子任务自动续跑上限；达上限后任务失败并阻塞所属需求
   startCooldownMs: 30000   # 首次失败后的等待；每次失败翻倍
@@ -283,7 +283,7 @@ npm test          # node --test，离线、无需安装
 npm pack --dry-run
 ```
 
-结构：`index.js`（宿主插件：装配、总线推进、dispatch、boot/dispose），其组成部分拆在 `emit-event.js`（单事件写入路径）、`projects.js`（`.baton/` 快照）、`settings-api.js`、`roles.js`、`queue.js`、`liveness.js`、`agent-sessions.js`、`wake.js` / `wake-message.js`、`queries.js`、`commands-api.js`、`ingress-http.js`、`plugin-config.js`、`restart.js`；`workspace-sync.js`（把会话挂回 cwd 所属工作区）、`bus.js`（信封、claim/lease、游标、死信）、`policy.js`（决策链与闸门）、`issue.js`（issue/task 状态机辅助函数）、`flows.js`（状态与事件模型定义：状态、事件、触发器、消费方、设计迁移）、`store.js`（storage-domain 表 + 同步影子）、`tools.js` + `tools-progress.js` + `tools-ci.js`（十八个工具）、`ci-link.js`（CI / PR 关联与 CI 门禁）、`mr-link.js`（MR 评论与新提交审查联动）、`mr-watch.js`（用本机 gh/glab/gt CLI 自动发现 MR）、`progress.js`（需求进度记录）、`commands.js`（工具与面板共用的载荷构造）、`service.js` + `wire.js` + `typert.js`（Remote 面）、`client.js`（浏览器 bundle）。
+结构：`index.js`（宿主插件：装配、boot/dispose 与对外 api），其组成部分拆在 `dispatch-loop.js`（总线推进与 dispatch：wake 启动按序、settle 后台并发）、`emit-event.js`（单事件写入路径）、`projects.js`（`.baton/` 快照）、`settings-api.js`、`roles.js`、`queue.js`、`liveness.js`、`agent-sessions.js`、`wake.js` / `wake-message.js`、`queries.js`、`commands-api.js`、`ingress-http.js`、`plugin-config.js`、`restart.js`；`workspace-sync.js`（把会话挂回 cwd 所属工作区）、`bus.js`（信封、claim/lease、连续游标、死信）、`policy.js`（决策链与闸门）、`issue.js`（issue/task 状态机辅助函数）、`flows.js`（状态与事件模型定义：状态、事件、触发器、消费方、设计迁移）、`store.js`（storage-domain 表 + 同步影子）、`tools.js` + `tools-progress.js` + `tools-ci.js`（十八个工具）、`ci-link.js`（CI / PR 关联与 CI 门禁）、`mr-link.js`（MR 评论与新提交审查联动）、`mr-watch.js`（用本机 gh/glab/gt CLI 自动发现 MR）、`progress.js`（需求进度记录）、`commands.js`（工具与面板共用的载荷构造）、`service.js` + `wire.js` + `typert.js`（Remote 面）、`client.js`（浏览器 bundle）。
 
 `WB_DEBUG=1` 会把启动轨迹写到 `/tmp/wb-workbench-debug.log`。
 

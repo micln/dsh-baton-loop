@@ -18,7 +18,7 @@ DSH already knows how to run an agent in a session. It does not know *what* shou
 
 | Surface | What it does |
 |---|---|
-| `wb_issue_create` | Open an issue: title, body, labels, **acceptance criteria**, optional primary session, optional project. |
+| `wb_issue_create` | Open an issue: title, body, labels, **acceptance criteria**, optional primary session, optional project, optional `assignee`. A non-empty assignee adds an `issue.assigned` event after creation, so the issue leaves the pool, queues for that bot/preset and wakes it; a blank or omitted assignee keeps the old pool behaviour. |
 | `wb_issue_comment` | Comment on an issue, optionally changing state, labels, or assignee. |
 | `wb_issue_get` / `wb_issue_list` | Read one issue with its comment tail, or list issues by project, state or label. |
 | `wb_issue_submit` / `wb_issue_review` / `wb_issue_block` | Submit for acceptance with evidence, accept or reject, report a block. |
@@ -113,7 +113,7 @@ Two things that are not obvious from the layout:
 
 A requirement can carry **acceptance criteria** — what has to be true and how to judge it. Each one is a line of text plus an optional command:
 
-- a criterion **with a command** is judged by that command's exit code (0 = pass);
+- a criterion **with a command** is judged by evidence that ran that same command (compared after trimming) with exit code 0;
 - one **without a command** is self-reported by the submitter and confirmed by the reviewer.
 
 `wb_issue_create({ criteria: [{ text, command }] })` sets them; the panel's new-issue drawer takes one per line as `text :: command`, and the detail pane edits the same list. Adding, renaming or removing criteria clears the previous evidence: proof for the old wording cannot support the new one. Criteria are frozen while the requirement waits for a verdict — reject first if they were wrong.
@@ -125,7 +125,7 @@ A requirement can carry **acceptance criteria** — what has to be true and how 
  { "criterionId": "crit-2", "verdict": "pass", "note": "README section added" }]
 ```
 
-A submission is refused, naming the missing or failing criteria, when a command criterion has no zero exit code or a manual one has no verdict; acceptance is refused for the same gaps. A requirement with no criteria keeps the old evidence-free path, so existing data and workflows are unaffected.
+A submission is refused, naming the missing or failing criteria, when a command criterion has no zero-exit-code evidence for its own command or a manual one has no verdict; acceptance is refused for the same gaps. Evidence for a different command counts as missing evidence for that criterion — it neither passes it nor marks it failed. A requirement with no criteria keeps the old evidence-free path, so existing data and workflows are unaffected.
 
 **Acceptance is independent.** The session that did the work (or submitted it) cannot accept its own requirement; another agent, or a human from the panel, has to. A human who has read the gap can still accept anyway from the panel: that records `acceptanceOverride` on the requirement instead of pretending the evidence was complete.
 
@@ -194,7 +194,7 @@ The panel's **Settings** tab edits the same knobs the profile config exposes, in
 - **Global** — applies to every requirement and lives in this instance's storage, so it survives restarts without editing a profile.
 - **Project** — applies only to requirements of one workspace and is stored in `<workspace>/.baton/settings.json`. Only overrides are stored; the remaining fields inherit the global layer. Overridden fields have a reset control, and clearing all overrides restores inheritance. The project file can be shared with the repository.
 
-Every field carries a one-line explanation under its input, because a bare label does not tell you what the knob does. The fields are the auto-assignment target (first available bot, off, or a named bot), the default concurrency for new bots (a bot's own capacity wins), the session preset for wake sessions (a single-choice dropdown built from the host's preset roster), the revival limit and cooldown, the automatic wake budget per requirement (human comments and verdicts do not spend it; reassigning or unblocking resets it), the per-requirement worktree (off / per-issue dropdown), the automatic reviewer (a bot dropdown with *Off*), MR auto review (a bot dropdown with *Off*), MR auto-discovery (off / auto / gh / glab / gt dropdown), human final acceptance, a reviewer on a different model and the CI gate (three checkboxes), the maximum cascade depth, the concurrent-wake cap, and the liveness heartbeat interval (0 turns it off). Depth, the concurrent-wake cap, and the heartbeat are global-only: they describe the instance rather than one project.
+Every field carries a one-line explanation under its input, because a bare label does not tell you what the knob does. The fields are the auto-assignment target (first available bot, off, or a named bot), the default concurrency for new bots (a bot's own capacity wins), the session preset for wake sessions (a single-choice dropdown built from the host's preset roster), the revival limit and cooldown, the automatic wake budget per requirement (human comments, verdicts and assignments neither spend it nor are blocked by it; reassigning or unblocking resets it), the per-requirement worktree (off / per-issue dropdown), the automatic reviewer (a bot dropdown with *Off*), MR auto review (a bot dropdown with *Off*), MR auto-discovery (off / auto / gh / glab / gt dropdown), human final acceptance, a reviewer on a different model and the CI gate (three checkboxes), the maximum cascade depth, the concurrent-wake cap (how many wake settle phases may run in parallel; wake starts and followups stay in event order), and the liveness heartbeat interval (0 turns it off). Depth, the concurrent-wake cap, and the heartbeat are global-only: they describe the instance rather than one project.
 
 The global layer is local to the instance. Project settings are shared files; a revision detects stale project-setting forms, which must be reloaded after a conflict. Inspect errors and resolve conflicts before continuing. Concurrent external or multi-client edits are not a distributed transaction.
 
@@ -241,10 +241,10 @@ Machine-local state (bus log, cursors, bots, global settings) lives in the host'
 ```yaml
 workbench:
   maxDepth: 3              # wake cascades deeper than this are suppressed
-  maxConcurrentWakes: 3    # global gate on simultaneous wakes
+  maxConcurrentWakes: 3    # max wake settle phases settling in parallel; starts stay in event order
   workspaceSyncMs: 60000   # sweep that attaches straggler sessions to their workspace; 0 = off
   workspaceSyncBatch: 40   # attachments per sweep
-  perIssueWakeBudget: 20   # wakes per issue before the gate closes
+  perIssueWakeBudget: 20   # automatic wakes per issue before the gate closes; human wakes bypass it and do not spend it; reassigning/unblocking resets it
   startRetryLimit: 3       # failed session starts before the requirement is blocked
   maxTaskAttempts: 3       # automatic task recoveries before the task fails and its issue is blocked
   startCooldownMs: 30000   # wait after the first failed start; doubles per attempt
@@ -290,7 +290,7 @@ npm test          # node --test, no network, no install needed
 npm pack --dry-run
 ```
 
-Layout: `index.js` (host plugin: wiring, bus pump, dispatch, boot/dispose) with its parts in `emit-event.js` (single event write path), `projects.js` (`.baton/` snapshots), `settings-api.js`, `roles.js`, `queue.js`, `liveness.js`, `agent-sessions.js`, `wake.js` / `wake-message.js`, `queries.js`, `commands-api.js`, `ingress-http.js`, `plugin-config.js`, `restart.js`; `workspace-sync.js` (keeps sessions grouped under the workspace that owns their cwd), `bus.js` (envelope, claim/lease, cursors, dead letters), `policy.js` (decision chain + gates), `issue.js` (issue/task state-machine helpers), `flows.js` (state/event model definitions: states, events, triggers, consumers, designed moves), `store.js` (storage-domain tables with a synchronous shadow), `tools.js` + `tools-progress.js` + `tools-ci.js` (the eighteen tools), `ci-link.js` (CI/PR linking and the CI gate), `mr-link.js` (MR comment and new-commit review linking), `mr-watch.js` (MR auto-discovery via the local gh/glab/gt CLI), `progress.js` (issue progress records), `commands.js` (payload builders shared by tools and panel), `service.js` + `wire.js` + `typert.js` (the Remote surface), `client.js` (browser bundle).
+Layout: `index.js` (host plugin: wiring, boot/dispose and the outward api) with its parts in `dispatch-loop.js` (bus pump and dispatch: ordered wake starts with background concurrent settles), `emit-event.js` (single event write path), `projects.js` (`.baton/` snapshots), `settings-api.js`, `roles.js`, `queue.js`, `liveness.js`, `agent-sessions.js`, `wake.js` / `wake-message.js`, `queries.js`, `commands-api.js`, `ingress-http.js`, `plugin-config.js`, `restart.js`; `workspace-sync.js` (keeps sessions grouped under the workspace that owns their cwd), `bus.js` (envelope, claim/lease, contiguous cursors, dead letters), `policy.js` (decision chain + gates), `issue.js` (issue/task state-machine helpers), `flows.js` (state/event model definitions: states, events, triggers, consumers, designed moves), `store.js` (storage-domain tables with a synchronous shadow), `tools.js` + `tools-progress.js` + `tools-ci.js` (the eighteen tools), `ci-link.js` (CI/PR linking and the CI gate), `mr-link.js` (MR comment and new-commit review linking), `mr-watch.js` (MR auto-discovery via the local gh/glab/gt CLI), `progress.js` (issue progress records), `commands.js` (payload builders shared by tools and panel), `service.js` + `wire.js` + `typert.js` (the Remote surface), `client.js` (browser bundle).
 
 `WB_DEBUG=1` writes a boot trace to `/tmp/wb-workbench-debug.log`.
 
