@@ -183,45 +183,58 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
       // human keeping the final verdict, its accept is only a pre-review.
       const { route, machine } = machineReviewRoute({ issue, bySessionId, verdict, humanFinal: knob(issue, 'humanFinalAcceptance') })
       // One note, two homes: a rejection's note lands on the progress record
-      // (progress.js), a reviewer bot's verdict also keeps it on `machineReview`.
+      // (progress.js), an acceptance keeps it on `acceptedNote`, and a reviewer
+      // bot's verdict also keeps it on `machineReview`.
       const reviewNote = typeof note === 'string' && note.trim() !== '' ? clip(note.trim(), PROGRESS_REJECTION_LIMIT) : undefined
       if (route === 'machine') {
-        await emit({
-          source: 'workbench',
-          type: 'issue.machine_reviewed',
-          dedupeKey: commandKey('issue.machine_reviewed', issueId),
-          partition: `issue:${issueId}`,
-          subject: { kind: 'issue', id: issueId },
-          payload: { issueId, verdict, by, bySessionId, reviewerSessionId: bySessionId, note: reviewNote, summary: '机器初审通过，等人终审' },
-        })
-        await internal().pumpNow()
+        runtime.suppressPromotions += 1
+        try {
+          await emit({
+            source: 'workbench',
+            type: 'issue.machine_reviewed',
+            dedupeKey: commandKey('issue.machine_reviewed', issueId),
+            partition: `issue:${issueId}`,
+            subject: { kind: 'issue', id: issueId },
+            payload: { issueId, verdict, by, bySessionId, reviewerSessionId: bySessionId, note: reviewNote, summary: '机器初审通过，等人终审' },
+          })
+          await internal().pumpNow({ promote: false })
+        } finally {
+          runtime.suppressPromotions -= 1
+        }
         return runtime.store.get('issues', issueId)?.issue
       }
-      await emit({
-        source: 'workbench',
-        type: 'issue.reviewed',
-        dedupeKey: commandKey('issue.reviewed', issueId),
-        partition: `issue:${issueId}`,
-        subject: { kind: 'issue', id: issueId },
-        // Acceptance wakes nobody: the work is over and its session is retired.
-        // A rejection must reach the follower (or the creator) so work resumes.
-        payload: {
-          issueId,
-          verdict,
-          by,
-          bySessionId,
-          reviewerSessionId: bySessionId ?? null,
-          // Recorded so the fold can tell an independent verdict from the
-          // owner accepting itself, and a human override from a clean accept.
-          independent: !selfReview,
-          override: override === true,
-          ...(machine ? { machine: true } : {}),
-          summary: verdict === 'accept' ? '需求已验收' : '需求被打回',
-          ...((verdict === 'reject' || machine) && reviewNote !== undefined ? { note: reviewNote } : {}),
-          ...(verdict === 'reject' ? { wake: { mode: 'reuse', sessionId: issue.leadSessionId ?? undefined } } : {}),
-        },
-      })
-      await internal().pumpNow()
+      // A verdict is not a promotion trigger: accepting must not revive work,
+      // and rejecting only wakes the follower the event already names.
+      runtime.suppressPromotions += 1
+      try {
+        await emit({
+          source: 'workbench',
+          type: 'issue.reviewed',
+          dedupeKey: commandKey('issue.reviewed', issueId),
+          partition: `issue:${issueId}`,
+          subject: { kind: 'issue', id: issueId },
+          // Acceptance wakes nobody: the work is over and its session is retired.
+          // A rejection must reach the follower (or the creator) so work resumes.
+          payload: {
+            issueId,
+            verdict,
+            by,
+            bySessionId,
+            reviewerSessionId: bySessionId ?? null,
+            // Recorded so the fold can tell an independent verdict from the
+            // owner accepting itself, and a human override from a clean accept.
+            independent: !selfReview,
+            override: override === true,
+            ...(machine ? { machine: true } : {}),
+            summary: verdict === 'accept' ? '需求已验收' : '需求被打回',
+            ...(reviewNote === undefined ? {} : { note: reviewNote }),
+            ...(verdict === 'reject' ? { wake: { mode: 'reuse', sessionId: issue.leadSessionId ?? undefined } } : {}),
+          },
+        })
+        await internal().pumpNow({ promote: false })
+      } finally {
+        runtime.suppressPromotions -= 1
+      }
       return runtime.store.get('issues', issueId)?.issue
     },
     /**
@@ -321,7 +334,7 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
       }
     },
     /** Shared write path: a comment from a tool or from the panel. */
-    async addComment({ issueId, body, actor, bySessionId, state, labels, assignee }) {
+    async addComment({ issueId, body, actor, bySessionId, state, labels, assignee, phase }) {
       const issue = internal().getIssue(issueId)
       if (issue === undefined) throw new Error(`no such issue: ${issueId}`)
       const who = actor ?? internal().humanActor
@@ -345,6 +358,7 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
           state: reopen ? 'in_progress' : state,
           labels,
           assignee,
+          phase,
         }))
         await internal().pumpNow({ promote: false })
         return { issueId, commentId: event.event.payload.comment.id, eventId: event.event.id, state: internal().getIssue(issueId)?.state }

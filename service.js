@@ -91,10 +91,6 @@ export async function loadWorkbenchService(api) {
 
     /** Human verdict on a submitted requirement. `override` skips the evidence gate (panel only). */
     async reviewIssue(issueId, verdict, body, override) {
-      if (typeof body === 'string' && body.trim() !== '') {
-        await api.addComment({ issueId, body: body.trim(), actor: api.humanActor })
-        await api.pumpNow()
-      }
       const issue = await api.reviewIssue({ issueId, verdict, by: api.humanActor, override: override === true, note: body })
       return issueView(issue)
     }
@@ -308,7 +304,9 @@ export function wakeCounts(api) {
   }
   for (const [, row] of store.entries('decisions')) {
     const decision = row.decision
-    if (decision === undefined || decision.suppressed === true) continue
+    // Real dispatch rows store the gate that stopped the wake as a string
+    // (`'budget'`, `'quiet_hours'`, …); only a missing/empty value was delivered.
+    if (decision === undefined || decision.suppressed) continue
     if (decision.mode === undefined || decision.mode === 'none') continue
     const issueId = issueOfSeq.get(decision.seq)
     if (issueId === undefined) continue
@@ -407,6 +405,8 @@ export function issueView(issue, wakeCount, withEvidence = false) {
     submittedBy: issue.submittedBy ?? null,
     acceptedIndependently: issue.acceptedIndependently ?? null,
     acceptanceOverride: issue.acceptanceOverride === true,
+    acceptedNote: typeof issue.acceptedNote === 'string' && issue.acceptedNote !== '' ? issue.acceptedNote : null,
+    start: issue.start !== null && typeof issue.start === 'object' ? { ...issue.start } : null,
     commentCount: issue.comments.length,
     taskCount: issue.tasks.length,
     // The real count comes from the decision log (see wakeCounts); the folded

@@ -245,6 +245,7 @@ export function emptyIssue(id, { title, body, labels, assignee, mainSessionId, b
     sessionOrigin: null,
     acceptedBy: null,
     acceptedAt: null,
+    acceptedNote: null,
     blockedReason: null,
     blockedAt: null,
     resumeState: null,
@@ -361,6 +362,7 @@ function foldIssueBase(issue, event) {
       state,
       acceptedBy: settled ? issue.acceptedBy : null,
       acceptedAt: settled ? issue.acceptedAt : null,
+      acceptedNote: settled ? issue.acceptedNote ?? null : null,
       phase: issue.state === 'in_progress' && (payload.phase === 'dev' || payload.phase === 'test') ? payload.phase : issue.phase,
       assignee: payload.assignee === undefined ? issue.assignee : payload.assignee,
       labels: payload.labels === undefined ? issue.labels : [...payload.labels],
@@ -483,6 +485,11 @@ function foldIssueBase(issue, event) {
       state: next,
       acceptedBy: accept ? (payload.by ?? 'human') : null,
       acceptedAt: accept ? ts : null,
+      // The reviewer's note stays readable after acceptance; a rejection keeps
+      // its note on the progress record below.
+      acceptedNote: accept
+        ? (typeof payload.note === 'string' && payload.note.trim() !== '' ? payload.note.trim().slice(0, 2000) : null)
+        : null,
       // Who judged it and how: a verdict from neither the owner nor the
       // submitter is the independent review the contract asks for. A rejection
       // clears the flag; `submittedBy` stays as history.
@@ -550,6 +557,7 @@ function foldIssueBase(issue, event) {
       state: implied,
       acceptedBy: accepted ? issue.acceptedBy : null,
       acceptedAt: accepted ? issue.acceptedAt : null,
+      acceptedNote: accepted ? issue.acceptedNote ?? null : null,
       updatedAt: ts,
     }
   }
