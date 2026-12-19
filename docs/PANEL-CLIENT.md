@@ -140,4 +140,4 @@
 - 文案：`roleHint` 中英都压成两句用户向说明（提示词第一行=名册摘要、专属会话、并发/模型/权限）；旧实现说明仍在 README / `docs/BOTS.md`。不要用未转义的半角单引号进中/英文字典字符串（曾因此让 `client.dicts.js` SyntaxError）。
 - 行为：`roleDraftOf(role, tools)` 统一列表点击与自动选中的 draft 形状；`refresh()` 在 `roleId` 为空/不在名单、且 draft 仍是没动过的新建草稿（`originalPolicy.id === ''` 且 name、prompt 为空且 `toolsChanged !== true`）时，选第一个 `disabled !== true` 的机器人（全禁用则第一个）。已输入的草稿、已保存的选中项都不动。见 `ui-refresh.test.js` 前两条。
 - 验证注意：运行中的宿主会缓存 client chunk；改 `client.js` / `client.styles.js` / `client.dicts.js` 后必须重启宿主再看，浏览器刷新不够。这次在桌面锁屏时用 headless Chrome + CDP 对真实宿主截图（脚本在 `.build/`，未入库）。
-- 测试：`ui-refresh.test.js` 3 条（自动选中/草稿不被覆盖/覆盖层 token 与规则）。全量 944 tests / 936 pass / 8 skipped / 0 fail。
+- 测试：`ui-refresh.test.js` 3 条（自动选中/草稿不被覆盖/覆盖层 token 与规则）。master 全量 944 tests / 944 pass / 0 skipped / 0 fail（worktree 缺 node_modules 时 `service.test.js` 的 8 条 Typert 用例 skip）。另修了 `service.test.js` 一条仍期望旧 8 参 `botSave` 返回的过期断言。

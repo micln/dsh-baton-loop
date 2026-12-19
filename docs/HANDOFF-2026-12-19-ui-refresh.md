@@ -48,7 +48,8 @@
 ### 测试
 
 - 新增 `ui-refresh.test.js`（3 条）：① 首个启用机器人被自动选中（`steward` 禁用时选中 `pm`，draft id/name/originalPolicy 对齐）；② 已输入的草稿不被自动选中覆盖；③ 覆盖层的设计 token、pill tab、品牌块 mask、选中行左侧 accent 边、统一 focus ring、禁用开关、设置 900px 卡片、reduced-motion 规则都还在。
-- 全量 `npm test`：**944 tests / 936 pass / 8 skipped / 0 fail**（上一版 941/933/8）。
+- 全量 `npm test`：**master 上 944 tests / 944 pass / 0 skipped / 0 fail**（上一版 941/933/8）。worktree 没有 node_modules，`service.test.js` 的 8 条依赖 Typert peer 的用例会 skip（worktree 里的数字是 936 pass / 8 skipped）；合并后在主仓重跑才是完整结果。
+- 顺手修了上一轮 project-bots 遗留的一条过期断言：`service.test.js` 的 `bot RPC wrappers preserve the existing role registry and bindings` 仍期望 8 参 `botSave` 的旧返回（没有 `disabled`/`scope`/`workspace`）；主仓有 Typert peer 时它会真正执行并失败。预期对象补上 `disabled: false, scope: 'global', workspace: ''`，不改实现。
 - 侧重样式断言的文件全绿：`typography`、`detail-head`、`quiet-panel`、`quiet-row`、`session-jump`、`tool-groups`、`wire-misc`、`size-limit`。
 
 ## 视觉核对（真实宿主 + headless Chrome）
