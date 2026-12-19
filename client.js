@@ -5007,7 +5007,7 @@ window.__ModuleLoader__.load({
       reliveCooldownMs: ['settingsReliveCooldown', 'settingsHelpReliveCooldown'],
       perIssueWakeBudget: ['settingsWakeBudget', 'settingsHelpWakeBudget'],
       worktreeMode: ['settingsWorktree', 'settingsHelpWorktree'],
-      autoReviewer: ['settingsAutoReviewer', 'settingsHelpAutoReviewer'], mrReviewer: ['settingsMrReviewer', 'settingsHelpMrReviewer'],
+      autoReviewer: ['settingsAutoReviewer', 'settingsHelpAutoReviewer'], mrReviewer: ['settingsMrReviewer', 'settingsHelpMrReviewer'], mrWatch: ['settingsMrWatch', 'settingsHelpMrWatch'],
       humanFinalAcceptance: ['settingsHumanFinal', 'settingsHelpHumanFinal', 'settingsHumanFinalOn'],
       reviewerDifferentModel: ['settingsReviewerModel', 'settingsHelpReviewerModel', 'settingsReviewerModelOn'],
       requireCiPass: ['settingsRequireCi', 'settingsHelpRequireCi', 'settingsRequireCiOn'],
