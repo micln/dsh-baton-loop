@@ -142,6 +142,10 @@ export class Store {
     this.domain = domain
     this.pending = Promise.resolve()
     this.lastWriteError = undefined
+    // Failed writes stay here, keyed by table and stored key, until a retry
+    // succeeds or a newer write to the same record supersedes them. `fresh`
+    // marks failures no flush has reported yet.
+    this.failedWrites = new Map()
     this.shadow = new Map()
     // Project snapshots are in-memory views, never persisted to the local domain.
     this.projectSnapshots = new Map()
@@ -200,15 +204,40 @@ export class Store {
     return this.entries(table).map(([key]) => key)
   }
 
+  /** Slot used to keep at most one pending failed write per record. */
+  failedSlot(table, stored) {
+    return `${table}\u0000${stored}`
+  }
+
+  /** A newer write to the same record replaces any older failed attempt. */
+  dropSuperseded(table, stored) {
+    this.failedWrites.delete(this.failedSlot(table, stored))
+  }
+
+  /** Execute one queued write operation against its host table. */
+  async executeWrite(op) {
+    if (op.kind === 'put') await this.table(op.table).put(op.stored, op.value)
+    else await this.table(op.table).delete(op.stored)
+  }
+
+  /** Remember a failed write until a later flush retries or a write supersedes it. */
+  recordFailure(op, error) {
+    this.failedWrites.set(op.slot, { ...op, error, fresh: true })
+    this.lastWriteError = error
+  }
+
   /** Queue one write; the shadow makes it readable immediately. */
   put(table, key, value) {
     if (this.closePromise !== undefined) throw new Error('workbench store is closing')
     const stored = toPathKey(key)
     const normalized = normalizeJsonValue(value)
     this.shadowOf(table).set(stored, normalized)
+    this.dropSuperseded(table, stored)
+    const op = { kind: 'put', table, stored, value: normalized, slot: this.failedSlot(table, stored) }
     this.pending = this.pending
-      .then(() => this.table(table).put(stored, normalized))
-      .catch((error) => { this.lastWriteError = error })
+      .then(async () => {
+        try { await this.executeWrite(op) } catch (error) { this.recordFailure(op, error) }
+      })
     return this.pending
   }
 
@@ -217,9 +246,12 @@ export class Store {
     if (this.closePromise !== undefined) throw new Error('workbench store is closing')
     const stored = toPathKey(key)
     this.shadowOf(table).set(stored, DELETED)
+    this.dropSuperseded(table, stored)
+    const op = { kind: 'del', table, stored, slot: this.failedSlot(table, stored) }
     this.pending = this.pending
-      .then(() => this.table(table).delete(stored))
-      .catch((error) => { this.lastWriteError = error })
+      .then(async () => {
+        try { await this.executeWrite(op) } catch (error) { this.recordFailure(op, error) }
+      })
     return this.pending
   }
 
@@ -242,10 +274,60 @@ export class Store {
     return this.closePromise
   }
 
-  /** Await every queued write. Called at flush points and in the acceptance tests. */
-  async flush() {
-    await this.pending
-    return this.lastWriteError === undefined
+  /**
+   * Await the writes queued when flush was called and settle their failures.
+   *
+   * Failure lifecycle:
+   * - A flush that sees a write fail reports it once: it returns false and
+   *   leaves the error in `lastWriteError` for the caller to read after await.
+   * - A later flush retries those failed writes. Retried writes that succeed
+   *   are forgotten and the flush returns true with `lastWriteError` cleared;
+   *   a retry that still fails keeps them pending and the flush returns false.
+   * - A newer put/del for the same record supersedes its failed attempt (the
+   *   newer write is the recovery), so an old value is never replayed over it.
+   * - Writes queued after a flush call run after that flush (they belong to a
+   *   later flush), so a flush's result only covers writes queued before it.
+   */
+  flush() {
+    const run = this.pending.then(() => this.settleWrites())
+    // Keep the queue alive regardless of the outcome of this flush.
+    this.pending = run.then(() => undefined, () => undefined)
+    return run
+  }
+
+  /** The flush critical section; runs serialized with every queued write. */
+  async settleWrites() {
+    const fresh = [...this.failedWrites.values()].filter(entry => entry.fresh)
+    if (fresh.length > 0) {
+      for (const entry of fresh) entry.fresh = false
+      this.lastWriteError = fresh[fresh.length - 1].error
+      return false
+    }
+    const retries = [...this.failedWrites.entries()]
+    if (retries.length === 0) {
+      this.lastWriteError = undefined
+      return true
+    }
+    let failure
+    for (const [slot, entry] of retries) {
+      // A put/del queued while the retry was awaiting supersedes this attempt.
+      if (this.failedWrites.get(slot) !== entry) continue
+      try {
+        await this.executeWrite(entry)
+        if (this.failedWrites.get(slot) === entry) this.failedWrites.delete(slot)
+      } catch (error) {
+        entry.error = error
+        this.lastWriteError = error
+        failure = error
+      }
+    }
+    if (failure !== undefined) return false
+    if (this.failedWrites.size > 0) {
+      this.lastWriteError = [...this.failedWrites.values()].at(-1).error
+      return false
+    }
+    this.lastWriteError = undefined
+    return true
   }
 }
 
