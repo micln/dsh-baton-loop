@@ -124,7 +124,7 @@ test('bot bind reports failed and unavailable policy application to the caller',
     pumpNow: async () => {},
   }
   registerTools({ tools: { register: definition => definitions.push(definition) } }, api)
-  const bind = definitions.find(definition => definition.name === 'wb_bot_bind')
+  const bind = definitions.find(definition => definition.name === 'baton_bot_bind')
   assert.match(bind.description, /`failed`/)
   assert.match(bind.description, /`no-agent`/)
   assert.match(bind.description, /independently.*not guaranteed/)

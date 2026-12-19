@@ -2,7 +2,7 @@
 
 2026-11-30 落地。把一条需求拆成若干阶段（例如需求评审 → 技术设计 → 技术开发 → 功能测试），每个阶段有自己的执行机器人、验收标准、放行方式（gate）、轮次上限与超时；阶段之间自动接力，上游产出交给下游。
 
-代码：`stage-model.js`（定义校验、折叠、唤醒文案，纯函数）、`stages.js`（运行时：推进、gate、轮次/超时升级）、`tools-stages.js`（`wb_stage_advance` 与最后阶段提交校验）。测试：`stage-model.test.js`、`plugin-stages.test.js`。
+代码：`stage-model.js`（定义校验、折叠、唤醒文案，纯函数）、`stages.js`（运行时：推进、gate、轮次/超时升级）、`tools-stages.js`（`baton_stage_advance` 与最后阶段提交校验）。测试：`stage-model.test.js`、`plugin-stages.test.js`。
 
 ## 1. 存储：`.baton/stages.json`（不放进 `settings.json`）
 
@@ -42,7 +42,7 @@
 
 校验（`parseStages`）是严格的：多余字段（如拼错的 `maxRound`）、重复 id、越界数字、未知 gate 都判整个文件非法。**非法 = 无阶段**：需求按原有流程跑，原因写进 `runtime.status.lastStagesError`（`workbenchStatus` 可见），插件不崩、项目不会因此变不可用。空列表也等于无阶段。文件按 mtime+size 缓存，改了下次读取就生效。
 
-**没有 `stages.json` 时行为逐字节不变**：`foldStage` 对没有 `stage` 字段的需求原样返回；`issue.started` 不带 `stage`、唤醒文案不变、`wb_issue_get` 与 `issueView` 不多出键（`plugin-stages.test.js` 第一条和现有全部测试钉死）。
+**没有 `stages.json` 时行为逐字节不变**：`foldStage` 对没有 `stage` 字段的需求原样返回；`issue.started` 不带 `stage`、唤醒文案不变、`baton_issue_get` 与 `issueView` 不多出键（`plugin-stages.test.js` 第一条和现有全部测试钉死）。
 
 ## 2. 需求上的阶段状态
 
@@ -53,16 +53,16 @@
 | `stage` | 当前阶段 id；开工（`issue.started` 带 `stage`）时进入第一个阶段 |
 | `stageRounds[stageId]` | 该阶段已开始的轮次：进入 = 1，每次 gate 打回、自动续跑（`issue.recovery`）、最终验收打回各 +1；人工解除阻塞重置为 1 |
 | `stageStartedAt` | 进入本阶段（或人工解除阻塞）的时间，超时从这里算 |
-| `stageOutputs[stageId]` | `{ text, at, bySessionId }`，`text` ≤ 3000 字符（截断带标记）；最后阶段取 `wb_issue_submit` 的 `summary` |
+| `stageOutputs[stageId]` | `{ text, at, bySessionId }`，`text` ≤ 3000 字符（截断带标记）；最后阶段取 `baton_issue_submit` 的 `summary` |
 | `stageGate` | 正在等放行：`{ stage, gate, next, eventId, requestedBy, at }`；放行或打回后清空 |
 
 开工时如果需求已经有一个仍然定义着的 `stage`（换机器人的接力开工），就继续该阶段、不重置计数。
 
 **与 `phase`（dev/test）的关系**：定义了阶段的需求开工时 `phase` 置 `null`，之后评论或 `issue.phase` 里带的 `phase` 都不生效——阶段就是唯一的进度轴，不会出现「阶段=设计、phase=test」的矛盾。`issue.started` / `issue.recovery` 的 payload 仍带 `phase: 'dev'`（字段兼容），但没有语义。无阶段的需求 `phase` 规则不变。
 
-## 3. 推进：`wb_stage_advance({ issueId, output, summary?, evidence? })`
+## 3. 推进：`baton_stage_advance({ issueId, output, summary?, evidence? })`
 
-前提：需求 `in_progress`、有 `stage`、当前不是最后一个阶段（最后阶段用 `wb_issue_submit`）。写任何事件**之前**校验：
+前提：需求 `in_progress`、有 `stage`、当前不是最后一个阶段（最后阶段用 `baton_issue_submit`）。写任何事件**之前**校验：
 
 - `output` 非空（下游读的就是它）；
 - **阶段 criteria 只在本阶段推进时校验**，规则与需求级相同（`acceptanceGaps`）：有 `command` 的要 `exitCode === 0` 的证据，没有的要 `verdict`；
@@ -73,8 +73,8 @@
 | gate | 事件 | 结果 |
 |---|---|---|
 | `none` | `issue.stage_advanced` | 直接进入下一阶段，产出写入 `stageOutputs`。原会话自己调的工具，不再唤醒它；工具返回值里的 `brief` 就是下一阶段文案 |
-| `reviewer` | `issue.stage_gate` → `issue.review_requested` | 需求进 `awaiting_acceptance`，复用自动派审：新会话、绑审查机器人、`wake: fresh`，`dedupeKey = stage-review:<gate 事件 id>`，派审过期检查沿用 `reviewStillWanted`。审查员 `wb_issue_review` accept → 进下一阶段；reject → `issue.stage_rejected` 回本阶段、计一轮、按原会话唤醒并带批注 |
-| `human` | `issue.stage_gate` | 需求进 `awaiting_acceptance`，不派审查员。面板的「通过 / 打回」（`reviewIssue`）放行；会话（包括其他 agent）调用 `wb_issue_review` 会被拒绝 |
+| `reviewer` | `issue.stage_gate` → `issue.review_requested` | 需求进 `awaiting_acceptance`，复用自动派审：新会话、绑审查机器人、`wake: fresh`，`dedupeKey = stage-review:<gate 事件 id>`，派审过期检查沿用 `reviewStillWanted`。审查员 `baton_issue_review` accept → 进下一阶段；reject → `issue.stage_rejected` 回本阶段、计一轮、按原会话唤醒并带批注 |
+| `human` | `issue.stage_gate` | 需求进 `awaiting_acceptance`，不派审查员。面板的「通过 / 打回」（`reviewIssue`）放行；会话（包括其他 agent）调用 `baton_issue_review` 会被拒绝 |
 
 **reviewer gate 的派审可恢复（2026-12-19）**：`issue.stage_gate` 先落盘，`issue.review_requested` 是由 `stages.sweep()` 幂等重试的派生动作。sweep 扫 `awaiting_acceptance` + `stageGate.gate='reviewer'` + `stageGate.stage===issue.stage` 的需求；若 `reviewRequest` 已指向该 `submittedEventId` 就跳过，否则从本地 log 读回 gate 事件重建 output/evidence，用原 `dedupeKey = stage-review:<gate 事件 id>` 补发请求。`requestReviewer`/补派失败只写 `runtime.status.lastStageReviewError`（带 issueId），不阻塞其它需求；静默时段 sweep 不跑，结束后再补。被预算/静默/深度闸门压掉的 `review_requested` 仍会投影为 `status:'requested'`，sweep 不会重复派审（人仍可终审）。`advanceStage` 的 best-effort 派审失败不再把已提交的 gate 抛成不可恢复错误。
 
@@ -95,7 +95,7 @@
 
 ## 5. 最后一个阶段 → 验收
 
-最后阶段做完调用 **`wb_issue_submit`**（不是 `wb_stage_advance`，它会报错指路）。提交校验 = 需求级 criteria **加上**最后阶段的 criteria（证据 id 用 `qa.1` 这种），任一缺证据都拒绝、不写事件。非最后阶段调用 `wb_issue_submit` 被拒绝。之后完全是原验收流程：`awaiting_acceptance`、自动派审（`autoReviewer`）、独立验收、`humanFinalAcceptance`；验收打回回到最后阶段并计一轮。
+最后阶段做完调用 **`baton_issue_submit`**（不是 `baton_stage_advance`，它会报错指路）。提交校验 = 需求级 criteria **加上**最后阶段的 criteria（证据 id 用 `qa.1` 这种），任一缺证据都拒绝、不写事件。非最后阶段调用 `baton_issue_submit` 被拒绝。之后完全是原验收流程：`awaiting_acceptance`、自动派审（`autoReviewer`）、独立验收、`humanFinalAcceptance`；验收打回回到最后阶段并计一轮。
 
 CI 门禁（`requireCiPass`，见 [`CI-LINK.md`](CI-LINK.md)）同样只在最终提交与验收时生效；阶段 gate 的放行不看 CI。需求级 criteria 只在最终提交与验收时校验；阶段 criteria 只在该阶段推进时校验（最后阶段的在提交时）。两套 id 不冲突（`crit-N` 与 `<stage>.N`）。
 
@@ -130,8 +130,8 @@ CI 门禁（`requireCiPass`，见 [`CI-LINK.md`](CI-LINK.md)）同样只在最�
 
 ## 9. 未做 / 已知边界
 
-- 面板（2026-11-30）：详情头部显示「阶段 第几/共几 · 名称 · 第 n/上限 轮 · 已停留」，正文下方是阶段轨道与上游产出（折叠；停 gate 时连同待放行的本阶段产出）；停 gate 时验收卡改成「阶段放行 / 打回本阶段」，文案写明「阶段放行，不是需求验收」，不显示需求级标准与「仍要通过」，仍走 `remote.reviewIssue`。阶段名与 `maxRounds` 来自 `getIssue` 详情新带的 `stageDefs`（`service.stageDefsView` 读该需求项目的 `stages.json`），列表行不带。关系页的 `stages` / `stageFlow` 仍未渲染。已在隔离真实宿主 + 浏览器里点过一次 human gate 放行（design → dev），但用的是 ingress 注入的事件，不是真实 agent 走 `wb_stage_advance`。
-- 需求进行中修改 `stages.json`：当前阶段 id 被删掉时 `wb_stage_advance` 报错指路，需求仍可用 `wb_issue_submit` 收尾；阶段顺序改变按新文件计算「下一个」。
+- 面板（2026-11-30）：详情头部显示「阶段 第几/共几 · 名称 · 第 n/上限 轮 · 已停留」，正文下方是阶段轨道与上游产出（折叠；停 gate 时连同待放行的本阶段产出）；停 gate 时验收卡改成「阶段放行 / 打回本阶段」，文案写明「阶段放行，不是需求验收」，不显示需求级标准与「仍要通过」，仍走 `remote.reviewIssue`。阶段名与 `maxRounds` 来自 `getIssue` 详情新带的 `stageDefs`（`service.stageDefsView` 读该需求项目的 `stages.json`），列表行不带。关系页的 `stages` / `stageFlow` 仍未渲染。已在隔离真实宿主 + 浏览器里点过一次 human gate 放行（design → dev），但用的是 ingress 注入的事件，不是真实 agent 走 `baton_stage_advance`。
+- 需求进行中修改 `stages.json`：当前阶段 id 被删掉时 `baton_stage_advance` 报错指路，需求仍可用 `baton_issue_submit` 收尾；阶段顺序改变按新文件计算「下一个」。
 - 阶段 gate 的审查员不受 `reviewerDifferentModel` 约束（那是最终验收派审的规则）。
 - 换机器人后原会话的退役依赖 `retirement` 跟踪到该会话的 handle（本插件开的会话都会跟踪）。
 - 真实 LLM 多阶段闭环、真实宿主上的换机器人开会话未验证（只有 stub 宿主测试与 `host-smoke`）。

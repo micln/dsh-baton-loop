@@ -25,6 +25,8 @@
     "tools.js",
     "tools-progress.js",
     "tools-stages.js",
+    "tool-names.js",
+    "mcp-http.js",
     "stages.js",
     "stage-model.js",
     "progress.js",

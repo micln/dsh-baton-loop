@@ -118,7 +118,7 @@ test('a gh scan links the PR, opens a read-only reviewer; historical comments ar
   const reviewerAgent = plugin.agents.get(request.sessionId)
   assert.ok(reviewerAgent !== undefined)
   const prompt = reviewerAgent.received[0].content[0].text
-  for (const needle of ['只读审查', 'wb_issue_comment', '不要改代码', '不要改状态', '不要调用 wb_issue_review', '不要提交']) {
+  for (const needle of ['只读审查', 'baton_issue_comment', '不要改代码', '不要改状态', '不要调用 baton_issue_review', '不要提交']) {
     assert.ok(prompt.includes(needle), `reviewer prompt mentions ${needle}`)
   }
   assert.equal(api.getIssue(issueId).state, 'in_progress', 'a review request never moves the state')
@@ -197,7 +197,7 @@ test('worktree-mode requirements are polled on their worktree branch and awaitin
   assert.equal(wt.worktree.branch, `baton/${issueId}`)
   assert.equal(wt.state, 'in_progress')
 
-  await callTool(plugin.tools, 'wb_issue_submit', { issueId, summary: 'done', evidence: EVIDENCE }, fakeAgent(lead))
+  await callTool(plugin.tools, 'baton_issue_submit', { issueId, summary: 'done', evidence: EVIDENCE }, fakeAgent(lead))
   await api.pumpNow()
   assert.equal(api.getIssue(issueId).state, 'awaiting_acceptance')
 
@@ -414,7 +414,7 @@ test('enabling the watcher on an accepted requirement does not replay old commen
   const plugin = await started({ mrWatch: 'off', mrReviewer: 'verifier' }, { cliExec: cli.exec })
   const { api, tools, issueId, lead } = plugin
   await api.linkIssue({ issueId, kind: 'pr', url, branch: `baton/${issueId}`, sha: 'acc-sha', bySessionId: 'human' })
-  await callTool(tools, 'wb_issue_submit', { issueId, summary: 'done', evidence: EVIDENCE }, fakeAgent(lead))
+  await callTool(tools, 'baton_issue_submit', { issueId, summary: 'done', evidence: EVIDENCE }, fakeAgent(lead))
   await api.pumpNow()
   await api.reviewIssue({ issueId, verdict: 'accept', by: 'human' })
   assert.equal(api.getIssue(issueId).state, 'accepted')

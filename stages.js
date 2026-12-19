@@ -1,6 +1,6 @@
 /**
  * Multi-stage requirements at runtime: entering the first stage, advancing
- * (`wb_stage_advance`), the three gates, round limits and stage timeouts.
+ * (`baton_stage_advance`), the three gates, round limits and stage timeouts.
  * Definitions and the fold live in stage-model.js; docs/STAGES.md has the
  * design. Every write goes through `emit` → `foldIssue` with `bySessionId`.
  *
@@ -86,10 +86,10 @@ export function createStages({ runtime, trace, emit, knob, getRole, bindRole, pr
   /** Current stage definition, or throws an explanation the agent can act on. */
   function currentStage(issue) {
     if (issue === undefined) throw new Error('no such requirement')
-    if (typeof issue.stage !== 'string') throw new Error(`requirement ${issue.id} has no stages; finish it with wb_issue_submit`)
+    if (typeof issue.stage !== 'string') throw new Error(`requirement ${issue.id} has no stages; finish it with baton_issue_submit`)
     const stages = stagesFor(issue)
     const index = stageIndex(stages, issue.stage)
-    if (index === -1) throw new Error(`stage "${issue.stage}" is no longer defined in .baton/stages.json; fix the file or finish with wb_issue_submit`)
+    if (index === -1) throw new Error(`stage "${issue.stage}" is no longer defined in .baton/stages.json; fix the file or finish with baton_issue_submit`)
     return { stages, index, stage: stages[index] }
   }
 
@@ -221,13 +221,13 @@ export function createStages({ runtime, trace, emit, knob, getRole, bindRole, pr
     }
   }
 
-  /** `wb_stage_advance`. */
+  /** `baton_stage_advance`. */
   async function advanceStage({ issueId, output, summary, evidence, bySessionId }) {
     refreshProjects()
     const issue = runtime.store.get('issues', issueId)?.issue
     const { stages, index, stage } = currentStage(issue)
     if (issue.state !== 'in_progress') throw new Error(`requirement ${issueId} is ${issue.state}; only an in-progress stage can advance`)
-    if (index === stages.length - 1) throw new Error(`"${stage.id}" is the last stage: finish it with wb_issue_submit (evidence covers the requirement criteria and ${stage.id}.N)`)
+    if (index === stages.length - 1) throw new Error(`"${stage.id}" is the last stage: finish it with baton_issue_submit (evidence covers the requirement criteria and ${stage.id}.N)`)
     const text = clipText(output, STAGE_OUTPUT_LIMIT)
     if (text === '') throw new Error('output is required: it is what the next stage reads')
     // Stage criteria are checked here, for this stage only, before any write.

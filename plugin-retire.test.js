@@ -9,7 +9,7 @@ async function started(hooks = {}) {
   const plugin = await boot({ config: { cwd: fixture().root, agentLoadDefault: 1 }, ...hooks })
   const author = fakeAgent('session-author')
   plugin.agents.set('session-author', author)
-  const created = await callTool(plugin.tools, 'wb_issue_create', { title: 'finish me' }, author)
+  const created = await callTool(plugin.tools, 'baton_issue_create', { title: 'finish me' }, author)
   await plugin.api.assignIssue({ issueId: created.issueId, assignee: 'steward', by: 'human' })
   const issue = plugin.api.getIssue(created.issueId)
   assert.equal(issue.state, 'in_progress')
@@ -25,7 +25,7 @@ test('a submitted requirement ends its follow-up session', async () => {
   const sessionId = issue.leadSessionId
   const worker = agents.get(sessionId)
 
-  const submitted = await callTool(tools, 'wb_issue_submit', { issueId: issue.id, summary: 'done' }, worker)
+  const submitted = await callTool(tools, 'baton_issue_submit', { issueId: issue.id, summary: 'done' }, worker)
   assert.equal(submitted.state, 'awaiting_acceptance')
 
   await settle()
@@ -39,7 +39,7 @@ test('a submitted requirement ends its follow-up session', async () => {
 test('accepting a requirement ends its follow-up session', async () => {
   const { api, tools, agents, issue } = await started()
   const sessionId = issue.leadSessionId
-  await callTool(tools, 'wb_issue_submit', { issueId: issue.id, summary: 'done' }, agents.get(sessionId))
+  await callTool(tools, 'baton_issue_submit', { issueId: issue.id, summary: 'done' }, agents.get(sessionId))
   await settle()
 
   // The submit above already retired it; accepting must stay a no-op rather
@@ -62,7 +62,7 @@ test('a comment arriving before the session drains keeps it alive', async () => 
   worker.status = 'running'
   worker.whenIdle = () => new Promise(resolve => setTimeout(resolve, 40))
 
-  await callTool(tools, 'wb_issue_submit', { issueId: issue.id, summary: 'done' }, worker)
+  await callTool(tools, 'baton_issue_submit', { issueId: issue.id, summary: 'done' }, worker)
   await api.addComment({ issueId: issue.id, body: 'one more thing', by: 'human' })
   await settle()
   await settle()
@@ -81,7 +81,7 @@ test('a comment on a retired requirement resumes the same session', async () => 
   // can still reach the agent after the fact.
   const { api, tools, agents, issue } = await started()
   const sessionId = issue.leadSessionId
-  await callTool(tools, 'wb_issue_submit', { issueId: issue.id, summary: 'done' }, agents.get(sessionId))
+  await callTool(tools, 'baton_issue_submit', { issueId: issue.id, summary: 'done' }, agents.get(sessionId))
   await settle()
   assert.equal(agents.has(sessionId), false)
 

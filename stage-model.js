@@ -94,7 +94,7 @@ export function parseStages(raw) {
         if (Object.keys(criterion).some(key => key !== 'text' && key !== 'command')) return { error: `${where} only takes text and command` }
         if (typeof criterion.text !== 'string' || criterion.text.trim() === '' || criterion.text.length > 2000) return { error: `${where}.text must be 1-2000 characters` }
         if (criterion.command !== undefined && (typeof criterion.command !== 'string' || criterion.command.length > 2000)) return { error: `${where}.command must be a string of at most 2000 characters` }
-        // Namespaced ids: the last stage's evidence rides `wb_issue_submit`
+        // Namespaced ids: the last stage's evidence rides `baton_issue_submit`
         // next to the requirement's own `crit-N` rows, so they must not collide.
         const entry = { id: `${item.id}.${n + 1}`, text: criterion.text.trim() }
         if (typeof criterion.command === 'string' && criterion.command.trim() !== '') entry.command = criterion.command.trim()
@@ -176,7 +176,7 @@ export function stageBrief(issue, stages, stageId, { note } = {}) {
   const stage = stages[index]
   const last = index === stages.length - 1
   const lines = [
-    `需求 ${issue.id}「${issue.title}」当前阶段 ${index + 1}/${stages.length}：${stage.label}（${stage.id}）。需求正文与验收标准用 wb_issue_get 查看。`,
+    `需求 ${issue.id}「${issue.title}」当前阶段 ${index + 1}/${stages.length}：${stage.label}（${stage.id}）。需求正文与验收标准用 baton_issue_get 查看。`,
     ...criteriaLines(stage),
   ]
   if (typeof note === 'string' && note.trim() !== '') lines.push(`本阶段被打回，批注：${note.trim()}`)
@@ -186,11 +186,11 @@ export function stageBrief(issue, stages, stageId, { note } = {}) {
     for (const item of upstream) lines.push(`### ${item.label}（${item.id}）`, issue.stageOutputs[item.id].text)
   }
   lines.push(last
-    ? `这是最后一个阶段：做完调用 wb_issue_submit（issueId=${issue.id}），evidence 同时覆盖需求验收标准与本阶段标准。`
-    : `做完本阶段调用 wb_stage_advance（issueId=${issue.id}，output=本阶段的结构化产出，下游阶段会读到它）。`)
-  lines.push(`卡住就调用 wb_issue_block（issueId=${issue.id}，reason=原因），别默默停下。`)
+    ? `这是最后一个阶段：做完调用 baton_issue_submit（issueId=${issue.id}），evidence 同时覆盖需求验收标准与本阶段标准。`
+    : `做完本阶段调用 baton_stage_advance（issueId=${issue.id}，output=本阶段的结构化产出，下游阶段会读到它）。`)
+  lines.push(`卡住就调用 baton_issue_block（issueId=${issue.id}，reason=原因），别默默停下。`)
   const text = lines.join('\n')
-  return text.length > STAGE_BRIEF_LIMIT ? `${text.slice(0, STAGE_BRIEF_LIMIT)}\n…（已截断，完整上游产出用 wb_issue_get 的 stageOutputs 查看）` : text
+  return text.length > STAGE_BRIEF_LIMIT ? `${text.slice(0, STAGE_BRIEF_LIMIT)}\n…（已截断，完整上游产出用 baton_issue_get 的 stageOutputs 查看）` : text
 }
 
 /** Stage counters on entering `stageId` at `ts`. */
@@ -290,7 +290,7 @@ export function foldStage(prev, next, event) {
 }
 
 /**
- * Read-only stage fields for a view (`wb_issue_get`, panel `issueView`).
+ * Read-only stage fields for a view (`baton_issue_get`, panel `issueView`).
  * Empty for a requirement without a stage, so unstaged views keep their keys.
  */
 export function stageView(issue) {

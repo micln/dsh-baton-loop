@@ -286,7 +286,7 @@ test('generic mr_comment matches by explicit issueId, branch and linked PR url; 
 test('an external MR comment reopens accepted work with state in_progress; a closed requirement is skipped', async () => {
   const plugin = await started()
   const { api, tools, issueId, lead } = plugin
-  await callTool(tools, 'wb_issue_submit', { issueId, summary: 'done', evidence: EVIDENCE }, fakeAgent(lead))
+  await callTool(tools, 'baton_issue_submit', { issueId, summary: 'done', evidence: EVIDENCE }, fakeAgent(lead))
   await api.pumpNow()
   assert.equal(api.getIssue(issueId).state, 'awaiting_acceptance')
   const accepted = await api.reviewIssue({ issueId, verdict: 'accept', by: 'human' })
@@ -355,7 +355,7 @@ test('a signed GitHub pull_request synchronize opens one fresh read-only reviewe
   assert.deepEqual(payload.wake, { mode: 'fresh' })
   assert.deepEqual([payload.automated, payload.by, payload.bySessionId, payload.via, payload.externalEventId], [true, 'mr', 'external:github', 'mr', request.causationId])
   assert.deepEqual(payload.model, { provider: 'test', model: 'test-1' })
-  for (const needle of [issueId, 'ship it', PR_URL, 'sha-1', `baton/${issueId}`, 'Add login PR', '只读审查', 'wb_issue_comment', '不要改代码', '不要改状态', '不要调用 wb_issue_review', '不要提交']) {
+  for (const needle of [issueId, 'ship it', PR_URL, 'sha-1', `baton/${issueId}`, 'Add login PR', '只读审查', 'baton_issue_comment', '不要改代码', '不要改状态', '不要调用 baton_issue_review', '不要提交']) {
     assert.ok(payload.summary.includes(needle), `summary mentions ${needle}`)
   }
   assert.ok(JSON.stringify(payload).length < 16 * 1024)
@@ -370,12 +370,12 @@ test('a signed GitHub pull_request synchronize opens one fresh read-only reviewe
   assert.match(text, /issue\.mr_review_requested/)
   assert.match(text, /Add login PR/)
   assert.match(text, /只读审查/)
-  assert.match(text, /wb_issue_comment/)
+  assert.match(text, /baton_issue_comment/)
   assert.match(text, /不要改代码/)
   assert.match(text, /不要改状态/)
-  assert.match(text, /不要调用 wb_issue_review/)
+  assert.match(text, /不要调用 baton_issue_review/)
   assert.match(text, /不要提交/)
-  assert.equal(text.includes('核完调用 wb_issue_review'), false, 'unlike acceptance review, this never asks for wb_issue_review')
+  assert.equal(text.includes('核完调用 baton_issue_review'), false, 'unlike acceptance review, this never asks for baton_issue_review')
   assert.equal(api.getIssue(issueId).state, 'in_progress', 'a review request never moves the state')
   assert.equal(plugin.agents.get(lead).received.length, leadBefore, 'the follower is not woken by the reviewer request')
   const woke = decisionsOf(api, 'issue.mr_review_requested')
@@ -422,7 +422,7 @@ test('an awaiting_acceptance requirement gets a reviewer from a generic pr synch
   const created = []
   const plugin = await started({ mrReviewer: 'verifier' }, { createHook: options => created.push(options) })
   const { api, tools, issueId, lead } = plugin
-  await callTool(tools, 'wb_issue_submit', { issueId, summary: 'done', evidence: EVIDENCE }, fakeAgent(lead))
+  await callTool(tools, 'baton_issue_submit', { issueId, summary: 'done', evidence: EVIDENCE }, fakeAgent(lead))
   await api.pumpNow()
   assert.equal(api.getIssue(issueId).state, 'awaiting_acceptance')
 
@@ -440,7 +440,7 @@ test('an awaiting_acceptance requirement gets a reviewer from a generic pr synch
   assert.equal(payload.prUrl, 'https://codeup.example/mr/9')
   assert.equal(payload.bySessionId, 'external:generic')
   assert.equal(requests[0].dedupeKey, `mr-review:${issueId}:https://codeup.example/mr/9:gsha-1`)
-  for (const needle of [issueId, 'ship it', 'https://codeup.example/mr/9', 'gsha-1', 'feat/x', 'Generic MR', '只读审查', 'wb_issue_comment']) {
+  for (const needle of [issueId, 'ship it', 'https://codeup.example/mr/9', 'gsha-1', 'feat/x', 'Generic MR', '只读审查', 'baton_issue_comment']) {
     assert.ok(payload.summary.includes(needle), `summary mentions ${needle}`)
   }
   assert.equal(api.runtime.status.lastMrLink.via, 'explicit')
@@ -512,7 +512,7 @@ test('only in_progress and awaiting_acceptance requirements trigger a PR review 
   const assigned = await plugin.api.assignIssue({ issueId: issue.id, assignee: 'steward', by: 'human' })
   assert.equal(assigned.state, 'in_progress')
   assert.equal(created.length, 1)
-  await callTool(plugin.tools, 'wb_issue_submit', { issueId: issue.id, summary: 'done', evidence: EVIDENCE }, fakeAgent(assigned.leadSessionId))
+  await callTool(plugin.tools, 'baton_issue_submit', { issueId: issue.id, summary: 'done', evidence: EVIDENCE }, fakeAgent(assigned.leadSessionId))
   await plugin.api.pumpNow()
   await plugin.api.reviewIssue({ issueId: issue.id, verdict: 'accept', by: 'human' })
   assert.equal(plugin.api.getIssue(issue.id).state, 'accepted')
@@ -588,7 +588,7 @@ test('a queued MR review request is dropped after the requirement is accepted', 
   const created = []
   const plugin = await started({ mrReviewer: 'verifier' }, { createHook: options => created.push(options) })
   const { api, tools, issueId, lead } = plugin
-  await callTool(tools, 'wb_issue_submit', { issueId, summary: 'done', evidence: EVIDENCE }, fakeAgent(lead))
+  await callTool(tools, 'baton_issue_submit', { issueId, summary: 'done', evidence: EVIDENCE }, fakeAgent(lead))
   await api.reviewIssue({ issueId, verdict: 'accept', by: 'human' })
   assert.equal(api.getIssue(issueId).state, 'accepted')
   const before = created.length

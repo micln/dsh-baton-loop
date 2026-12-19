@@ -5,6 +5,7 @@
  * Extracted from index.js; behaviour is unchanged. State lives in `runtime`
  * (`store`, `roleApplies`, `ownedAgents`, `status`), so this module holds none.
  */
+import { normalizeToolNames } from './tool-names.js'
 
 /**
  * @param {object} deps
@@ -34,11 +35,24 @@ const BIND_PREFIX = 'roleOf_'
 function listRoles() {
   return runtime.store.entries('rules')
     .filter(([, row]) => row.role !== undefined)
-    .map(([, row]) => row.role)
+    .map(([, row]) => normalizeRole(row.role))
 }
 
 function getRole(id) {
-  return runtime.store.get('rules', `${ROLE_PREFIX}${id}`)?.role
+  const role = runtime.store.get('rules', `${ROLE_PREFIX}${id}`)?.role
+  return role === undefined ? undefined : normalizeRole(role)
+}
+
+/**
+ * Read one stored role with legacy `wb_*` tool names mapped to current names.
+ * The record is not rewritten; the next save persists the new names.
+ */
+function normalizeRole(role) {
+  return {
+    ...role,
+    allow: normalizeToolNames(role.allow),
+    deny: normalizeToolNames(role.deny),
+  }
 }
 
 /**
@@ -55,8 +69,8 @@ function normalizeAvatar(value) {
 function saveRole(input) {
   const id = typeof input?.id === 'string' ? input.id.trim() : ''
   if (id === '') throw new Error('role id is required')
-  const allow = Array.isArray(input.allow) ? input.allow.filter(name => typeof name === 'string' && name !== '') : []
-  const deny = Array.isArray(input.deny) ? input.deny.filter(name => typeof name === 'string' && name !== '') : []
+  const allow = normalizeToolNames(input.allow)
+  const deny = normalizeToolNames(input.deny)
   if (allow.length > 0 && deny.length > 0) throw new Error('a role uses either allow or deny, not both')
   const role = {
     id,
@@ -184,10 +198,10 @@ function applyRolePolicy(sessionId) {
   }
   if (agent === undefined) return 'no-agent'
   const filter = {}
-  const renamed = { wb_role_list: 'wb_bot_list', wb_role_save: 'wb_bot_save', wb_role_bind: 'wb_bot_bind' }
-  const normalizeTools = names => [...new Set(names.map(name => Object.hasOwn(renamed, name) ? renamed[name] : name))]
-  if (role.allow.length > 0) filter.allow = normalizeTools(role.allow)
-  if (role.deny.length > 0) filter.deny = normalizeTools(role.deny)
+  const allow = normalizeToolNames(role.allow)
+  const deny = normalizeToolNames(role.deny)
+  if (allow.length > 0) filter.allow = allow
+  if (deny.length > 0) filter.deny = deny
   const empty = filter.allow === undefined && filter.deny === undefined
   const signature = JSON.stringify([roleId, filter])
   if (previous?.agent === agent && previous.signature === signature) return empty ? 'empty' : 'applied'

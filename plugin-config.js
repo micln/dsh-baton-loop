@@ -21,6 +21,12 @@ export const DEFAULTS = Object.freeze({
   wakeFlushTimeoutMs: 2_000,
   factoryRetry: Object.freeze({ attempts: 40, delayMs: 250 }),
   ingress: Object.freeze({ github: undefined, generic: undefined }),
+  /**
+   * Streamable HTTP MCP endpoint at `/mcp`. Disabled unless `token` resolves to
+   * a non-empty string (`env:NAME` reads the environment at request time).
+   * `cwd` is the default project directory for callers that omit `?cwd=`.
+   */
+  mcp: Object.freeze({ token: undefined, cwd: undefined }),
   notify: Object.freeze({ outbound: Object.freeze([]) }),
   agentDefaults: Object.freeze({}),
   /**
@@ -151,6 +157,10 @@ export function normalizeConfig(raw) {
     quietHours: Array.isArray(config.quietHours) ? config.quietHours : [],
     rulesSeed: Array.isArray(config.rulesSeed) ? config.rulesSeed : [],
     ingress: { ...DEFAULTS.ingress, ...(config.ingress ?? {}) },
+    mcp: {
+      token: typeof config.mcp?.token === 'string' && config.mcp.token.trim() !== '' ? config.mcp.token.trim() : undefined,
+      cwd: typeof config.mcp?.cwd === 'string' && config.mcp.cwd.trim() !== '' ? config.mcp.cwd.trim() : undefined,
+    },
     notify: { ...DEFAULTS.notify, ...(config.notify ?? {}) },
   }
 }

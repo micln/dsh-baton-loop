@@ -18,18 +18,19 @@ DSH 已经知道怎么在会话里跑一个 agent，但不知道**什么事件�
 
 | 面 | 作用 |
 |---|---|
-| `wb_issue_create` | 建 issue：标题、正文、标签、**验收标准**、可选主会话、可选所属项目、可选 `assignee`。trim 后非空的 assignee 会在创建后追加 `issue.assigned`，让需求离开需求池、进入队列并按该机器人/预设唤醒；空白或缺省保持旧的留池行为。 |
-| `wb_issue_comment` | 在 issue 下评论，可顺带改状态、标签、负责人。 |
-| `wb_issue_get` / `wb_issue_list` | 读单个 issue 及其评论尾部，或按项目、状态、标签列 issue。 |
-| `wb_issue_submit` / `wb_issue_review` / `wb_issue_block` | 提交验收（带证据）、通过或打回、报告阻塞。 |
-| `wb_progress_update` | 记录需求进度：试过什么、卡在哪、下一步（可附备注）；不唤醒、不改状态，`wb_issue_get` 读回。 |
-| `wb_task_dispatch` | 派任务：复用某个会话，或按宿主预设 / 机器人 id 开新会话（机器人 id 用默认预设，并套用它的提示词与工具策略）。 |
-| `wb_task_complete` | 结束任务；完成结果回到派发它的会话。 |
-| `wb_bus_emit` / `wb_bus_tail` | 往总线发任意事件 / 读最新事件。 |
+| `baton_issue_create` | 建 issue：标题、正文、标签、**验收标准**、可选主会话、可选所属项目、可选 `assignee`。trim 后非空的 assignee 会在创建后追加 `issue.assigned`，让需求离开需求池、进入队列并按该机器人/预设唤醒；空白或缺省保持旧的留池行为。 |
+| `baton_issue_comment` | 在 issue 下评论，可顺带改状态、标签、负责人。 |
+| `baton_issue_get` / `baton_issue_list` | 读单个 issue 及其评论尾部，或按项目、状态、标签列 issue。 |
+| `baton_issue_submit` / `baton_issue_review` / `baton_issue_block` | 提交验收（带证据）、通过或打回、报告阻塞。 |
+| `baton_progress_update` | 记录需求进度：试过什么、卡在哪、下一步（可附备注）；不唤醒、不改状态，`baton_issue_get` 读回。 |
+| `baton_task_dispatch` | 派任务：复用某个会话，或按宿主预设 / 机器人 id 开新会话（机器人 id 用默认预设，并套用它的提示词与工具策略）。 |
+| `baton_task_complete` | 结束任务；完成结果回到派发它的会话。 |
+| `baton_bus_emit` / `baton_bus_tail` | 往总线发任意事件 / 读最新事件。 |
 | issue 看板 | 壳里的整页（`main` 面板），侧栏一行进入：issue 列表、Markdown 正文、评论与唤醒决策合并的活动流、置底评论框。 |
 | HTTP 入口 | `POST /workbench/ingress/generic`、`POST /workbench/ingress/github`（可选 HMAC；请求体上限 256 KiB，超限返回 413）。 |
+| MCP 端点 | `POST /mcp`（Streamable HTTP MCP，Bearer token，默认关闭；MCP 工具名不带前缀，见 [`docs/MCP.md`](docs/MCP.md)）。 |
 
-面板与 HTTP 入口需要带 web server 的宿主（`web` / `desktop` profile）。headless profile 下面板不出现，总线、工具、存储照常工作——插件按「装到哪都能跑、缺能力就安静降级」写的。
+面板、HTTP 入口与 MCP 端点需要带 web server 的宿主（`web` / `desktop` profile）。headless profile 下面板不出现，总线、工具、存储照常工作——插件按「装到哪都能跑、缺能力就安静降级」写的。
 
 看板是壳里的整页，不是浮层抽屉：插件注册一个 `main` 面板和一行 `sidebar.panellist`（同一个 id），点这行就在中间栏打开，和宿主自带的「插件」页并列。给 URL 加 `?wbdebug=1` 可以看到 client 半卡在哪一步。
 
@@ -41,8 +42,8 @@ issue 归属「它要做的项目（DSH 工作区）」：工具拿会话 cwd �
 
 面板把项目切换放在状态筛选同一行的右端：最近用过的 3 个项目常驻成按钮，点一次就切；
 鼠标移到项目控件上就展开完整列表（`全部项目 · 7`、`dsh-suite · 3`、`未归属 · 2`），
-再点一次即选中。面板侧（`listIssues(limit, workspace)`、`workspaces()`）和 `wb_issue_list({ workspace })`
-都按它过滤，`wb_issue_create({ workspace })` 可以故意把 issue 归到别的项目。
+再点一次即选中。面板侧（`listIssues(limit, workspace)`、`workspaces()`）和 `baton_issue_list({ workspace })`
+都按它过滤，`baton_issue_create({ workspace })` 可以故意把 issue 归到别的项目。
 选中的项目会记住，刷新后行内仍不重复显示项目名，而不是悄悄退回「全部项目」。
 
 ### 项目数据与共享
@@ -79,7 +80,7 @@ node migrate-lean.mjs --project <项目绝对路径> --source <域目录> [--sou
 - **验收框是唯一需要跳出来的东西。** 它是浅琥珀色决策卡，标着「需要你决定」；待验收时它取代评论框。无需批注即可通过验收；输入批注后才会出现「打回」。回车按批注打回，Shift+回车换行。**通过的批注**保存在需求上（`acceptedNote`），显示为详情里的「验收批注」；批注随验收结果一起写入，不再额外发一条评论，也不会先唤醒会话。
 - **搜索、键盘与密度。** 工具栏左端是搜索框（标题、正文、项目名、负责人、标签），右侧「紧凑 / 舒适」切换行距；`/` 聚焦搜索、`j`/`k` 在可见列表里上下移动、`Enter` 重开当前需求，搜索框里 `Esc` 清空并退出。快捷键在输入框、下拉、contenteditable 里都不抢键。
 - **「需要我」里能直接处理。** 这个筛选下，待人验收的行右侧出现「通过验收」、受阻的行出现「解除阻塞」，点一下就走 `remote.reviewIssue` / `remote.unblockIssue`，不用先打开详情；会话卡在提问/授权上的行出现「去会话处理」，直接跳到对应会话——回答本身仍然在那边输入区完成。其余筛选不显示这些按钮。
-- **详情里能看到循环信息。** 头部显示阶段（第几阶段、第几轮 / 上限、已停留多久）、worktree 分支（点一下复制路径；不提供打开目录按钮）和最新 CI 结论（成功 / 失败 / 进行中 / 未收到，可点开 check 链接）；CI 失败的需求在列表行上也有红色「CI 失败」。正文下方依次是：阶段轨道和上游阶段的产出（可折叠）；**进度**（试过 / 卡在 / 下一步 / 备注，以及最近一次打回批注），面板只读，由 agent 用 `wb_progress_update` 写；**CI 与 PR**（失败的 check 排第一、红色显示，PR 列表带打开 / 已合并 / 已关闭）。受阻详情会写明这是需要你处理的阻塞，还是 agent 自己能解决的。
+- **详情里能看到循环信息。** 头部显示阶段（第几阶段、第几轮 / 上限、已停留多久）、worktree 分支（点一下复制路径；不提供打开目录按钮）和最新 CI 结论（成功 / 失败 / 进行中 / 未收到，可点开 check 链接）；CI 失败的需求在列表行上也有红色「CI 失败」。正文下方依次是：阶段轨道和上游阶段的产出（可折叠）；**进度**（试过 / 卡在 / 下一步 / 备注，以及最近一次打回批注），面板只读，由 agent 用 `baton_progress_update` 写；**CI 与 PR**（失败的 check 排第一、红色显示，PR 列表带打开 / 已合并 / 已关闭）。受阻详情会写明这是需要你处理的阻塞，还是 agent 自己能解决的。
 - **验收卡上的阶段放行与机器初审。** 停在 human gate 时，卡片写「阶段放行：<阶段名>」「阶段放行，不是需求验收」，按钮是「阶段放行」/「打回本阶段」（仍走 `remote.reviewIssue`，宿主识别为阶段 gate）；这里不显示需求级验收标准，它们在最终验收时才校验。开了自动派审时，卡片显示审查员的结论与批注，通过时标「机器初审已通过，待你终审」。
 - **草稿不会丢。** 评论与验收批注按 issue 分别存在 `dsh-baton-loop:drafts:v1`（最多 40 条、每条 4000 字符），切走再回来、刷新页面都还在；发送或打回成功后清掉对应字段。
 - **时间线把连续唤醒折叠。** 连续的 L2/L3/L4 投递决策会合并成一行「自动唤醒 × N · #首–#尾」，点开看每一条；单条不折叠。被拦截的决策单独成行，不参与合并。
@@ -94,7 +95,7 @@ node migrate-lean.mjs --project <项目绝对路径> --source <域目录> [--sou
 
 - **评论就是唤醒的手柄，但它不会新建会话。** issue 绑了会话，评论会唤醒那个会话；没绑，评论照样记录，总线同时落一条 *未路由* 决策——在同一条活动流里能看到，不会有东西悄悄消失。写评论也不会顺带推进别的需求：不会认领需求池里的单、不会启动排队的单、不会复活停滞的会话。
 - **需求正文可以直接改。** 点正文就进入编辑；`⌘/Ctrl+Enter` 保存、`Esc` 取消，正文里的链接仍然照常打开而不是开始编辑。保存写的是一条 `issue.updated` 事件：活动流里看得到，不改工作流状态，也不唤醒任何人。正文可以改成空；标题不在这里改。
-- **建单有两个入口：人用右上「＋ 新建需求」，agent 调 `wb_issue_create`。** 面板会打开右侧抽屉，要填标题、正文和**所属工作区**（必填），再选「指定智能体跟进」：默认「自动分配」交给可用的智能体；选「不分配（留在需求池）」就只进池，等你以后手动指派；也可以直接点名机器人，在有并发容量时开始工作。空面板上的卡片写了三步操作，并提供一键复制的话术，新装完就有明确下一步。
+- **建单有两个入口：人用右上「＋ 新建需求」，agent 调 `baton_issue_create`。** 面板会打开右侧抽屉，要填标题、正文和**所属工作区**（必填），再选「指定智能体跟进」：默认「自动分配」交给可用的智能体；选「不分配（留在需求池）」就只进池，等你以后手动指派；也可以直接点名机器人，在有并发容量时开始工作。空面板上的卡片写了三步操作，并提供一键复制的话术，新装完就有明确下一步。
 
 投递成功的决策读作 `#seq 事件类型 层级 → 去向`：层级是「生产者指定会话 / 任务完成回执 / 需求绑定会话 / 规则命中 / 未路由」这样的中文短语，事件类型说明是哪一步（需求创建、指派、开局、提交……），去向是会话标题（没绑会话时写「未知会话」，不留空壳）。被拦截的显示 `#seq 事件类型` 和「已拦截: 闸门」，写明是哪道闸门拦下的（级联深度、静默时段、预算、并发名额、自己唤醒自己，或没有命中），能解释结果的再补一句，例如「→ 无处可唤醒：当时还没有跟进会话，也没有命中的规则」。这些序号属于本机；唤醒次数及其展示须在存储集成后验证。
 
@@ -105,7 +106,7 @@ node migrate-lean.mjs --project <项目绝对路径> --source <域目录> [--sou
 
 **中断后续跑。** 工作台会定期检查停滞的进行中需求和已派发子任务，尝试在原会话恢复，而不是另开会话；已经排队的消息会先被唤醒。恢复需要原会话及其预设仍可用。旧数据若没有可靠的会话关联，或恢复反复失败，需要人工处理；达到续跑上限后需求会被标为受阻并写明原因「自动续跑已达 N 次，需人工处理」，不再占用并发槽；会话修好后解除受阻即可重新获得续跑预算。静默时段内这套续跑整体暂停：不请求唤醒、也不消耗次数，不会因为根本没发生的唤醒把需求标成受阻。会话消息与工作台记录不能原子提交，异常退出时无法保证恰好执行一次；请检查原会话记录后再处理。
 
-**进度记录。** 每条需求有一份进度记录（试过什么、卡在哪、下一步，外加可选备注），存在需求状态文件里。agent 在关键节点调用 `wb_progress_update` 写入，`wb_issue_get` 读回；写进度不唤醒任何会话，也不改变需求状态。续跑、打回、解除阻塞和子任务续跑唤醒时，如果有记录，唤醒消息会附上「上次进度」一节；打回时验收批注单独记为「最近一次打回批注」，只保留最新一条。各字段有长度上限，超出截断。细节见 [docs/PROGRESS.md](docs/PROGRESS.md)。
+**进度记录。** 每条需求有一份进度记录（试过什么、卡在哪、下一步，外加可选备注），存在需求状态文件里。agent 在关键节点调用 `baton_progress_update` 写入，`baton_issue_get` 读回；写进度不唤醒任何会话，也不改变需求状态。续跑、打回、解除阻塞和子任务续跑唤醒时，如果有记录，唤醒消息会附上「上次进度」一节；打回时验收批注单独记为「最近一次打回批注」，只保留最新一条。各字段有长度上限，超出截断。细节见 [docs/PROGRESS.md](docs/PROGRESS.md)。
 
 细节与工具清单见 [docs/workbench-user-journey.md](../docs/workbench-user-journey.md)。
 
@@ -116,9 +117,9 @@ node migrate-lean.mjs --project <项目绝对路径> --source <域目录> [--sou
 - **带命令**的断言必须有一条执行同一条命令（trim 后比较）且退出码为 0 的证据才算通过；
 - **不带命令**的断言由提交者自述、由验收人确认。
 
-`wb_issue_create({ criteria: [{ text, command }] })` 建标准；面板新建抽屉里一行一条，写成 `说明 :: 命令`；详情页可以就地编辑同一份清单。改断言会清空旧证据：旧措辞的证据不能拿来支持新断言。等待验收期间断言冻结，写错了先打回。
+`baton_issue_create({ criteria: [{ text, command }] })` 建标准；面板新建抽屉里一行一条，写成 `说明 :: 命令`；详情页可以就地编辑同一份清单。改断言会清空旧证据：旧措辞的证据不能拿来支持新断言。等待验收期间断言冻结，写错了先打回。
 
-`wb_issue_submit` 必须为每条断言给一条证据：
+`baton_issue_submit` 必须为每条断言给一条证据：
 
 ```json
 [{ "criterionId": "crit-1", "command": "npm test", "exitCode": 0, "digest": "sha256:…" },
@@ -135,7 +136,7 @@ node migrate-lean.mjs --project <项目绝对路径> --source <域目录> [--sou
 
 ### 自动派审
 
-设置 `autoReviewer: verifier`（全局或项目的 `.baton/settings.json`；默认关）后，需求每进一次「待验收」，就为该机器人**新开一个会话**做审查：唤醒消息里带验收标准与提交的证据，要求逐条复核、有命令就重跑，然后调用 `wb_issue_review`。同一次提交只派一次。
+设置 `autoReviewer: verifier`（全局或项目的 `.baton/settings.json`；默认关）后，需求每进一次「待验收」，就为该机器人**新开一个会话**做审查：唤醒消息里带验收标准与提交的证据，要求逐条复核、有命令就重跑，然后调用 `baton_issue_review`。同一次提交只派一次。
 
 - `humanFinalAcceptance`（默认 `true`）：审查员通过只记「机器初审」（需求上的 `machineReview`），需求仍等人终审；设为 `false` 时审查员通过直接进入已验收。审查员打回照旧回到进行中并唤醒跟进会话。
 - `reviewerDifferentModel`（默认 `false`）：开启后，审查员与跟进会话的有效模型相同——或任一边取不到——就不派审，记一条诊断并（若订阅了）通知人。机器人填了模型时，审查会话会用那个模型。
@@ -145,7 +146,7 @@ node migrate-lean.mjs --project <项目绝对路径> --source <域目录> [--sou
 
 `notify.outbound` 每项是 `{ url, secret?, events?, format? }`。不写 `events` 只发 `task.completed`（与以前一致）；可订阅 `issue.blocked`、`issue.submitted`、`issue.machine_reviewed`（审查员结论）、`issue.review_skipped`（审查员未派出）、`issue.ci`（某提交第一次 CI 失败）、`issue.pr_merged`、`task.failed`、`task.completed`。`format: dingtalk` 按钉钉自定义机器人发 markdown（需求标题、状态、原因、项目），配了 `secret` 按钉钉加签（`timestamp` + `sign`）；`secret` 支持 `env:变量名`。发送失败只记诊断，不重试、不阻塞。
 
-`wb_issue_block` 可带 `needs: 'agent'`，表示 agent 自己能解决的阻塞（例如在等子任务），不发通知；默认 `human` 会通知。自动停止（续跑或预算耗尽、启动失败、子任务失败）一律按 `human`。细节见 [docs/REVIEW-NOTIFY.md](docs/REVIEW-NOTIFY.md)。
+`baton_issue_block` 可带 `needs: 'agent'`，表示 agent 自己能解决的阻塞（例如在等子任务），不发通知；默认 `human` 会通知。自动停止（续跑或预算耗尽、启动失败、子任务失败）一律按 `human`。细节见 [docs/REVIEW-NOTIFY.md](docs/REVIEW-NOTIFY.md)。
 
 ## 多阶段需求（可选，按项目）
 
@@ -159,11 +160,11 @@ node migrate-lean.mjs --project <项目绝对路径> --source <域目录> [--sou
 ] }
 ```
 
-需求开工即进入第一个阶段（此后 dev/test 的 `phase` 不再使用）。agent 用 `wb_stage_advance({ issueId, output, evidence? })` 结束一个阶段：此时校验本阶段的验收标准，产出交给之后所有阶段。gate `none` 直接进入下一阶段；`reviewer` 复用自动派审为审查机器人新开会话，通过进入下一阶段、打回留在本阶段并计一轮；`human` 停在待验收，等人在面板通过或打回。下一阶段指定了别的 `bot` 时需求回到队列，由队列为该机器人开新会话，唤醒文案带阶段名、本阶段标准和上游产出，原会话退役。最后一个阶段用 `wb_issue_submit` 收尾（需求级标准 + 最后阶段标准），之后走原有验收。超过 `maxRounds`（gate 打回、自动续跑都计轮）或停留超过 `timeoutMs` 时自动阻塞交给人（照常通知；静默时段不计数、不升级）。文件非法会报告原因，该项目按无阶段运行。细节见 [`docs/STAGES.md`](docs/STAGES.md)。
+需求开工即进入第一个阶段（此后 dev/test 的 `phase` 不再使用）。agent 用 `baton_stage_advance({ issueId, output, evidence? })` 结束一个阶段：此时校验本阶段的验收标准，产出交给之后所有阶段。gate `none` 直接进入下一阶段；`reviewer` 复用自动派审为审查机器人新开会话，通过进入下一阶段、打回留在本阶段并计一轮；`human` 停在待验收，等人在面板通过或打回。下一阶段指定了别的 `bot` 时需求回到队列，由队列为该机器人开新会话，唤醒文案带阶段名、本阶段标准和上游产出，原会话退役。最后一个阶段用 `baton_issue_submit` 收尾（需求级标准 + 最后阶段标准），之后走原有验收。超过 `maxRounds`（gate 打回、自动续跑都计轮）或停留超过 `timeoutMs` 时自动阻塞交给人（照常通知；静默时段不计数、不升级）。文件非法会报告原因，该项目按无阶段运行。细节见 [`docs/STAGES.md`](docs/STAGES.md)。
 
 ## CI / PR 关联与 CI 门禁（门禁可选）
 
-HTTP 入口收到的 GitHub 事件（`pull_request`、`check_suite`、`check_run`、`workflow_run`、`status`）和 generic CI 载荷（`{ "kind": "ci", "conclusion": "failure", "branch": "…", "sha": "…", "url": "…", "name": "…" }` 或 `{ "kind": "pr", "url": "…", "state": "merged" }`）会按顺序关联到需求：显式 `issueId` → 分支名 `baton/<issueId>` → 已关联到某条需求的分支 / 提交 / PR → PR 标题、正文或分支名里写的需求 id；都对不上只记一条诊断。需求上记录 `links.prs` 和按提交汇总的 `ci`（任一失败即失败、全部成功才成功），状态不变。需求进行中或待验收时，某个提交第一次失败会唤醒跟进会话一次，文案带失败的 check 名和链接；成功不唤醒。agent 开完 PR 可用 `wb_issue_link` 登记。设置 `requireCiPass: true`（项目或全局，默认关，设置页是一个勾选框）后，提交和验收都要求最新 CI 为成功，面板人工跳过校验仍可放行。`issue.ci`（失败）与 `issue.pr_merged` 可订阅通知。webhook 要勾哪些事件、载荷形状与门禁文案见 [`docs/CI-LINK.md`](docs/CI-LINK.md)。
+HTTP 入口收到的 GitHub 事件（`pull_request`、`check_suite`、`check_run`、`workflow_run`、`status`）和 generic CI 载荷（`{ "kind": "ci", "conclusion": "failure", "branch": "…", "sha": "…", "url": "…", "name": "…" }` 或 `{ "kind": "pr", "url": "…", "state": "merged" }`）会按顺序关联到需求：显式 `issueId` → 分支名 `baton/<issueId>` → 已关联到某条需求的分支 / 提交 / PR → PR 标题、正文或分支名里写的需求 id；都对不上只记一条诊断。需求上记录 `links.prs` 和按提交汇总的 `ci`（任一失败即失败、全部成功才成功），状态不变。需求进行中或待验收时，某个提交第一次失败会唤醒跟进会话一次，文案带失败的 check 名和链接；成功不唤醒。agent 开完 PR 可用 `baton_issue_link` 登记。设置 `requireCiPass: true`（项目或全局，默认关，设置页是一个勾选框）后，提交和验收都要求最新 CI 为成功，面板人工跳过校验仍可放行。`issue.ci`（失败）与 `issue.pr_merged` 可订阅通知。webhook 要勾哪些事件、载荷形状与门禁文案见 [`docs/CI-LINK.md`](docs/CI-LINK.md)。
 
 ## MR 联动（评论与新提交审查）
 
@@ -181,7 +182,7 @@ GitHub webhook 的 `issue_comment`（仅 PR 评论）、`pull_request_review_com
 
 机器人可设头像（一个 emoji 或一个字），留空时使用名字首字；编辑器提供头像面板，悬停或聚焦头像可查看详细信息。工具限制只能减少已有工具，MCP 与技能不按机器人区分。限制失败时 Baton 不会唤醒该会话，但宿主创建 hook 失败不能证明外部独立调用该会话也被阻止。
 
-机器人工具为 `wb_bot_list`、`wb_bot_save` 和 `wb_bot_bind`；绑定时传 `sessionId` 和可选的 `botId`。
+机器人工具为 `baton_bot_list`、`baton_bot_save` 和 `baton_bot_bind`；绑定时传 `sessionId` 和可选的 `botId`。
 
 新装会种下两个机器人：`steward`（大总管，负责接单与派活，自动认领取第一个机器人）和 `verifier`（审查员，独立核对验收标准，必要时重跑命令）。
 
@@ -215,17 +216,37 @@ dsh --profile scratch --dump-config | grep workbench
 
 agent 用工具，人用面板（headless 下也可以用工具）。
 
-1. agent 建 issue：`wb_issue_create`，给标题和正文。
-2. 人在面板里评论。评论就是一条 `issue.commented` 事件。消费者判断：issue 绑了主会话就唤醒它（但会话自己调 `wb_issue_comment` / `wb_issue_review` 写的评论或验收只记录、不唤醒自己，总线按 `bySessionId` 认出调用方并抑制自触发）；没绑就记一条 unrouted 决策，谁都不唤醒。
-3. 被唤醒的 agent 读评论（`wb_issue_get`）、派活（`wb_task_dispatch`）、回报（`wb_task_complete`）。
+1. agent 建 issue：`baton_issue_create`，给标题和正文。
+2. 人在面板里评论。评论就是一条 `issue.commented` 事件。消费者判断：issue 绑了主会话就唤醒它（但会话自己调 `baton_issue_comment` / `baton_issue_review` 写的评论或验收只记录、不唤醒自己，总线按 `bySessionId` 认出调用方并抑制自触发）；没绑就记一条 unrouted 决策，谁都不唤醒。
+3. 被唤醒的 agent 读评论（`baton_issue_get`）、派活（`baton_task_dispatch`）、回报（`baton_task_complete`）。
 4. 每次唤醒、每次拦截、每个死信都留在决策日志里可见。
 
 ### 定时唤醒
 
 总线刻意不带自己的调度器：DSH 已经有 schedule，再加一层只会互相抢跑。两种定时唤醒都有现成路径。
 
-1. **DSH 内**——schedule 任务把 prompt 投递到某个会话，那一轮调用 `wb_bus_emit`（可带 `payload.wake` 指定去向），事件就跟其他事件一样进总线。任务自己的会话也可以充当判定者：让它决定这条事件值不值得唤醒。
+1. **DSH 内**——schedule 任务把 prompt 投递到某个会话，那一轮调用 `baton_bus_emit`（可带 `payload.wake` 指定去向），事件就跟其他事件一样进总线。任务自己的会话也可以充当判定者：让它决定这条事件值不值得唤醒。
 2. **DSH 外**——`launchd`/`cron` 直接 `POST /workbench/ingress/generic`。入口只做归一化和 append，决策仍然发生在总线里。
+
+### MCP（Claude Code 等外部客户端）
+
+带 web server 的 profile 可以在 profile config 里开启 `POST /mcp`（无状态 Streamable HTTP MCP）：
+
+```yaml
+workbench:
+  mcp:
+    token: 'env:BATON_MCP_TOKEN'   # 不配或环境变量读不到 = 不开放
+    cwd: /abs/path/to/project      # 可选：未带 ?cwd= 时的缺省项目目录
+```
+
+Claude Code 接入：
+
+```sh
+claude mcp add --transport http baton 'http://127.0.0.1:<port>/mcp?cwd=%2Fabs%2Fpath' \
+  --header "Authorization: Bearer $BATON_MCP_TOKEN"
+```
+
+MCP 面工具名不带前缀（`issue_create`、`issue_comment`…），与 DSH 的 `baton_*` 工具同一份定义。调用者是外部 actor `mcp`：不是 human、不是 DSH 会话，也不会成为 `mainSessionId` 的默认值；要 DSH agent 接手用 `assignee` 或显式 `mainSessionId`。协议范围、鉴权与限制见 [`docs/MCP.md`](docs/MCP.md)。
 
 ### 配置
 
@@ -243,6 +264,9 @@ workbench:
   startCooldownMs: 30000   # 首次失败后的等待；每次失败翻倍
   startCooldownMaxMs: 300000 # 退避的上限
   quietHours: '23:00-08:00'
+  mcp:
+    token: 'env:BATON_MCP_TOKEN'   # 开启 POST /mcp；不配 = 关闭
+    cwd: ''                        # 可选：缺省项目目录
   ingress:
     generic: { secret: 'env:WB_INGRESS_SECRET' }   # 请求体上限固定 256 KiB，超限 413
     github:

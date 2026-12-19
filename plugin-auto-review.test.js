@@ -29,7 +29,7 @@ async function submitted({ config = {}, leadModel, beforeSubmit } = {}) {
   const lead = started.leadSessionId
   if (leadModel !== undefined) plugin.agents.get(lead).model = { current: () => leadModel }
   await beforeSubmit?.(plugin)
-  await callTool(plugin.tools, 'wb_issue_submit', { issueId: issue.id, summary: 'all checks ran', evidence: EVIDENCE }, fakeAgent(lead))
+  await callTool(plugin.tools, 'baton_issue_submit', { issueId: issue.id, summary: 'all checks ran', evidence: EVIDENCE }, fakeAgent(lead))
   await plugin.api.pumpNow()
   return { ...plugin, issueId: issue.id, lead, created }
 }
@@ -59,7 +59,7 @@ test('a submission opens one fresh reviewer session with the brief, the bot prom
   assert.match(text, /exitCode=0/)
   assert.match(text, /verdict=pass/)
   assert.match(text, /逐条复核：有 command 的断言就自己重跑一遍/)
-  assert.match(text, new RegExp(`wb_issue_review（issueId=${issueId}`))
+  assert.match(text, new RegExp(`baton_issue_review（issueId=${issueId}`))
   const [request] = ofType(api, 'issue.review_requested')
   const [submission] = ofType(api, 'issue.submitted')
   assert.equal(request.payload.submittedEventId, submission.id)
@@ -88,7 +88,7 @@ test('humanFinalAcceptance (default): the reviewer accept is a machine pre-revie
   const reviewer = api.getIssue(issueId).reviewRequest.sessionId
   const leadWakes = () => api.runtime.store.entries('decisions').filter(([, row]) => row.decision?.sessionId === lead && row.decision.suppressed === undefined).length
   const before = leadWakes()
-  const result = await callTool(tools, 'wb_issue_review', { issueId, verdict: 'accept', body: 'crit-1 reran: 0; crit-2 checked' }, fakeAgent(reviewer))
+  const result = await callTool(tools, 'baton_issue_review', { issueId, verdict: 'accept', body: 'crit-1 reran: 0; crit-2 checked' }, fakeAgent(reviewer))
   assert.equal(result.state, 'awaiting_acceptance')
   const issue = api.getIssue(issueId)
   assert.equal(issue.machineReview.verdict, 'accept')
@@ -107,7 +107,7 @@ test('humanFinalAcceptance (default): the reviewer accept is a machine pre-revie
 test('humanFinalAcceptance=false: the reviewer accept finishes the requirement', async () => {
   const { api, tools, issueId } = await submitted({ config: { autoReviewer: 'verifier', humanFinalAcceptance: false } })
   const reviewer = api.getIssue(issueId).reviewRequest.sessionId
-  const result = await callTool(tools, 'wb_issue_review', { issueId, verdict: 'accept' }, fakeAgent(reviewer))
+  const result = await callTool(tools, 'baton_issue_review', { issueId, verdict: 'accept' }, fakeAgent(reviewer))
   assert.equal(result.state, 'accepted')
   const issue = api.getIssue(issueId)
   assert.equal(issue.acceptedIndependently, true)
@@ -123,7 +123,7 @@ test('a reviewer rejection reopens the work and wakes the follower; self-accepta
     /owning session cannot accept its own requirement/,
   )
   const reviewer = api.getIssue(issueId).reviewRequest.sessionId
-  const result = await callTool(tools, 'wb_issue_review', { issueId, verdict: 'reject', body: 'crit-1 fails locally' }, fakeAgent(reviewer))
+  const result = await callTool(tools, 'baton_issue_review', { issueId, verdict: 'reject', body: 'crit-1 fails locally' }, fakeAgent(reviewer))
   assert.equal(result.state, 'in_progress')
   const issue = api.getIssue(issueId)
   assert.equal(issue.machineReview.verdict, 'reject')
@@ -139,7 +139,7 @@ test('a reviewer rejection reopens the work and wakes the follower; self-accepta
 test('the reviewer session is retired after its verdict', async () => {
   const { api, tools, issueId } = await submitted({ config: { autoReviewer: 'verifier' } })
   const reviewer = api.getIssue(issueId).reviewRequest.sessionId
-  await callTool(tools, 'wb_issue_review', { issueId, verdict: 'accept' }, fakeAgent(reviewer))
+  await callTool(tools, 'baton_issue_review', { issueId, verdict: 'accept' }, fakeAgent(reviewer))
   for (let attempt = 0; attempt < 50 && api.runtime.status.lastRetire?.sessionId !== reviewer; attempt += 1) {
     await new Promise(resolve => setTimeout(resolve, 2))
   }
@@ -209,11 +209,11 @@ test('a block that waits for an agent is recorded but not notified; a human bloc
     const issue = await plugin.api.createIssue({ title: 'needs triage', body: '' })
     const started = await plugin.api.assignIssue({ issueId: issue.id, assignee: 'steward', by: 'human' })
     const agent = fakeAgent(started.leadSessionId)
-    await callTool(plugin.tools, 'wb_issue_block', { issueId: issue.id, reason: 'waiting for subtask', needs: 'agent' }, agent)
+    await callTool(plugin.tools, 'baton_issue_block', { issueId: issue.id, reason: 'waiting for subtask', needs: 'agent' }, agent)
     assert.equal(plugin.api.getIssue(issue.id).blockedNeeds, 'agent')
     await plugin.api.runtime.notify.drain()
     assert.equal(calls.length, 0)
-    await callTool(plugin.tools, 'wb_issue_block', { issueId: issue.id, reason: 'need an API key' }, agent)
+    await callTool(plugin.tools, 'baton_issue_block', { issueId: issue.id, reason: 'need an API key' }, agent)
     assert.equal(plugin.api.getIssue(issue.id).blockedNeeds, 'human', 'missing needs means human')
     await plugin.api.runtime.notify.drain()
     assert.equal(calls.length, 1)

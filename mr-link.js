@@ -284,7 +284,7 @@ export function createMrLink({ runtime, trace = () => {}, emit, knob, getRole, b
       `标题：${signal.title ?? issueTitle}`,
       `提交：${sha}`,
       `分支：${branch ?? '（未提供）'}`,
-      '这是 MR 新提交触发的代码审查，不是验收提交：只读审查；把结论用 wb_issue_comment 发到需求；不要改代码、不要改状态、不要调用 wb_issue_review；不要提交。',
+      '这是 MR 新提交触发的代码审查，不是验收提交：只读审查；把结论用 baton_issue_comment 发到需求；不要改代码、不要改状态、不要调用 baton_issue_review；不要提交。',
     ].join('\n')
     let result
     try {

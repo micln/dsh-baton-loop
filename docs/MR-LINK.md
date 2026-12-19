@@ -90,7 +90,7 @@ action 过滤（dispatch 侧）：
 3. 已关联：某个未关闭需求的 `links.prs[]` 里有相同 `url` / `branch` / `sha`，或 `ci.sha` 等于这次 `sha`。2026-12-19 起 `matchIssue` 的 url 匹配对所有信号生效（此前只认 `kind: 'pr'`），因此只有 MR url 的评论也能匹配到 `issue.linked` 登记过的 PR；
 4. 文本里出现需求 id：完整 id（`issue-<uuid>`，整词匹配）或面板短 id `issue-<前 8 位 hex>`（必须唯一）。`mr_comment` 的瘦身载荷没有 `title` / `body`，这一条实际只能来自分支名；`pr` 新提交还会扫 `title` / `body`。
 
-已关闭需求不参与第 3、4 条；第 1 条命中已关闭需求时在后续步骤记 `closed` 跳过。同一步命中多条视为有歧义、都对不上视为不匹配，两者都只写诊断（`no-match`）。注意 GitHub `issue_comment` 不带分支与 sha，若该 PR 从未通过 `pull_request` webhook 或 `wb_issue_link` 关联，评论只靠 url 对不上，会停在 `no-match`。
+已关闭需求不参与第 3、4 条；第 1 条命中已关闭需求时在后续步骤记 `closed` 跳过。同一步命中多条视为有歧义、都对不上视为不匹配，两者都只写诊断（`no-match`）。注意 GitHub `issue_comment` 不带分支与 sha，若该 PR 从未通过 `pull_request` webhook 或 `baton_issue_link` 关联，评论只靠 url 对不上，会停在 `no-match`。
 
 ## 5. MR 评论行为
 
@@ -126,8 +126,8 @@ action 过滤（dispatch 侧）：
 
 - 预先生成 `sessionId = session-wb-<uuid>`，先 `bindRole(sessionId, roleId)`（唤醒时据此套机器人提示词与工具策略），再解析模型：复用 `auto-review.js` 的 `reviewerModel(role)`；机器人填了 `model` 且宿主 provider 提供时得到 `selection`（`pinned: true`），写 `meta/sessionModel_<sessionId> = { value: selection }` 把模型钉在该会话上；`selection` 非空时事件 payload 也带 `model`，为空则不带。模型解析抛错记 `reviewer-model` 并回滚绑定/钉模型；`reviewerModel` 返回的 `error`（如 llm 不可用、没有 provider 提供该模型）只写 `runtime.status.lastMrLinkError` 诊断，不阻断建会话，也不钉模型。
 - 写 `issue.mr_review_requested`：`payload = { issueId, roleId, sessionId, headSha, prUrl, summary, wake: { mode: 'fresh' }, automated: true, by: 'mr', bySessionId: 'external:<source>', via: 'mr', externalEventId, previousSessionId?, model? }`；`previousSessionId` 是这份需求上一个 `mrReview.sessionId`（新 `sha` 取代旧审查会话时由退役逻辑使用）；`summary` 写明需求 `id`/标题、MR 链接与编号、PR 标题、`sha`、分支，并带只读审查要求。
-- **走 fresh wake**：`policy.js` 的 L-target fresh 用预分配的 `sessionId` 新建会话，挂 `wakePreset`、套机器人绑定与模型钉；唤醒文案（`wake-message.js`）在 `summary` 后追加收尾指令：「这是 MR 新提交触发的代码审查，不是验收提交：只读审查；把结论用 `wb_issue_comment`（`issueId=…`，`body=审查结论`）发到需求；不要改代码、不要改状态、不要调用 `wb_issue_review`；不要提交。」
-- **记 `mrReview` 但不改状态**：`issue.mr_review_requested` 在 `flows.js` 里只有 `wake` 消费方；`issue.js` 的折叠把 `mrReview = { status: 'requested', roleId, sessionId, headSha, at }` 记在需求快照上（只在 `in_progress` / `awaiting_acceptance` 时生效，**不改 state、不改 `updatedAt`**）。它不是验收提交，也不写 `reviewRequest` / `machineReview`，不调用 `wb_issue_review`，结论只作为需求评论回来。
+- **走 fresh wake**：`policy.js` 的 L-target fresh 用预分配的 `sessionId` 新建会话，挂 `wakePreset`、套机器人绑定与模型钉；唤醒文案（`wake-message.js`）在 `summary` 后追加收尾指令：「这是 MR 新提交触发的代码审查，不是验收提交：只读审查；把结论用 `baton_issue_comment`（`issueId=…`，`body=审查结论`）发到需求；不要改代码、不要改状态、不要调用 `baton_issue_review`；不要提交。」
+- **记 `mrReview` 但不改状态**：`issue.mr_review_requested` 在 `flows.js` 里只有 `wake` 消费方；`issue.js` 的折叠把 `mrReview = { status: 'requested', roleId, sessionId, headSha, at }` 记在需求快照上（只在 `in_progress` / `awaiting_acceptance` 时生效，**不改 state、不改 `updatedAt`**）。它不是验收提交，也不写 `reviewRequest` / `machineReview`，不调用 `baton_issue_review`，结论只作为需求评论回来。
 - **陈旧请求丢弃**：`mrReviewStillWanted(issue, event)` 要求需求仍在 `in_progress` / `awaiting_acceptance` 且 `issue.mrReview.sessionId` / `headSha` 与事件一致；`dispatch` 在决策前、`wake.js` 的 `stillValid` 在创建/复用会话前都会检查，被新 `sha` 取代或需求已 accepted / blocked / closed 的排队请求/重试不会开新会话。
 - **审查会话退役**：`session-retire.js` 在新 `issue.mr_review_requested` 落地时退役 `previousSessionId`；审查会话自己发 `issue.commented`（`bySessionId` 等于 `issue.mrReview.sessionId`）后退役；需求 accepted / closed 时也退役当前 MR 审查会话。`issue.submitted`（awaiting_acceptance）不退役它。退役时一并清掉 `meta/sessionModel_<sessionId>` 模型钉。
 - emit 返回 `duplicate` / `skipped` / 抛出失败时：回滚 `bindRole(sessionId, null)` 与模型钉 `meta/sessionModel_<sessionId>`，只记诊断（不抛穿 dispatch）。
@@ -136,7 +136,7 @@ action 过滤（dispatch 侧）：
 
 - `settings.js` 的 `SETTINGS_FIELDS`：`key: 'mrReviewer'`、`scope: 'both'`（全局 + 项目，项目层优先）、`kind: 'text'`；`plugin-config.js` 的 `DEFAULTS.mrReviewer = ''`（默认关）。读取统一走 `knob(issue, 'mrReviewer')`：`''` / `none` = 关；否则为机器人 id。可在 `<workspace>/.baton/settings.json` 或 profile `config` 覆盖，面板「设置」页可编辑。
 - **面板下拉**：`client.js` 的 `settingsControlKind(field)` 对 `mrReviewer` 返回 `'reviewer'`，与 `autoReviewer` 一样是机器人下拉（第一项「关闭」写 `none`，已不存在的机器人 id 作为额外选项保留），文案在 `client.dicts.js` 的 en/zh 字典。
-- **独立于 `autoReviewer`**：`autoReviewer` 管「提交验收后的自动派审」（`issue.review_requested`，结论走 `wb_issue_review`），`mrReviewer` 只管「MR 新提交的只读代码审查」（`issue.mr_review_requested`，结论走 `wb_issue_comment`）。两者互不影响，可填同一或不同机器人；`reviewerDifferentModel` 不参与 MR 审查（MR 审查不做同模型拦截，但机器人有模型时仍会钉模型）。
+- **独立于 `autoReviewer`**：`autoReviewer` 管「提交验收后的自动派审」（`issue.review_requested`，结论走 `baton_issue_review`），`mrReviewer` 只管「MR 新提交的只读代码审查」（`issue.mr_review_requested`，结论走 `baton_issue_comment`）。两者互不影响，可填同一或不同机器人；`reviewerDifferentModel` 不参与 MR 审查（MR 审查不做同模型拦截，但机器人有模型时仍会钉模型）。
 - **`ingress.github.ignoreAuthors`**：评论作者过滤名单（字符串数组，trim 后不区分大小写）。**只认 profile `config`**（`index.js` 装配时从 `config.ingress.github.ignoreAuthors` 传入），不是 `SETTINGS_FIELDS` 字段、不走 `knob()`、不能写项目 `.baton/settings.json`、也不在面板设置页显示。`user.type === 'Bot'` 的作者无论名单如何都跳过。
 
 ```yaml
@@ -327,7 +327,7 @@ workbench:
 - **未实测 glab / gt**：真实 glab/gt 的 MR 读取、评论与真实网络分页在本仓库未验证（全部离线 fake `cliExec` 测试）；`gt`（gitea-cli）本机未安装，未实测；PATH 上同名的 `gt` 可能是无关工具，使用前确认安装的是 gitea-cli 的 `gt` 且 PATH 顺序正确。真实 `gh` 仅实测过 list 语法：`gh pr list --head <不存在分支> --state all --limit 10 --json number,url,title,headRefName,headRefOid,state` 返回 `[]`（当时的命令；现实现列表 `--limit 30`），`gh auth status` 已登录；`glab auth status` 显示有已登录的自建 host，但真实 glab MR 读取 / 评论未验证；真实 GitHub MR 列表有结果、评论 / 评审读取与自建 GitHub Enterprise 均未实测。
 - **真实宿主未验证**：`node scripts/host-smoke.mjs` 未因本改动通过（当前宿主基线在 `client module /plugins/events` 一步 404 是已知失败，不声称通过）；真实 LLM 审查与真实 webhook 也未验证。
 - **分页上限**：评论 / 评审按每类 100 条一页、最多 20 页循环（gh 三类、glab notes、gt comment / review-comment / review 均翻页，空类别只请求一页）；每类最多读取 2000 条，超过 20 页的部分不会读取。PR 列表 `gh` / `gt` 限制 30 条、`glab mr list` 用默认值，PR 列表本身不翻页。每次扫描都会为列表返回的 PR 读取评论（即使 PR 事件本身已去重）。
-- **不回写 MR**：只读取 MR 标题、状态、分支、sha 与评论；不调用平台 API 回写评论、审批、标签或状态。审查结论仍只作为需求评论（`wb_issue_comment`）。
+- **不回写 MR**：只读取 MR 标题、状态、分支、sha 与评论；不调用平台 API 回写评论、审批、标签或状态。审查结论仍只作为需求评论（`baton_issue_comment`）。
 - **只读靠提示词 + role 策略**：`mrReviewer` 的只读要求来自 `wake-message.js` 提示词与机器人自身的 `allow` / `deny` 工具策略；插件不额外做工具级只读强制（不 `tools.restrict` 写工具；`bash` 仍可执行）。
 - **后台轮询与外部命令**：watcher 的定时器与 `child_process.execFile` 运行在宿主进程内（`unref()` 定时器，dispose 时 `stop()` 清 timer 并等 `whenIdle()`；进行中的子进程不中断），每个命令默认 15s 超时、4 MiB 缓冲；未登录 / 未安装 CLI 会体现为诊断错误而不是崩溃。
 - **模式与 host 探测**：`auto` 依赖可读的 git remote；remote 不可读时整组跳过；所有 remote 里出现多个不同已知 provider 时按 ambiguous 诊断跳过（零 emit），同一 provider 的多个 remote 继续。显式模式不校验 remote，命令失败即整组零 emit。未知自建 host 的探测顺序固定为 `gh` → `glab` → `gt`，以第一个列表成功（合法 JSON 数组，空 stdout 不算成功）的 provider 为准（不校验该 PR 是否属于对应平台）。
@@ -335,11 +335,11 @@ workbench:
 ## 14. 已知限制与未验证
 
 - **MR 审查会话的退役**：按 §6 的三条路径（被新 `sha` 取代、审查会话自己发结论评论、需求 accepted/closed）自动退役；但需求因预算/静默/并发或机器人缺失而没有真正开到会话时没有可退役对象；`issue.blocked` 不主动退役审查会话；`mrReview` 只记最近一次请求，不保留历史审查会话。
-- **不写回 MR 平台**：审查结论只作为需求评论（`wb_issue_comment`），没有调用 GitHub / Codeup 等平台 API 回写评论、审批或状态（自动发现也只读，见 §13.8）。
+- **不写回 MR 平台**：审查结论只作为需求评论（`baton_issue_comment`），没有调用 GitHub / Codeup 等平台 API 回写评论、审批或状态（自动发现也只读，见 §13.8）。
 - **webhook 仅 GitHub；其它平台用 generic 或 `gh` / `glab` / `gt` CLI 自动发现**：webhook 没有其它平台专用适配；Codeup / 云效等需按 §3 自行拼 generic 载荷，或按 §13 用本机 CLI 自动发现（`gh` / `glab` / `gt`）。
 - **GitHub `issue_comment` 不带 branch / sha**：只能靠已关联 PR 的 url（或 generic 载荷里的 `issueId` / 分支）匹配；PR 未先登记时会 `no-match`。
 - **外部评论不算 `humanWake`**：`bySessionId: 'external:*'` 的唤醒不算人工（`payload.comment.actor === 'human'` 也必须 `bySessionId` 不是 `external:*` 才成立），会消耗自动唤醒预算；预算/静默拦下的评论或审查不会补发。
 - **只读没有工具级强制**：`issue.mr_review_requested` 的“只读”靠 `wake-message.js` 提示词 + `mrReviewer` 机器人自身的 `allow` / `deny` 工具策略；插件不会替审查会话额外 `tools.restrict` 掉写工具（`bash` 仍可用于 `git diff` / 跑只读检查）。把 `mrReviewer` 指向一个配置了只读策略的机器人更稳妥。
 - **审查请求只记 `mrReview`**：不改状态，不设置 `reviewRequest` / `machineReview`，也不触发 `notify` 出站通知；不存在 `/api` 面板单独展示 `mrReview`。
-- **未验证**：真实 GitHub webhook 投递（样本与测试按 GitHub schema 手写，仅离线用真实 HMAC 签名经插件路由 handler 验证）、真实 LLM 审查会话（派审 → 重跑/读代码 → `wb_issue_comment` 写结论，仅用 stub agent 验证）、真实宿主上的模型钉/机器人绑定路径；真实 glab / gt 的 MR 读取与评论、真实网络分页、真实 GitHub MR 评论读取未实测（见 §13.8）；`node scripts/host-smoke.mjs` 未因本改动通过（当前宿主基线在 `client module /plugins/events` 一步 404，已知失败，不声称通过）。
+- **未验证**：真实 GitHub webhook 投递（样本与测试按 GitHub schema 手写，仅离线用真实 HMAC 签名经插件路由 handler 验证）、真实 LLM 审查会话（派审 → 重跑/读代码 → `baton_issue_comment` 写结论，仅用 stub agent 验证）、真实宿主上的模型钉/机器人绑定路径；真实 glab / gt 的 MR 读取与评论、真实网络分页、真实 GitHub MR 评论读取未实测（见 §13.8）；`node scripts/host-smoke.mjs` 未因本改动通过（当前宿主基线在 `client module /plugins/events` 一步 404，已知失败，不声称通过）。
 - 离线仅实测 `npm test`（725 pass / 0 fail，见 [`VALIDATION.md`](VALIDATION.md) 最新条目）。

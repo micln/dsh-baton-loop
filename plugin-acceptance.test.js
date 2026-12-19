@@ -35,7 +35,7 @@ test('a submission without the required evidence is refused before anything is w
   const { api, tools, issue, ownerSession } = await started()
   const agent = fakeAgent(ownerSession)
   await assert.rejects(
-    callTool(tools, 'wb_issue_submit', { issueId: issue.id, summary: 'done' }, agent),
+    callTool(tools, 'baton_issue_submit', { issueId: issue.id, summary: 'done' }, agent),
     /cannot submit: missing evidence for crit-1; missing verdict for crit-2/,
   )
   const after = api.getIssue(issue.id)
@@ -47,7 +47,7 @@ test('a command criterion with a non-zero exit code blocks the submission', asyn
   const { api, tools, issue, ownerSession } = await started()
   const agent = fakeAgent(ownerSession)
   await assert.rejects(
-    callTool(tools, 'wb_issue_submit', {
+    callTool(tools, 'baton_issue_submit', {
       issueId: issue.id,
       evidence: [
         { criterionId: 'crit-1', command: 'npm test', exitCode: 1 },
@@ -63,7 +63,7 @@ test('evidence for a different command is refused and nothing is persisted', asy
   const { api, tools, issue, ownerSession } = await started()
   const agent = fakeAgent(ownerSession)
   await assert.rejects(
-    callTool(tools, 'wb_issue_submit', {
+    callTool(tools, 'baton_issue_submit', {
       issueId: issue.id,
       summary: 'pretending the suite ran',
       evidence: [
@@ -86,7 +86,7 @@ test('evidence for a different command is refused and nothing is persisted', asy
 test('one evidence row per criterion lets the follower submit', async () => {
   const { api, tools, issue, ownerSession } = await started()
   const agent = fakeAgent(ownerSession)
-  const submitted = await callTool(tools, 'wb_issue_submit', {
+  const submitted = await callTool(tools, 'baton_issue_submit', {
     issueId: issue.id,
     summary: 'all checks ran',
     evidence: [
@@ -104,7 +104,7 @@ test('one evidence row per criterion lets the follower submit', async () => {
 
 test('the owning session cannot accept its own requirement', async () => {
   const { api, tools, issue, ownerSession } = await started()
-  await callTool(tools, 'wb_issue_submit', {
+  await callTool(tools, 'baton_issue_submit', {
     issueId: issue.id,
     evidence: [
       { criterionId: 'crit-1', command: 'npm test', exitCode: 0 },
@@ -120,7 +120,7 @@ test('the owning session cannot accept its own requirement', async () => {
 
 test('a different session accepts and the verdict is marked independent', async () => {
   const { api, tools, issue, ownerSession } = await started()
-  await callTool(tools, 'wb_issue_submit', {
+  await callTool(tools, 'baton_issue_submit', {
     issueId: issue.id,
     evidence: [
       { criterionId: 'crit-1', command: 'npm test', exitCode: 0 },
@@ -138,7 +138,7 @@ test('a requirement without criteria keeps the old evidence-free acceptance path
   const issue = await plugin.api.createIssue({ title: 'legacy shape', body: '' })
   const assigned = await plugin.api.assignIssue({ issueId: issue.id, assignee: 'steward', by: 'human' })
   assert.equal(assigned.state, 'in_progress')
-  await callTool(plugin.tools, 'wb_issue_submit', { issueId: issue.id, summary: 'done' }, fakeAgent(assigned.leadSessionId))
+  await callTool(plugin.tools, 'baton_issue_submit', { issueId: issue.id, summary: 'done' }, fakeAgent(assigned.leadSessionId))
   const accepted = await plugin.api.reviewIssue({ issueId: issue.id, verdict: 'accept', by: 'human' })
   assert.equal(accepted.state, 'accepted')
   assert.equal(accepted.acceptedIndependently, true, 'a human verdict is independent by definition')
@@ -149,7 +149,7 @@ test('the panel can override a gate that the snapshot cannot satisfy', async () 
   // older snapshot, or a criteria edit that raced the submission). Only the
   // human-facing path may force the verdict; an agent cannot pass `override`.
   const { api, tools, issue, ownerSession } = await started()
-  await callTool(tools, 'wb_issue_submit', {
+  await callTool(tools, 'baton_issue_submit', {
     issueId: issue.id,
     evidence: [
       { criterionId: 'crit-1', command: 'npm test', exitCode: 0 },
@@ -178,7 +178,7 @@ test('the panel can override a gate that the snapshot cannot satisfy', async () 
 
 test('criteria are frozen while the requirement waits for acceptance', async () => {
   const { api, tools, issue, ownerSession } = await started()
-  await callTool(tools, 'wb_issue_submit', {
+  await callTool(tools, 'baton_issue_submit', {
     issueId: issue.id,
     evidence: [
       { criterionId: 'crit-1', command: 'npm test', exitCode: 0 },
@@ -193,7 +193,7 @@ test('criteria are frozen while the requirement waits for acceptance', async () 
 
 test('rewriting criteria after a rejection clears the stale evidence', async () => {
   const { api, tools, issue, ownerSession } = await started()
-  await callTool(tools, 'wb_issue_submit', {
+  await callTool(tools, 'baton_issue_submit', {
     issueId: issue.id,
     evidence: [
       { criterionId: 'crit-1', command: 'npm test', exitCode: 0 },

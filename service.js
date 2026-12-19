@@ -214,7 +214,7 @@ export async function loadWorkbenchService(api) {
       }
     }
 
-    /** Human comment: exactly the event an agent's `wb_issue_comment` writes. */
+    /** Human comment: exactly the event an agent's `baton_issue_comment` writes. */
     async addComment(issueId, body) {
       if (typeof body !== 'string' || body.trim() === '') throw new Error('comment body is required')
       return api.addComment({ issueId, body: body.trim(), actor: api.humanActor })

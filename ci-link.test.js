@@ -180,7 +180,7 @@ test('the wake message names the failing check and its link', () => {
   assert.match(text, /检查「test」未通过/)
   assert.match(text, /https:\/\/ci\/1/)
   assert.match(text, /CI 失败了/)
-  assert.match(text, /wb_issue_submit/)
+  assert.match(text, /baton_issue_submit/)
 })
 
 test('notices: an alerting CI failure and a merged PR are subscribable; quiet ones are not', async () => {

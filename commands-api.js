@@ -297,13 +297,13 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
         runtime.suppressPromotions -= 1
       }
     },
-    /** CI gate gaps of one requirement (`[]` when `requireCiPass` is off), for `wb_issue_submit`. */
+    /** CI gate gaps of one requirement (`[]` when `requireCiPass` is off), for `baton_issue_submit`. */
     ciGapsFor(issueId) {
       const issue = internal().getIssue(issueId)
       return issue === undefined ? [] : ciGaps(issue, knob(issue, 'requireCiPass'))
     },
     /**
-     * Record a pull request on a requirement (`wb_issue_link`). Bookkeeping like
+     * Record a pull request on a requirement (`baton_issue_link`). Bookkeeping like
      * progress: `issue.linked` wakes nobody and the drain never promotes work.
      * Later CI events for the PR's branch or head commit link through it.
      */

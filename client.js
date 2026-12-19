@@ -486,10 +486,9 @@ window.__ModuleLoader__.load({
       }
     }
 
-    const BOT_TOOL_ALIASES = Object.freeze({ wb_role_list: 'wb_bot_list', wb_role_save: 'wb_bot_save', wb_role_bind: 'wb_bot_bind' })
-    function sameBotTool(a, b) {
-      return (Object.hasOwn(BOT_TOOL_ALIASES, a) ? BOT_TOOL_ALIASES[a] : a) === (Object.hasOwn(BOT_TOOL_ALIASES, b) ? BOT_TOOL_ALIASES[b] : b)
-    }
+    const BOT_ROLE_ALIASES = Object.freeze({ wb_role_list: 'baton_bot_list', wb_role_save: 'baton_bot_save', wb_role_bind: 'baton_bot_bind' })
+    const canonicalBotTool = name => Object.hasOwn(BOT_ROLE_ALIASES, name) ? BOT_ROLE_ALIASES[name] : typeof name === 'string' && name.startsWith('wb_') ? `baton_${name.slice(3)}` : name
+    function sameBotTool(a, b) { return canonicalBotTool(a) === canonicalBotTool(b) }
 
     function selectedTools(role, tools) {
       const allow = Array.isArray(role?.allow) ? role.allow : []
@@ -4042,7 +4041,7 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** The agent-written progress record (wb_progress_update); null when empty. */
+    /** The agent-written progress record (baton_progress_update); null when empty. */
     const PROGRESS_ROWS = Object.freeze(['tried', 'blocker', 'next', 'notes'])
     function progressView(progress) {
       if (progress === null || typeof progress !== 'object') return null
@@ -4097,7 +4096,7 @@ window.__ModuleLoader__.load({
           renderMarkdown(item.text))))
     }
 
-    /** Read-only progress: the agent writes it with wb_progress_update (docs/PANEL-CLIENT.md). */
+    /** Read-only progress: the agent writes it with baton_progress_update (docs/PANEL-CLIENT.md). */
     function ProgressSection({ t, issue, shell }) {
       const view = progressView(issue.progress)
       if (view === null) return null

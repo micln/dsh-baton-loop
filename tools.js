@@ -54,28 +54,36 @@ function commandKey(type, subjectId) {
 }
 
 /**
- * Register every tool on the mounting scope.
- * @param ctx - host context (needs `tools`).
+ * Build every tool definition. They are shared by the DSH tool registry and
+ * the MCP endpoint, so there is exactly one copy of each schema and executor.
  * @param api - bus access object owned by index.js.
+ * @returns the ToolDefinition array in registration order.
  */
-export function registerTools(ctx, api) {
-  const registered = []
-  /** Record the definition name on its way to the registry. */
-  const register = definition => {
-    registered.push(definition.name)
-    ctx.tools.register(definition)
-  }
+export function buildTools(api) {
+  const definitions = []
+  /** Collect one definition on its way to a registry. */
+  const register = definition => { definitions.push(definition) }
   const actorOf = (exec) => {
     const agent = exec?.agent
+    const external = exec?.external
+    // MCP callers are external actors, not DSH sessions: `sessionId` stays null
+    // so they never become a default wake target, while `by` / `bySessionId`
+    // carry a non-human identity that the gate recognises as an agent write.
+    const externalActor = typeof external?.actorId === 'string' && external.actorId !== '' ? external.actorId : null
+    const sessionId = externalActor === null ? (agent?.session?.id ?? null) : null
+    const actorId = externalActor ?? sessionId
     return {
-      sessionId: agent?.session?.id ?? null,
-      agentId: agent?.id ?? null,
-      cwd: agent?.session?.header?.cwd ?? api.config.cwd,
+      sessionId,
+      agentId: externalActor ?? agent?.id ?? null,
+      by: actorId,
+      bySessionId: actorId ?? undefined,
+      cwd: (typeof external?.cwd === 'string' && external.cwd !== '' ? external.cwd : undefined)
+        ?? agent?.session?.header?.cwd ?? api.config.cwd,
     }
   }
 
   register(tool(
-    'wb_issue_create',
+    'baton_issue_create',
     'Create a workbench issue: the durable requirement card every agent and human can comment on. '
       + 'Returns the issue id. Use it when the request outlives one turn. '
       + 'Acceptance criteria are optional; each criterion with a `command` can be judged automatically by its exit code.',
@@ -89,11 +97,11 @@ export function registerTools(ctx, api) {
         assignee: { type: 'string', description: 'Preset or agent name expected to own it.' },
         workspace: {
           type: 'string',
-          description: 'Project (workspace id) for the issue. Defaults to the workspace of the calling session cwd.',
+          description: 'Project (workspace id) for the issue. Defaults to the workspace of the calling session cwd (for MCP callers: the endpoint ?cwd= or mcp.cwd).',
         },
         mainSessionId: {
           type: 'string',
-          description: 'Session that should receive comments and state changes. Defaults to the calling session.',
+          description: 'Session that should receive comments and state changes. Defaults to the calling DSH session; external MCP callers have no default.',
         },
         criteria: {
           type: 'array',
@@ -128,8 +136,8 @@ export function registerTools(ctx, api) {
           labels: args.labels ?? [],
           ...(wanted === '' ? {} : { assignee: wanted }),
           mainSessionId: args.mainSessionId ?? actor.sessionId ?? undefined,
-          by: actor.sessionId,
-          bySessionId: actor.sessionId ?? undefined,
+          by: actor.by,
+          bySessionId: actor.bySessionId,
           cwd: actor.cwd,
           ...(args.criteria === undefined ? {} : { criteria: parseCriteria(args.criteria) }),
           ...(typeof args.workspace === 'string' && args.workspace !== ''
@@ -150,8 +158,8 @@ export function registerTools(ctx, api) {
           payload: {
             issueId,
             assignee: wanted,
-            by: actor.sessionId,
-            bySessionId: actor.sessionId ?? undefined,
+            by: actor.by,
+            bySessionId: actor.bySessionId,
             summary: `指定智能体：${wanted}`,
           },
         })
@@ -163,7 +171,7 @@ export function registerTools(ctx, api) {
   ))
 
   register(tool(
-    'wb_issue_assign',
+    'baton_issue_assign',
     'Assign a requirement to an agent (a preset name). The requirement leaves the pool and waits in '
       + 'ready until that agent has a free slot; then it starts in its own session.',
     {
@@ -180,7 +188,7 @@ export function registerTools(ctx, api) {
       const issue = await api.assignIssue({
         issueId: requireString(args, 'issueId'),
         assignee: requireString(args, 'assignee'),
-        by: actor.sessionId,
+        by: actor.by,
       })
       return { issueId: issue.id, state: issue.state, assignee: issue.assignee }
     },
@@ -188,7 +196,7 @@ export function registerTools(ctx, api) {
   ))
 
   register(tool(
-    'wb_issue_submit',
+    'baton_issue_submit',
     'Submit the requirement you own for human acceptance. Use it when the work (including any test '
       + 'round) is done; the requirement moves to awaiting acceptance. When the requirement carries '
       + 'acceptance criteria, pass one evidence entry per criterion: a command criterion needs the '
@@ -238,8 +246,8 @@ export function registerTools(ctx, api) {
         subject: { kind: 'issue', id: issueId },
         payload: {
           issueId,
-          by: actor.sessionId,
-          bySessionId: actor.sessionId ?? undefined,
+          by: actor.by,
+          bySessionId: actor.bySessionId,
           summary: args.summary,
           ...(args.evidence === undefined ? {} : { evidence }),
         },
@@ -251,7 +259,7 @@ export function registerTools(ctx, api) {
   ))
 
   register(tool(
-    'wb_issue_review',
+    'baton_issue_review',
     'Accept or reject a submitted requirement. Acceptance finishes it; rejection sends it back to '
       + 'in progress with a comment explaining what is missing.',
     {
@@ -267,8 +275,8 @@ export function registerTools(ctx, api) {
     async (args, exec) => {
       const actor = actorOf(exec)
       const issueId = requireString(args, 'issueId')
-      const bySessionId = actor.sessionId ?? undefined
-      const by = actor.sessionId ?? api.humanActor
+      const bySessionId = actor.bySessionId
+      const by = actor.by ?? api.humanActor
       // The note rides on the verdict itself: a separate comment would wake the
       // follower before an accept (or a second time after a reject).
       const issue = await api.reviewIssue({ issueId, verdict: args.verdict, by, bySessionId, note: args.body })
@@ -278,7 +286,7 @@ export function registerTools(ctx, api) {
   ))
 
   register(tool(
-    'wb_issue_block',
+    'baton_issue_block',
     'Mark a requirement blocked and say why. The owner is woken with the reason; '
       + 'work on it waits until someone unblocks it. needs="agent" marks a block you resolve yourself '
       + '(e.g. waiting for a subtask) and sends no human notification; the default "human" does.',
@@ -302,7 +310,7 @@ export function registerTools(ctx, api) {
         dedupeKey: commandKey('issue.blocked', issueId),
         partition: `issue:${issueId}`,
         subject: { kind: 'issue', id: issueId },
-        payload: { issueId, reason, needs: args.needs === 'agent' ? 'agent' : 'human', by: actor.sessionId, bySessionId: actor.sessionId ?? undefined, summary: `需求受阻：${reason}` },
+        payload: { issueId, reason, needs: args.needs === 'agent' ? 'agent' : 'human', by: actor.by, bySessionId: actor.bySessionId, summary: `需求受阻：${reason}` },
       })
       await api.pumpNow()
       return { issueId, state: api.getIssue(issueId)?.state ?? 'blocked', eventId: event.event.id }
@@ -311,7 +319,7 @@ export function registerTools(ctx, api) {
   ))
 
   register(tool(
-    'wb_issue_unblock',
+    'baton_issue_unblock',
     'Clear a block so the requirement goes back to where it stopped (in progress, or the queue).',
     {
       type: 'object',
@@ -331,7 +339,7 @@ export function registerTools(ctx, api) {
         dedupeKey: commandKey('issue.unblocked', issueId),
         partition: `issue:${issueId}`,
         subject: { kind: 'issue', id: issueId },
-        payload: { issueId, note: args.note, by: actor.sessionId, bySessionId: actor.sessionId ?? undefined, summary: '需求已解除阻塞' },
+        payload: { issueId, note: args.note, by: actor.by, bySessionId: actor.bySessionId, summary: '需求已解除阻塞' },
       })
       await api.pumpNow()
       return { issueId, state: api.getIssue(issueId)?.state, eventId: event.event.id }
@@ -340,7 +348,7 @@ export function registerTools(ctx, api) {
   ))
 
   register(tool(
-    'wb_issue_comment',
+    'baton_issue_comment',
     'Append one comment to a workbench issue, optionally moving its state or labels. '
       + 'Comments are append-only and shared by humans and agents.',
     {
@@ -365,22 +373,22 @@ export function registerTools(ctx, api) {
       return api.addComment({
         issueId,
         body,
-        actor: actor.sessionId ?? api.humanActor,
+        actor: actor.by ?? api.humanActor,
         // `phase` rides on the comment so an agent can move itself from dev to
         // test without a second tool and a second wake.
         phase: args.phase,
         state: args.state,
         labels: args.labels,
         assignee: args.assignee,
-        bySessionId: actor.sessionId ?? undefined,
+        bySessionId: actor.bySessionId,
       })
     },
     { presentCall: args => ({ card: 'generic', title: 'Comment on issue', kind: 'write', rawInput: args.issueId }) },
   ))
 
   register(tool(
-    'wb_issue_get',
-    'Read one workbench issue: metadata, state, acceptance criteria and their evidence, the progress record (tried / blocker / next, see wb_progress_update), and the most recent comments (oldest first).',
+    'baton_issue_get',
+    'Read one workbench issue: metadata, state, acceptance criteria and their evidence, the progress record (tried / blocker / next, see baton_progress_update), and the most recent comments (oldest first).',
     {
       type: 'object',
       additionalProperties: false,
@@ -422,7 +430,7 @@ export function registerTools(ctx, api) {
   ))
 
   register(tool(
-    'wb_issue_list',
+    'baton_issue_list',
     'List workbench issues, newest activity first. Filter by project, state or label.',
     {
       type: 'object',
@@ -453,7 +461,7 @@ export function registerTools(ctx, api) {
   ))
 
   register(tool(
-    'wb_task_dispatch',
+    'baton_task_dispatch',
     'Dispatch one task: a single run for one agent. Reuse an existing session or open a fresh one; '
       + 'the wake path is decided on the bus, not here.',
     {
@@ -463,7 +471,7 @@ export function registerTools(ctx, api) {
         prompt: { type: 'string', description: 'What the worker must do.' },
         issueId: { type: 'string', description: 'Issue this task belongs to, when any.' },
         mode: { type: 'string', enum: ['reuse', 'fresh'], description: 'reuse (default) continues a session; fresh opens one.' },
-        sessionId: { type: 'string', description: 'Session to reuse; defaults to the issue main session, then the caller.' },
+        sessionId: { type: 'string', description: 'Session to reuse; defaults to the issue main session, then the calling DSH session.' },
         preset: {
           type: 'string',
           description: 'Host agent preset id (e.g. standard) or a bot id for a fresh session. A bot id keeps the default preset and binds its prompt and tool policy; any other unknown name is rejected first.',
@@ -483,20 +491,20 @@ export function registerTools(ctx, api) {
         mode,
         sessionId,
         initiator: { sessionId: actor.sessionId, agentId: actor.agentId },
-        bySessionId: actor.sessionId ?? undefined,
+        bySessionId: actor.bySessionId,
       })
     },
     { presentCall: args => ({ card: 'generic', title: 'Dispatch task', kind: 'write', rawInput: args.prompt }) },
   ))
 
   register(tool(
-    'wb_task_complete',
+    'baton_task_complete',
     'Close a dispatched task with a summary. Completion returns to the session that dispatched it.',
     {
       type: 'object',
       additionalProperties: false,
       properties: {
-        taskId: { type: 'string', description: 'Task id returned by wb_task_dispatch.' },
+        taskId: { type: 'string', description: 'Task id returned by baton_task_dispatch.' },
         summary: { type: 'string', description: 'One-paragraph outcome.' },
         status: { type: 'string', enum: ['done', 'failed'], description: 'Defaults to done.' },
         notify: { type: 'boolean', description: 'Whether the dispatcher should be woken; defaults to true.' },
@@ -519,7 +527,7 @@ export function registerTools(ctx, api) {
           issueId: task.issueId,
           summary: args.summary ?? '',
           notify: args.notify !== false,
-          bySessionId: actor.sessionId ?? undefined,
+          bySessionId: actor.bySessionId,
         },
       })
       await api.pumpNow()
@@ -529,7 +537,7 @@ export function registerTools(ctx, api) {
   ))
 
   register(tool(
-    'wb_bus_emit',
+    'baton_bus_emit',
     'Append one raw event to the workbench bus. The bus decides afterwards whether anyone is woken.',
     {
       type: 'object',
@@ -560,7 +568,7 @@ export function registerTools(ctx, api) {
         type: requireString(args, 'type'),
         partition: requireString(args, 'partition'),
         subject: args.subject,
-        payload: { ...(args.payload ?? {}), bySessionId: actor.sessionId ?? undefined },
+        payload: { ...(args.payload ?? {}), bySessionId: actor.bySessionId },
         dedupeKey: args.dedupeKey,
         causationId: args.causationId,
       })
@@ -571,7 +579,7 @@ export function registerTools(ctx, api) {
   ))
 
   register(tool(
-    'wb_bus_tail',
+    'baton_bus_tail',
     'Inspect the workbench bus: recent wake decisions, dead letters, and the newest events.',
     {
       type: 'object',
@@ -593,7 +601,7 @@ export function registerTools(ctx, api) {
   ))
 
   register(tool(
-    'wb_bot_list',
+    'baton_bot_list',
     'List the named bots this workbench knows: id, name, prompt, model, and the tool policy each one carries.',
     { type: 'object', additionalProperties: false, properties: {} },
     async () => ({
@@ -612,7 +620,7 @@ export function registerTools(ctx, api) {
   ))
 
   register(tool(
-    'wb_bot_save',
+    'baton_bot_save',
     'Create or replace a named bot. `allow` keeps only those tools, `deny` removes them; use one or the other.',
     {
       type: 'object',
@@ -647,7 +655,7 @@ export function registerTools(ctx, api) {
   ))
 
   register(tool(
-    'wb_bot_bind',
+    'baton_bot_bind',
     'Bind a session to a bot (or clear it). Check `applied`: `failed` means the policy could not be applied and the binding may already be saved; `no-agent` means it was not applied because the session is unavailable. '
       + 'Baton attempts the policy before its own wakes and does not wake on failure; sessions operated independently are not guaranteed to be restricted. The prompt opens the session on its first wake, not on every wake.',
     {
@@ -673,5 +681,16 @@ export function registerTools(ctx, api) {
   register(stageTool(api, actorOf))
   register(linkTool(api, actorOf))
 
-  return registered
+  return definitions
+}
+
+/**
+ * Register every tool on the mounting scope.
+ * @param ctx - host context (needs `tools`).
+ * @param api - bus access object owned by index.js.
+ * @returns registered tool names.
+ */
+export function registerTools(ctx, api, definitions = buildTools(api)) {
+  for (const definition of definitions) ctx.tools.register(definition)
+  return definitions.map(definition => definition.name)
 }

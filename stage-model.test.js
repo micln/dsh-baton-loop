@@ -133,8 +133,8 @@ test('the stage brief names the stage, its criteria, upstream outputs and the ne
   assert.match(brief, /\[dev\.1\] tests pass — 命令：`npm test`/)
   assert.match(brief, /### 需求评审（review）\nREVIEW OUT/)
   assert.match(brief, /### 技术设计（design）\nDESIGN OUT/)
-  assert.match(brief, /最后一个阶段：做完调用 wb_issue_submit/)
-  assert.match(stageBrief(issue, stages, 'design'), /做完本阶段调用 wb_stage_advance/)
+  assert.match(brief, /最后一个阶段：做完调用 baton_issue_submit/)
+  assert.match(stageBrief(issue, stages, 'design'), /做完本阶段调用 baton_stage_advance/)
 })
 
 test('buildFlows reports a project with stages as source project', () => {

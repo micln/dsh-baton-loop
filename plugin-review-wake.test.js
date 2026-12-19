@@ -10,7 +10,7 @@ async function started(hooks = {}) {
   const plugin = await boot({ config: { cwd: fixture().root, agentLoadDefault: 1 }, ...hooks })
   const author = fakeAgent('session-author')
   plugin.agents.set('session-author', author)
-  const created = await callTool(plugin.tools, 'wb_issue_create', { title: 'finish me' }, author)
+  const created = await callTool(plugin.tools, 'baton_issue_create', { title: 'finish me' }, author)
   await plugin.api.assignIssue({ issueId: created.issueId, assignee: 'steward', by: 'human' })
   const issue = plugin.api.getIssue(created.issueId)
   assert.equal(issue.state, 'in_progress')
@@ -28,7 +28,7 @@ async function panelService(api) {
 async function retiredAfterSubmit({ tools, agents, issue }) {
   const lead = issue.leadSessionId
   const worker = agents.get(lead)
-  const submitted = await callTool(tools, 'wb_issue_submit', { issueId: issue.id, summary: 'done' }, worker)
+  const submitted = await callTool(tools, 'baton_issue_submit', { issueId: issue.id, summary: 'done' }, worker)
   assert.equal(submitted.state, 'awaiting_acceptance')
   await settle()
   assert.equal(agents.has(lead), false, 'submission retires the follower')
@@ -54,7 +54,7 @@ test('a panel accept with a note neither wakes nor revives the retired follower'
   assert.equal(agents.has(lead), false, 'the retired follower is not resurrected')
   assert.deepEqual(api.status().lastWake, beforeWake, 'acceptance produces no wake')
   assert.equal(worker.received.length, beforeReceived)
-  const read = await callTool(tools, 'wb_issue_get', { issueId: issue.id }, fakeAgent('session-reader'))
+  const read = await callTool(tools, 'baton_issue_get', { issueId: issue.id }, fakeAgent('session-reader'))
   assert.equal(read.issue.acceptedNote, 'looks good')
   assert.ok(api.runtime.bus.since(0, 1000).every(event => !(event.type === 'issue.commented' && event.payload?.comment?.body === 'looks good')))
 })
@@ -66,7 +66,7 @@ test('an agent accept with a note neither wakes nor revives the retired follower
   const beforeReceived = worker.received.length
   const reviewer = fakeAgent('session-reviewer')
 
-  const result = await callTool(tools, 'wb_issue_review', { issueId: issue.id, verdict: 'accept', body: 'verified independently' }, reviewer)
+  const result = await callTool(tools, 'baton_issue_review', { issueId: issue.id, verdict: 'accept', body: 'verified independently' }, reviewer)
   await settle()
 
   assert.equal(result.state, 'accepted')
@@ -102,7 +102,7 @@ test('an agent rejection with a note wakes the follower exactly once', async () 
   const { lead } = await retiredAfterSubmit({ tools, agents, issue })
   const reviewer = fakeAgent('session-reviewer')
 
-  await callTool(tools, 'wb_issue_review', { issueId: issue.id, verdict: 'reject', body: 'needs work' }, reviewer)
+  await callTool(tools, 'baton_issue_review', { issueId: issue.id, verdict: 'reject', body: 'needs work' }, reviewer)
   await settle()
 
   const received = agents.get(lead).received
@@ -111,7 +111,7 @@ test('an agent rejection with a note wakes the follower exactly once', async () 
   assert.equal(reviewer.received.length, 0)
 })
 
-test('wb_issue_comment never promotes queued requirements', async () => {
+test('baton_issue_comment never promotes queued requirements', async () => {
   const { api, tools, agents } = await boot({ config: { cwd: fixture().root, agentLoadDefault: 1 } })
   api.saveRole({ id: 'worker', name: 'Worker', load: 1 })
   const a = await api.createIssue({ title: 'A' })
@@ -141,7 +141,7 @@ test('wb_issue_comment never promotes queued requirements', async () => {
   const sessionsBefore = agents.size
 
   const commenter = fakeAgent('session-commenter')
-  const result = await callTool(tools, 'wb_issue_comment', { issueId: a.id, body: 'just a note' }, commenter)
+  const result = await callTool(tools, 'baton_issue_comment', { issueId: a.id, body: 'just a note' }, commenter)
 
   assert.equal(result.state, 'closed')
   assert.equal(api.getIssue(a.id).comments.at(-1).body, 'just a note')
@@ -180,7 +180,7 @@ test('a review with a body does not promote queued requirements', async () => {
   const sessionsBefore = agents.size
   const reviewer = fakeAgent('session-reviewer')
 
-  const result = await callTool(tools, 'wb_issue_review', { issueId: a.id, verdict: 'accept', body: 'ok' }, reviewer)
+  const result = await callTool(tools, 'baton_issue_review', { issueId: a.id, verdict: 'accept', body: 'ok' }, reviewer)
 
   assert.equal(result.state, 'accepted')
   assert.equal(api.getIssue(a.id).acceptedNote, 'ok')

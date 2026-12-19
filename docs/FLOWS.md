@@ -92,7 +92,7 @@ stateDiagram-v2
 | id | 名称 | 说明 |
 |---|---|---|
 | `panel` | 面板 | 人的操作：建单、指派、评论、验收、解除阻塞、结束、改正文 |
-| `agent` | Agent 工具 | `wb_*` 工具调用；`wb_bus_emit` 可注入任意事件类型 |
+| `agent` | Agent 工具 | `baton_*` 工具调用；`baton_bus_emit` 可注入任意事件类型 |
 | `queue` | 队列泵 | 自动认领、按容量启动、启动重试耗尽后转受阻 |
 | `sweep` | 存活巡检 | 心跳巡检：停滞需求 / 子任务在原会话续跑，达上限自动停止 |
 | `ingress` | HTTP 入口 | 带签名的 webhook 或脚本；默认类型 `external.received` |
@@ -131,7 +131,7 @@ flowchart LR
 
 ## 6. 事件（29）
 
-「直发」列只列会**主动**产生该类型的触发点；任何类型都可以由通用入口（`wb_bus_emit` / HTTP ingress）注入。
+「直发」列只列会**主动**产生该类型的触发点；任何类型都可以由通用入口（`baton_bus_emit` / HTTP ingress）注入。
 
 | 事件 | 含义 | 直发 | 消费方 | 唤醒去向 | 状态影响 |
 |---|---|---|---|---|---|
@@ -161,7 +161,7 @@ flowchart LR
 | `issue.stage_gate` | 阶段做完，等审查员或人放行（见 [`STAGES.md`](STAGES.md)） | 工具 | 状态 / 唤醒 | 不唤醒 | `in_progress` → `awaiting_acceptance`（记 `stageGate`） |
 | `issue.stage_advanced` | 进入下一阶段，带上游产出；换机器人时交给队列 | 工具 / 面板 | 状态 / 唤醒 / 退役 | 放行时唤醒原会话；换机器人不唤醒 | 下一阶段；换机器人 → `ready` |
 | `issue.stage_rejected` | 阶段 gate 打回，本阶段计一轮 | 工具 / 面板 | 状态 / 唤醒 / 退役 | 原会话；超过轮次上限不唤醒 | `awaiting_acceptance` → `in_progress` |
-| `issue.linked` | 关联 PR（webhook 或 `wb_issue_link`），记 `links.prs` | CI 关联 / 工具 | 状态 / 唤醒 / 通知（`merged` 时发 `issue.pr_merged`） | 不唤醒 | 不改状态（也不改 `updatedAt`） |
+| `issue.linked` | 关联 PR（webhook 或 `baton_issue_link`），记 `links.prs` | CI 关联 / 工具 | 状态 / 唤醒 / 通知（`merged` 时发 `issue.pr_merged`） | 不唤醒 | 不改状态（也不改 `updatedAt`） |
 | `issue.ci` | 一条 CI 结果，按提交汇总进 `ci` | CI 关联 | 状态 / 唤醒 / 通知（仅 `alert`） | 需求跟进会话，**仅 `alert: true`**（进行中/待验收时某提交第一次失败）；其余不唤醒 | 不改状态（也不改 `updatedAt`） |
 | `external.received` | 任意外部事件进入总线（默认类型）；CI / PR 载荷再由 CI 关联转成上面两种 | 入口 | 唤醒 | 命中规则的会话（否则不唤醒） | 不改状态 |
 
