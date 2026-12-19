@@ -3,6 +3,7 @@ import { basename } from 'node:path'
 import test from 'node:test'
 import { createQueries } from './queries.js'
 import { toPathKey } from './store.js'
+import { Bus } from './bus.js'
 
 /**
  * The panel's event tab reads `listEvents`. Two things there are easy to get
@@ -27,9 +28,10 @@ function queriesOf({ events = [], projects = {}, decisions = {}, registered, ent
     const rows = tables[table] ?? {}
     return rows[table === 'meta' ? toPathKey(key) : key]
   }
+  const store = entriesOnly ? { entries } : { entries, get }
   return createQueries({
     ctx: { get: () => undefined, agents: { list: () => [] } },
-    runtime: { store: entriesOnly ? { entries } : { entries, get } },
+    runtime: { store, ...(entriesOnly ? {} : { bus: new Bus(store, { maxDepth: 3 }) }) },
     refreshProjects: () => {},
     listRegistryWorkspaces: () => registered,
     describeWorkspace: () => ({ id: null, path: null, title: null }),
@@ -331,9 +333,10 @@ test('listEvents point-reads projects and decisions instead of copying meta and 
   assert.equal(page.total, 40)
   assert.equal(counts.entries.meta ?? 0, 0, 'meta is never copied as a table')
   assert.equal(counts.entries.decisions ?? 0, 0, 'decisions are never copied as a table')
-  assert.equal(counts.entries.log, 1, 'only the log still needs a full pass for totals')
+  assert.equal(counts.entries.log, 1, 'the lazy bus index scans the log table once')
   assert.equal(counts.gets.decisions, 7, 'decisions are fetched only for the page')
-  assert.equal(counts.gets.meta, 40, 'one point read per event for project attribution')
+  assert.equal(counts.gets.log, 7, 'only the seven page events read their payloads')
+  assert.equal(counts.gets.meta, 41, 'one point read per event for project attribution, plus the index version')
 })
 
 test('listEvents still works against a minimal entries-only store double', () => {
@@ -372,5 +375,70 @@ test('a 5000-event listEvents stays point-query based across pages', () => {
   }
   assert.equal(counts.entries.meta ?? 0, 0)
   assert.equal(counts.entries.decisions ?? 0, 0)
-  assert.equal(counts.entries.log, 4)
+  assert.equal(counts.entries.log, 1, 'the warm bus index is not rebuilt per page')
+  assert.equal(counts.gets.log, 800, 'only the four pages of payloads are read')
+})
+
+test('workspace-filtered pages cover every matching event once with stable totals and chips', () => {
+  const events = Array.from({ length: 45 }, (_, index) => eventAt(index + 1))
+  const projects = {}
+  for (const event of events) {
+    projects[`eventProject:${event.id}`] = {
+      workspaceId: event.seq % 2 === 0 ? 'ws-a' : 'ws-b',
+      path: event.seq % 2 === 0 ? '/code/alpha' : '/code/beta',
+    }
+  }
+  const decisions = {}
+  for (const event of events) {
+    decisions[`dispatch-${event.seq}`] = { eventId: event.id, seq: event.seq, level: 'L2', mode: 'reuse', reason: 'ok', decidedAt: event.seq }
+  }
+  const registered = [{ id: 'ws-a', title: 'Alpha', path: '/code/alpha' }, { id: 'ws-b', title: 'Beta', path: '/code/beta' }]
+  const queries = queriesOf({ events, projects, decisions, registered })
+  const seen = []
+  let before
+  while (true) {
+    const page = queries.listEvents({ workspace: 'ws-a', limit: 7, before })
+    assert.equal(page.total, 22)
+    assert.deepEqual(page.projects.map(item => [item.key, item.count]), [['ws-b', 23], ['ws-a', 22]])
+    assert.equal(page.items.every(item => item.project.id === 'ws-a'), true)
+    assert.equal(page.items.every(item => item.decision.mode === 'reuse'), true)
+    seen.push(...page.items.map(item => item.seq))
+    if (!page.hasMore) break
+    before = page.items.at(-1).seq
+  }
+  assert.deepEqual(seen, Array.from({ length: 22 }, (_, index) => 44 - index * 2))
+  assert.equal(new Set(seen).size, seen.length, 'pages do not repeat an event')
+
+  const boundary = queries.listEvents({ workspace: 'ws-a', before: 44, limit: 1 })
+  assert.deepEqual(boundary.items.map(item => item.seq), [42], 'before excludes the cursor event itself')
+  assert.equal(boundary.total, 22, 'total ignores the before cursor')
+  assert.equal(boundary.projects.length, 2)
+  const tail = queries.listEvents({ workspace: 'ws-a', before: 2 })
+  assert.deepEqual(tail.items, [])
+  assert.equal(tail.hasMore, false)
+  assert.equal(tail.total, 22)
+})
+
+test('a 3000-event listEvents reads only page payloads across repeated calls', () => {
+  const total = 3000
+  const events = Array.from({ length: total }, (_, index) => eventAt(index + 1, {
+    payload: { issueId: 'iss-1', bySessionId: 'session-dev', text: 'x'.repeat(120) },
+  }))
+  const projects = {}
+  const decisions = {}
+  for (const event of events) {
+    projects[`eventProject:${event.id}`] = { workspaceId: `ws-${event.seq % 3}`, path: `/code/p${event.seq % 3}` }
+    decisions[`dispatch-${event.seq}`] = { eventId: event.id, seq: event.seq, level: 'L1', mode: 'fresh', reason: 'ok', decidedAt: event.seq }
+  }
+  const counts = { entries: {}, gets: {} }
+  const queries = queriesOf({ events, projects, decisions, registered: [], counts })
+  for (let round = 0; round < 10; round += 1) {
+    const result = queries.listEvents({ limit: 50 })
+    assert.equal(result.items.length, 50)
+    assert.equal(result.items[0].seq, total)
+    assert.equal(result.total, total)
+  }
+  assert.equal(counts.entries.log, 1, 'the lazy index reads the log table once')
+  assert.equal(counts.gets.log, 500, 'ten pages read ten times fifty event payloads')
+  assert.equal(counts.gets.decisions, 500)
 })

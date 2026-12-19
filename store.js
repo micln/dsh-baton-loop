@@ -236,6 +236,17 @@ export class Store {
     else await this.table(op.table).delete(op.stored)
   }
 
+  /**
+   * A write current for its record has hit the durable table: drop the shadow
+   * copy and its generation so successful writes do not accumulate in memory.
+   * A newer queued write still owns the shadow and its own generation.
+   */
+  confirmWrite(op) {
+    if (!this.isCurrentWrite(op)) return
+    this.shadowOf(op.table).delete(op.stored)
+    this.latestWrites.delete(op.slot)
+  }
+
   /** Remember a failed write until a later flush retries or a write supersedes it. */
   recordFailure(op, error) {
     // A newer write queued while this one was in flight owns the record now;
@@ -255,7 +266,7 @@ export class Store {
     const op = { kind: 'put', table, stored, value: normalized, slot, seq }
     this.pending = this.pending
       .then(async () => {
-        try { await this.executeWrite(op) } catch (error) { this.recordFailure(op, error) }
+        try { await this.executeWrite(op); this.confirmWrite(op) } catch (error) { this.recordFailure(op, error) }
       })
     return this.pending
   }
@@ -269,7 +280,7 @@ export class Store {
     const op = { kind: 'del', table, stored, slot, seq }
     this.pending = this.pending
       .then(async () => {
-        try { await this.executeWrite(op) } catch (error) { this.recordFailure(op, error) }
+        try { await this.executeWrite(op); this.confirmWrite(op) } catch (error) { this.recordFailure(op, error) }
       })
     return this.pending
   }
@@ -336,7 +347,10 @@ export class Store {
       if (this.failedWrites.get(slot) !== entry || !this.isCurrentWrite(entry)) continue
       try {
         await this.executeWrite(entry)
-        if (this.failedWrites.get(slot) === entry && this.isCurrentWrite(entry)) this.failedWrites.delete(slot)
+        if (this.failedWrites.get(slot) === entry && this.isCurrentWrite(entry)) {
+          this.failedWrites.delete(slot)
+          this.confirmWrite(entry)
+        }
       } catch (error) {
         // The stale attempt may also have failed after a newer write was queued;
         // ignore it so it neither reports an error nor schedules another retry.

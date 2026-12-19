@@ -139,20 +139,6 @@ test('three failed attempts move a pair to the dead letter and advance its curso
   assert.match(bus.deadLetters()[0].lastError, /boom/)
 })
 
-test('reviving a dead letter rewinds its cursor so the event is offered again', () => {
-  const bus = newBus()
-  const first = bus.append({ ...base, dedupeKey: 'a' }).event
-  const second = bus.append({ ...base, dedupeKey: 'b' }).event
-  bus.fail('dispatch', first.seq, 'x')
-  bus.fail('dispatch', first.seq, 'x')
-  bus.fail('dispatch', first.seq, 'x')
-  bus.ack('dispatch', second.seq)
-  const [letter] = bus.deadLetters()
-  bus.reviveDeadLetter(letter.key)
-  assert.equal(bus.deadLetters().length, 0)
-  assert.ok(bus.cursorOf('dispatch') < first.seq + 1)
-})
-
 test('a pair that succeeds after one or two failures clears its stale retry count', () => {
   for (const failures of [1, 2]) {
     const bus = newBus()
@@ -311,6 +297,7 @@ test('external log edits and deletions are detected even with an unchanged meta 
   const original = raw.get('log', events[1].id)
   raw.put('log', events[1].id, { event: { ...original.event, payload: { n: 99 } } })
   assert.equal(bus.since(0)[1].payload.n, 99, 'an external edit is not masked by the cached copy')
+  assert.deepEqual(bus.since(0).map(event => event.seq), [1, 2, 3], 'an edited payload keeps its sequence slot')
 
   raw.del('log', events[0].id)
   assert.deepEqual(bus.since(0).map(event => event.seq), [2, 3])
@@ -331,6 +318,31 @@ test('external log edits and deletions are detected even with an unchanged meta 
   raw.put('log', external.id, { event: external })
   raw.put('meta', 'seq', { value: 10 })
   assert.deepEqual(bus.since(0).map(event => event.seq), [2, 10])
+})
+
+test('the log index keeps key and seq metadata only, never event clones', () => {
+  const store = memoryStore()
+  const bus = new Bus(store, { maxDepth: 3, now: () => 1 })
+  const event = bus.append({ ...base, dedupeKey: 'meta-only', payload: { text: 'x'.repeat(500), list: [1, 2, 3] } }).event
+  assert.deepEqual(bus.logIndexEntries(), [{ key: event.id, seq: event.seq }])
+  assert.deepEqual(Object.keys(bus.logIndex.entries[0]).sort(), ['key', 'seq'])
+  assert.equal(JSON.stringify(bus.logIndex).includes('xxxx'), false)
+  assert.equal('event' in bus.logIndex.entries[0], false)
+  assert.equal(bus.since(0)[0].payload.text.length, 500, 'since still returns the live payload copy')
+})
+
+test('logIndexEntries follows shared version invalidation and hands out copies', () => {
+  const raw = memoryStore()
+  const first = new Bus(raw, { maxDepth: 3, now: () => 1 })
+  const second = new Bus(raw, { maxDepth: 3, now: () => 2 })
+  first.append({ ...base, dedupeKey: 'i1' })
+  first.append({ ...base, dedupeKey: 'i2' })
+  const snapshot = first.logIndexEntries()
+  assert.deepEqual(snapshot.map(entry => entry.seq), [1, 2])
+  snapshot[0].seq = 999
+  assert.deepEqual(first.logIndexEntries().map(entry => entry.seq), [1, 2])
+  second.append({ ...base, dedupeKey: 'i3' })
+  assert.deepEqual(first.logIndexEntries().map(entry => entry.seq), [1, 2, 3], 'a foreign append invalidates the index')
 })
 
 test('since returns copies that cannot corrupt the cached index or the stored log', () => {

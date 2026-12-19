@@ -169,18 +169,10 @@ function firstAfter(entries, cursor) {
   let high = entries.length
   while (low < high) {
     const mid = (low + high) >>> 1
-    if (entries[mid].event.seq > cursor) high = mid
+    if (entries[mid].seq > cursor) high = mid
     else low = mid + 1
   }
   return low
-}
-
-/** Whether the live store row still matches the cached (already normalized) event. */
-function sameStoredEvent(left, right) {
-  if (left === right) return true
-  if (left === null || right === null || typeof left !== 'object' || typeof right !== 'object') return false
-  if (left.id !== right.id || left.seq !== right.seq) return false
-  return JSON.stringify(left) === JSON.stringify(right)
 }
 
 /**
@@ -271,10 +263,10 @@ export class Bus {
       this.logIndex = undefined
       return
     }
-    const entry = { key, event: structuredClone(event) }
+    const entry = { key, seq: event.seq }
     const entries = index.entries
     let position = entries.length
-    while (position > 0 && entries[position - 1].event.seq > event.seq) position -= 1
+    while (position > 0 && entries[position - 1].seq > event.seq) position -= 1
     entries.splice(position, 0, entry)
     index.version = nextVersion
   }
@@ -285,9 +277,9 @@ export class Bus {
     for (const [key, row] of this.store.entries('log')) {
       const event = row?.event
       if (event === undefined || event === null) continue
-      entries.push({ key, event: structuredClone(event) })
+      entries.push({ key, seq: event.seq })
     }
-    entries.sort((left, right) => left.event.seq - right.event.seq)
+    entries.sort((left, right) => left.seq - right.seq)
     const index = { version, entries }
     this.logIndex = index
     return index
@@ -301,11 +293,25 @@ export class Bus {
     return this.rebuildLogIndex(version)
   }
 
+  /** Live stored event for an indexed entry, or undefined when the row vanished or moved. */
+  liveEvent(entry) {
+    const live = this.store.get('log', entry.key)?.event
+    if (live === undefined || live === null) return undefined
+    if (live.seq !== entry.seq || live.id !== entry.key) return undefined
+    return live
+  }
+
   /** Check that a cached entry still matches the live row (external edit/delete guard). */
   entryIsCurrent(entry) {
-    const live = this.store.get('log', entry.key)?.event
-    if (live === undefined || live === null) return false
-    return sameStoredEvent(live, entry.event)
+    return this.liveEvent(entry) !== undefined
+  }
+
+  /**
+   * Seq-ordered log metadata (record key + sequence), oldest first.
+   * Payloads are not cached: callers read live rows on demand.
+   */
+  logIndexEntries() {
+    return this.orderedLogIndex().entries.map(entry => ({ key: entry.key, seq: entry.seq }))
   }
 
   /** Events with a sequence number above `cursor`, oldest first. */
@@ -319,11 +325,12 @@ export class Bus {
       const picked = []
       let stale = false
       for (let index = start; index < entries.length && picked.length < wanted; index += 1) {
-        if (!this.entryIsCurrent(entries[index])) {
+        const live = this.liveEvent(entries[index])
+        if (live === undefined) {
           stale = true
           break
         }
-        picked.push(entries[index].event)
+        picked.push(live)
       }
       if (!stale) return picked.map(event => structuredClone(event)).slice(0, limit)
       this.logIndex = undefined
@@ -410,16 +417,5 @@ export class Bus {
     return this.store.entries('dead')
       .filter(([, row]) => row.attempts >= MAX_ATTEMPTS)
       .map(([key, row]) => ({ key, ...row }))
-  }
-
-  /** Drop a dead letter so the pair can be replayed by hand. */
-  reviveDeadLetter(key) {
-    this.store.del('dead', key)
-    const separator = key.lastIndexOf('-')
-    const subscriptionId = key.slice(0, separator)
-    const seq = Number(key.slice(separator + 1))
-    // Rewind the cursor so the event is offered again.
-    if (this.cursorOf(subscriptionId) >= seq) this.store.put('cursors', subscriptionId, { seq: seq - 1 })
-    return true
   }
 }

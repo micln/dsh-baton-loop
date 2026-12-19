@@ -46,13 +46,34 @@ function storeReader(store) {
 }
 
 /** The `{workspaceId, path}` recorded next to an event when it was emitted. */
-function storedEventProject(reader, event) {
-  const value = reader.get('meta', `eventProject:${event.id}`)?.value
+function storedEventProject(reader, eventId) {
+  const value = reader.get('meta', `eventProject:${eventId}`)?.value
   if (value === null || typeof value !== 'object') return null
   const id = typeof value.workspaceId === 'string' && value.workspaceId !== '' ? value.workspaceId : null
   const path = typeof value.path === 'string' && value.path !== '' ? value.path : null
   if (id === null && path === null) return null
   return { id, path }
+}
+
+/**
+ * Ordered log metadata (record key + seq) without reading event payloads.
+ * The bus index supplies it in memory when present; minimal store doubles
+ * without a bus fall back to their `entries('log')` table view.
+ */
+function logMetadata(bus, store) {
+  if (typeof bus?.logIndexEntries === 'function') {
+    try {
+      return bus.logIndexEntries().map(entry => ({ key: entry.key, seq: entry.seq }))
+    } catch { /* fall through to the store view */ }
+  }
+  const entries = []
+  for (const [key, row] of store?.entries?.('log') ?? []) {
+    const event = row?.event
+    if (event === undefined || event === null) continue
+    entries.push({ key, seq: event.seq })
+  }
+  entries.sort((left, right) => left.seq - right.seq)
+  return entries
 }
 
 /** Wake decision for one event; rows are keyed `dispatch-<seq>`. */
@@ -198,38 +219,48 @@ export function createQueries({ ctx, runtime, refreshProjects, listRegistryWorks
     listEvents({ limit, workspace, before } = {}) {
       const store = runtime.store
       const reader = storeReader(store)
-      const events = (store?.entries('log') ?? [])
-        .map(([, row]) => row?.event)
-        .filter(event => event !== undefined && event !== null)
-        .map(event => ({ event, project: storedEventProject(reader, event) }))
-        .sort((left, right) => right.event.seq - left.event.seq)
+      const entries = logMetadata(runtime.bus, store)
       const titles = new Map((listRegistryWorkspaces() ?? []).map(item => [item.id, item.title]))
       const projects = new Map()
-      for (const entry of events) {
-        const key = projectKeyOf(entry.project)
+      const page = Math.max(1, Math.min(Number.isFinite(limit) ? limit : EVENT_PAGE, EVENT_PAGE_MAX))
+      const pageSize = Math.floor(page)
+      const scoped = workspace !== undefined && workspace !== null && workspace !== ''
+      const hasBefore = Number.isFinite(before) && before > 0
+      const candidates = []
+      let total = 0
+      let remaining = 0
+      // Newest first: index metadata drives ordering and count; payloads and
+      // decisions are read only for the events that actually enter the page.
+      for (let position = entries.length - 1; position >= 0; position -= 1) {
+        const entry = entries[position]
+        const project = storedEventProject(reader, entry.key)
+        const key = projectKeyOf(project)
         const current = projects.get(key)
         if (current === undefined) {
           projects.set(key, {
             key,
-            id: entry.project?.id ?? null,
-            path: entry.project?.path ?? null,
-            title: projectTitleOf(entry.project, titles),
+            id: project?.id ?? null,
+            path: project?.path ?? null,
+            title: projectTitleOf(project, titles),
             count: 1,
           })
         } else current.count += 1
+        if (scoped && key !== workspace) continue
+        total += 1
+        if (hasBefore && !(entry.seq < before)) continue
+        remaining += 1
+        if (candidates.length < pageSize) candidates.push({ entry, project })
       }
-      const scoped = workspace === undefined || workspace === null || workspace === ''
-        ? events
-        : events.filter(entry => projectKeyOf(entry.project) === workspace)
-      const remaining = Number.isFinite(before) && before > 0
-        ? scoped.filter(entry => entry.event.seq < before)
-        : scoped
-      const page = Math.max(1, Math.min(Number.isFinite(limit) ? limit : EVENT_PAGE, EVENT_PAGE_MAX))
-      const items = remaining.slice(0, page).map(entry => eventRow(entry, decisionOf(reader, entry.event), roleOf))
+      const items = []
+      for (const { entry, project } of candidates) {
+        const event = reader.get('log', entry.key)?.event
+        if (event === undefined || event === null) continue
+        items.push(eventRow({ event, project }, decisionOf(reader, event), roleOf))
+      }
       return {
         items,
-        total: scoped.length,
-        hasMore: remaining.length > items.length,
+        total,
+        hasMore: remaining > items.length,
         projects: [...projects.values()].sort((left, right) => right.count - left.count),
       }
     },
