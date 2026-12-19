@@ -106,7 +106,7 @@ test('bot RPC wrappers preserve the existing role registry and bindings', async 
   const service = Object.create(Service.prototype)
   assert.deepEqual(service.bots(), { items: [{ id: 'old-id', name: 'Existing' }], total: 1 })
   const saved = service.botSave('old-id', 'Bot', 'prompt', 'a, b', 'c', 'model', 4, '🤖')
-  assert.deepEqual(saved, { bot: { id: 'old-id', name: 'Bot', avatar: '🤖', prompt: 'prompt', allow: ['a', 'b'], deny: ['c'], model: 'model', load: 4, mcp: null, skills: null } })
+  assert.deepEqual(saved, { bot: { id: 'old-id', name: 'Bot', avatar: '🤖', prompt: 'prompt', allow: ['a', 'b'], deny: ['c'], model: 'model', load: 4, mcp: null, skills: null, disabled: false, scope: 'global', workspace: '' } })
   assert.deepEqual(service.botBind('session', 'old-id'), { sessionId: 'session', botId: 'old-id', applied: true })
   assert.deepEqual(service.botDelete('old-id'), { removed: true })
   assert.deepEqual(calls.map(call => call[0]), ['save', 'bind', 'apply', 'delete'])
