@@ -226,7 +226,12 @@ export function apply(ctx, rawConfig, testBackend) {
   function hasUnprocessedEvents() {
     if (runtime.bus === undefined) return false
     return [SUBSCRIPTION_PROJECTION, SUBSCRIPTION_DISPATCH]
-      .some(subscriptionId => runtime.bus.since(runtime.bus.cursorOf(subscriptionId), 1).length > 0)
+      .some(subscriptionId => {
+        const cursor = runtime.bus.cursorOf(subscriptionId)
+        return typeof runtime.bus.hasAfter === 'function'
+          ? runtime.bus.hasAfter(cursor)
+          : runtime.bus.since(cursor, 1).length > 0
+      })
   }
 
   /** A gate that must wait rather than drop; retry on a timer. */
