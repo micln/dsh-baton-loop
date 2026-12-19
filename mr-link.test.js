@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { MR_GITHUB_EVENTS, mrGithubPayload, createMrLink } from './mr-link.js'
+import { MR_GITHUB_EVENTS, mrGithubPayload, createMrLink, mrReviewStillWanted } from './mr-link.js'
 import { matchIssue } from './ci-link.js'
 import { sessionModelKey } from './auto-review.js'
 import { wakeMessageText } from './wake-message.js'
@@ -188,15 +188,26 @@ test('comment filtering: actions, bots, ignored authors, empty bodies, generic d
   assert.equal(generic.payload.bySessionId, 'external:generic')
   assert.equal(generic.dedupeKey, `mr-comment:${ID}:5`)
   assert.equal(run.runtime.status.lastMrLink.via, 'explicit')
-  // Generic without a comment id falls back to the event id.
+  // Generic without a comment id falls back to a content hash, so a redelivery
+  // with a new event id still dedupes to the same comment.
   run = await attempt({ kind: 'mr_comment', branches: [`baton/${ID}`], comment: { body: 'by branch', author: 'carol' } }, { issues: [issueOf()], event: { id: 'e-fallback', source: 'generic' } })
   assert.equal(run.emitted.length, 1)
-  assert.equal(run.emitted[0].dedupeKey, `mr-comment:${ID}:e-fallback`)
+  const fallbackKey = run.emitted[0].dedupeKey
+  assert.match(fallbackKey, new RegExp(`^mr-comment:${ID}:h-[0-9a-f]{24}$`))
   assert.equal(run.runtime.status.lastMrLink.via, 'branch')
+  run.runtime.store.put('dedupe', fallbackKey, { seq: 1 })
+  const redelivered = linkFor(run.runtime)
+  await redelivered.link.onEvent(external({ kind: 'mr_comment', branches: [`baton/${ID}`], comment: { body: 'by branch', author: 'carol' } }, { id: 'e-fallback-2', source: 'generic' }))
+  assert.equal(redelivered.emitted.length, 0)
+  assert.equal(run.runtime.status.lastMrLink.reason, 'duplicate')
   // Generic matched by the linked PR url.
   run = await attempt({ kind: 'mr_comment', url: URL, comment: { id: 6, body: 'by url', author: 'carol' } }, { issues: [issue], event: { id: 'e-url', source: 'generic' } })
   assert.equal(run.emitted.length, 1)
   assert.equal(run.emitted[0].dedupeKey, `mr-comment:${URL}:6`)
+  // A long generic body is clipped before the bus's inline payload limit.
+  run = await attempt({ kind: 'mr_comment', issueId: ID, comment: { id: 8, body: 'x'.repeat(9_000), author: 'carol' } }, { issues: [issueOf()] })
+  assert.equal(run.emitted.length, 1)
+  assert.equal(run.emitted[0].payload.comment.body.length, 4_000)
 
   // Accepted work reopens via the existing human-comment transition.
   const accepted = issueOf({ state: 'accepted', links: { prs: [linkedPr] } })
@@ -237,6 +248,17 @@ test('comment filtering: actions, bots, ignored authors, empty bodies, generic d
   run = await attempt(base, { options: { emit: async () => { throw new Error('disk full') } } })
   assert.equal(run.runtime.status.lastMrLink.reason, 'emit-failed')
   assert.match(run.runtime.status.lastMrLinkError, /e-c: disk full/)
+})
+
+test('a queued MR review request is stale once its head is superseded or the requirement settles', () => {
+  const request = { payload: { sessionId: 'session-rev-1', headSha: 'sha-1' } }
+  const base = { id: ID, state: 'in_progress', mrReview: { sessionId: 'session-rev-1', headSha: 'sha-1' } }
+  assert.equal(mrReviewStillWanted(base, request), true)
+  assert.equal(mrReviewStillWanted({ ...base, state: 'awaiting_acceptance' }, request), true)
+  assert.equal(mrReviewStillWanted({ ...base, state: 'accepted' }, request), false)
+  assert.equal(mrReviewStillWanted({ ...base, state: 'blocked' }, request), false)
+  assert.equal(mrReviewStillWanted({ ...base, mrReview: { sessionId: 'session-rev-2', headSha: 'sha-2' } }, request), false)
+  assert.equal(mrReviewStillWanted({ ...base, mrReview: { sessionId: 'session-rev-1', headSha: 'sha-2' } }, request), false)
 })
 
 test('a new commit asks the mrReviewer bot for a fresh read-only review', async () => {

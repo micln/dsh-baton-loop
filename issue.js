@@ -517,6 +517,22 @@ function foldIssueBase(issue, event) {
       updatedAt: ts,
     }
   }
+  // A new MR head asked for a read-only review (mr-link.js). Bookkeeping like
+  // issue.linked: it does not move the state or updatedAt; the record lets the
+  // dispatcher drop a request superseded by a newer commit or a settled issue.
+  if (type === 'issue.mr_review_requested') {
+    if (issue.state !== 'in_progress' && issue.state !== 'awaiting_acceptance') return issue
+    return {
+      ...issue,
+      mrReview: {
+        status: 'requested',
+        roleId: typeof payload.roleId === 'string' ? payload.roleId : null,
+        sessionId: typeof payload.sessionId === 'string' ? payload.sessionId : null,
+        headSha: typeof payload.headSha === 'string' ? payload.headSha : null,
+        at: ts,
+      },
+    }
+  }
   // A reviewer bot's accept while a human keeps the final verdict: recorded,
   // the state stays `awaiting_acceptance`.
   if (type === 'issue.machine_reviewed') {

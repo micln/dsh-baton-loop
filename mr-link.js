@@ -24,7 +24,7 @@
  *
  * @module dsh-baton-loop/mr-link
  */
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { matchIssue, signalOf } from './ci-link.js'
 import { sessionModelKey } from './auto-review.js'
 
@@ -37,6 +37,13 @@ const COMMENT_ACTIONS = new Set(['created', 'submitted'])
 const PUSH_ACTIONS = new Set(['opened', 'reopened', 'synchronize'])
 /** Requirement states whose new PR commits get a reviewer session. */
 const REVIEW_STATES = new Set(['in_progress', 'awaiting_acceptance'])
+
+/** Whether a queued MR review request still describes the current requirement. */
+export function mrReviewStillWanted(issue, event) {
+  if (issue === null || issue === undefined || !REVIEW_STATES.has(issue.state)) return false
+  return issue.mrReview?.sessionId === event?.payload?.sessionId
+    && issue.mrReview?.headSha === event?.payload?.headSha
+}
 
 /** Longest comment body kept in the bus payload. */
 const MAX_BODY = 4_000
@@ -151,11 +158,11 @@ export function createMrLink({ runtime, trace = () => {}, emit, knob, getRole, b
     const raw = payload.comment !== null && typeof payload.comment === 'object' ? payload.comment : {}
     const action = payload.action === undefined || payload.action === null || payload.action === '' ? 'created' : payload.action
     if (!COMMENT_ACTIONS.has(action)) return diagnose(event, { ok: false, kind: 'mr_comment', reason: 'unsupported-action', detail: String(action) })
-    const author = typeof raw.author === 'string' ? raw.author.trim() : ''
+    const author = typeof raw.author === 'string' ? raw.author.trim().slice(0, 200) : ''
     const authorType = typeof raw.authorType === 'string' ? raw.authorType.trim() : ''
     if (authorType === 'Bot') return diagnose(event, { ok: false, kind: 'mr_comment', reason: 'bot-author', detail: author || undefined })
     if (author !== '' && ignored.has(author.toLowerCase())) return diagnose(event, { ok: false, kind: 'mr_comment', reason: 'ignored-author', detail: author })
-    const body = typeof raw.body === 'string' ? raw.body.trim() : ''
+    const body = typeof raw.body === 'string' ? raw.body.trim().slice(0, MAX_BODY) : ''
     if (body === '') return diagnose(event, { ok: false, kind: 'mr_comment', reason: 'empty-body', detail: author || undefined })
     const signal = commentSignal(payload)
     const match = matchIssue(signal, issues())
@@ -165,7 +172,9 @@ export function createMrLink({ runtime, trace = () => {}, emit, knob, getRole, b
     if (issue.state === 'closed') return diagnose(event, { ok: false, kind: 'mr_comment', issueId: match.issueId, reason: 'closed' })
     // Requirement comments are stored as strings (project-files.js validates
     // `comment.id` and `comment.actor` as strings); GitHub sends numeric ids.
-    const commentId = raw.id === undefined || raw.id === null ? event.id : String(raw.id)
+    const commentId = raw.id === undefined || raw.id === null
+      ? `h-${createHash('sha256').update(`${signal.url ?? match.issueId}|${author}|${body}`).digest('hex').slice(0, 24)}`
+      : String(raw.id).slice(0, 200)
     const dedupeKey = `mr-comment:${signal.url ?? match.issueId}:${commentId}`
     if (runtime.store?.get('dedupe', dedupeKey) !== undefined) {
       return diagnose(event, { ok: false, kind: 'mr_comment', issueId: match.issueId, reason: 'duplicate', dedupeKey })
@@ -265,6 +274,7 @@ export function createMrLink({ runtime, trace = () => {}, emit, knob, getRole, b
       return diagnose(event, { ok: false, kind: 'mr_review', issueId: match.issueId, reason: 'reviewer-model', detail, dedupeKey })
     }
     const selection = reviewer?.selection ?? null
+    if (reviewer?.error) runtime.status.lastMrLinkError = `${event.id}: ${reviewer.error}`
     if (reviewer?.pinned === true && selection !== null) runtime.store.put('meta', sessionModelKey(sessionId), { value: selection })
     const branch = signal.branches[0]
     const issueTitle = typeof issue.title === 'string' && issue.title !== '' ? issue.title : '（无标题）'
@@ -298,6 +308,7 @@ export function createMrLink({ runtime, trace = () => {}, emit, knob, getRole, b
           bySessionId: sourceOf(event),
           via: 'mr',
           externalEventId: event.id,
+          previousSessionId: typeof issue.mrReview?.sessionId === 'string' ? issue.mrReview.sessionId : undefined,
           ...(selection === null ? {} : { model: selection }),
         },
       })

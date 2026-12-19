@@ -31,9 +31,9 @@ import { createWake } from './wake.js'
 import { wakeMessageText, buildWakeMessage } from './wake-message.js'
 import { createIngressHttp } from './ingress-http.js'
 import { createNotify } from './notify.js'
-import { createAutoReview, reviewStillWanted } from './auto-review.js'
+import { createAutoReview, reviewStillWanted, sessionModelKey } from './auto-review.js'
 import { createCiLink } from './ci-link.js'
-import { createMrLink } from './mr-link.js'
+import { createMrLink, mrReviewStillWanted } from './mr-link.js'
 import { createEmitSerial } from './emit-event.js'
 import { createQueue } from './queue.js'
 import { createQueries } from './queries.js'
@@ -118,6 +118,7 @@ export function apply(ctx, rawConfig, testBackend) {
     onRetire: ({ sessionId, issueId, at }) => {
       runtime.ownedAgents.delete(sessionId)
       runtime.status.lastRetire = { sessionId, issueId, at }
+      try { runtime.store?.del('meta', sessionModelKey(sessionId)) } catch { /* best effort */ }
       void worktrees.cleanup(issueId)
     },
     onError: ({ sessionId, error }) => {
@@ -340,6 +341,7 @@ export function apply(ctx, rawConfig, testBackend) {
     if (event.type === 'task.dispatched' && (!task || task.state !== 'queued' || task.issueId !== event.payload?.issueId || task.mode !== event.payload?.mode || task.sessionId !== event.payload?.sessionId || task.prompt !== event.payload?.prompt)) return 'done'
     if (event.type === 'issue.recovery' && (issue?.state !== 'in_progress' || issue.leadSessionId !== event.payload?.sessionId)) return 'done'
     if ((event.type === 'issue.review_requested' && !reviewStillWanted(issue, event)) || stages.stale(event, issue)) return 'done'
+    if (event.type === 'issue.mr_review_requested' && !mrReviewStillWanted(issue, event)) return 'done'
     const decision = decide(event, {
       rules: loadRules(),
       tasks: id => (id === undefined ? undefined : runtime.store.get('tasks', id)?.task),
@@ -395,9 +397,10 @@ export function apply(ctx, rawConfig, testBackend) {
       // A human acting on the requirement must never be silenced by it: panel
       // comments, verdicts and assignments are not counted. Comments carry the
       // actor inside `payload.comment` instead of `payload.by`.
-      const humanWake = event.payload?.by === 'human'
+      const externalWake = typeof event.payload?.bySessionId === 'string' && event.payload.bySessionId.startsWith('external:')
+      const humanWake = !externalWake && (event.payload?.by === 'human'
         || event.payload?.bySessionId === 'human'
-        || event.payload?.comment?.actor === 'human'
+        || event.payload?.comment?.actor === 'human')
       if (issueId !== undefined && !humanWake) {
         const key = `budget:${issueId}`
         const current = runtime.store.get('meta', key)?.value ?? 0

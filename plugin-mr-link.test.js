@@ -17,6 +17,8 @@ const ofType = (api, type) => events(api).filter(event => event.type === type)
 const decisionsOf = (api, type) => api.runtime.store.entries('decisions').map(([, row]) => row.decision).filter(row => row?.type === type)
 const EVIDENCE = [{ criterionId: 'crit-1', command: 'npm test', exitCode: 0 }]
 const PR_URL = 'https://github.com/o/r/pull/7'
+/** Let the fire-and-forget retirement run its microtasks. */
+const settle = () => new Promise(resolve => setTimeout(resolve, 20))
 
 /** Boot and start one requirement: it is in progress with a follower session. */
 async function started(config = {}, options = {}) {
@@ -411,6 +413,9 @@ test('a signed GitHub pull_request synchronize opens one fresh read-only reviewe
   assert.equal(api.getIssue(issueId).state, 'in_progress')
   assert.equal(api.getIssue(issueId).links.prs[0].sha, 'sha-2', 'ci-link still links the PR head')
   assert.equal(plugin.agents.get(lead).received.length, leadBefore)
+  await settle()
+  assert.equal(plugin.agents.has(reviewer), false, 'the superseded reviewer session is retired')
+  assert.equal(plugin.agents.has(secondPayload.sessionId), true, 'the current reviewer session stays alive')
 })
 
 test('an awaiting_acceptance requirement gets a reviewer from a generic pr synchronize without moving state', async () => {
@@ -533,4 +538,70 @@ test('direct GitHub pull_request payload from ci-link also triggers on opened an
   assert.deepEqual(requests.map(request => request.payload.headSha), ['open-sha', 'reopen-sha'])
   assert.equal(created.length, 3)
   assert.equal(api.getIssue(issueId).state, 'in_progress')
+})
+
+test('the reviewer conclusion comment ends its MR review session and wakes the follower', async () => {
+  const { routes, webServer } = routeHarness()
+  const secret = 'mr-retire-check'
+  const created = []
+  const plugin = await started(
+    { mrReviewer: 'verifier', ingress: { github: { secret } } },
+    { webServer, createHook: options => created.push(options) },
+  )
+  const { api, issueId, lead } = plugin
+  const send = githubSender(routes.get('/workbench/ingress/github'), secret)
+  await send('pull_request', pullRequestBody({ action: 'synchronize', branch: `baton/${issueId}`, sha: 'sha-1' }), 'retire-1')
+  await api.pumpNow()
+  const reviewer = ofType(api, 'issue.mr_review_requested').at(-1).payload.sessionId
+  assert.equal(plugin.agents.has(reviewer), true)
+  const before = plugin.agents.get(lead).received.length
+
+  await api.addComment({ issueId, body: 'review: looks good', actor: reviewer, bySessionId: reviewer })
+  await settle()
+
+  assert.equal(plugin.agents.has(reviewer), false, 'the reviewer session ends after it reports its conclusion')
+  assert.ok(plugin.agents.get(lead).received.length > before, 'its comment wakes the follower session')
+  assert.equal(api.getIssue(issueId).state, 'in_progress', 'the conclusion comment does not change the state')
+})
+
+test('an external comment with GitHub login human still spends the automatic wake budget', async () => {
+  const plugin = await started({ mrReviewer: 'verifier', perIssueWakeBudget: 2 }, {})
+  const { api, issueId, lead } = plugin
+  await api.linkIssue({ issueId, kind: 'pr', url: PR_URL, branch: `baton/${issueId}`, bySessionId: 'human' })
+  const budgetKey = `budget:${issueId}`
+  assert.equal(api.runtime.store.get('meta', budgetKey)?.value, 1, 'starting the requirement spent one wake')
+  const leadAgent = plugin.agents.get(lead)
+  const before = leadAgent.received.length
+  for (const id of ['h1', 'h2', 'h3']) {
+    await api.emit({
+      source: 'generic', type: 'external.received', partition: 'external:generic', dedupeKey: `human-login-${id}`,
+      payload: { kind: 'mr_comment', url: PR_URL, comment: { id, body: 'please look', author: 'human', authorType: 'User' } },
+    })
+  }
+  await api.pumpNow()
+  assert.equal(api.runtime.store.get('meta', budgetKey)?.value, 2, 'the external comment is not treated as a human wake')
+  assert.equal(leadAgent.received.length, before + 1, 'the budget allows only one more wake')
+  assert.equal(ofType(api, 'issue.commented').length, 3, 'all comments are recorded even when their wake is suppressed')
+})
+
+test('a queued MR review request is dropped after the requirement is accepted', async () => {
+  const created = []
+  const plugin = await started({ mrReviewer: 'verifier' }, { createHook: options => created.push(options) })
+  const { api, tools, issueId, lead } = plugin
+  await callTool(tools, 'wb_issue_submit', { issueId, summary: 'done', evidence: EVIDENCE }, fakeAgent(lead))
+  await api.reviewIssue({ issueId, verdict: 'accept', by: 'human' })
+  assert.equal(api.getIssue(issueId).state, 'accepted')
+  const before = created.length
+  const stale = await api.emit({
+    source: 'workbench', type: 'issue.mr_review_requested', partition: `issue:${issueId}`,
+    subject: { kind: 'issue', id: issueId },
+    payload: {
+      issueId, roleId: 'verifier', sessionId: 'session-wb-stale', headSha: 'sha-old', prUrl: PR_URL,
+      summary: 'stale review', wake: { mode: 'fresh' }, bySessionId: 'external:github',
+    },
+  })
+  assert.equal(stale.duplicate, false)
+  await api.pumpNow()
+  assert.equal(created.length, before, 'no reviewer session is opened for a stale request')
+  assert.equal(api.getIssue(issueId).state, 'accepted')
 })

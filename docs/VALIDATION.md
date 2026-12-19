@@ -8,9 +8,9 @@
 
 | 项目 | 结果 |
 |---|---|
-| 单测（本 worktree 实测） | `npm test` **671 pass / 0 fail**（含新增 `mr-link.test.js` 与 `plugin-mr-link.test.js` 共 19 个；另单独跑 `node --test mr-link.test.js plugin-mr-link.test.js`：19 pass / 0 fail） |
+| 单测（本 worktree 实测） | `npm test` **675 pass / 0 fail**（含新增 `mr-link.test.js` 与 `plugin-mr-link.test.js` 共 23 个；审查修复后新增 stale 请求、审查会话退役、`human` 登录名预算、generic 长正文/无 id 重投边界） |
 | 发布白名单 | `npm pack --dry-run` 55 个文件，含 `mr-link.js` |
-| 覆盖 | GitHub 评论/审查/PR 载荷瘦身（`issue_comment` 仅 PR、`pull_request_review_comment`、`pull_request_review`）、generic `mr_comment` 与 `pr synchronize`、`matchIssue` 按已关联 PR url 匹配、MR 评论写 `issue.commented`（accepted 带 `state:'in_progress'` 重开、closed 跳过、Bot / `ignoreAuthors` / 空正文 / action 过滤）、`mrReviewer` 对新提交写 `issue.mr_review_requested`（仅 `in_progress` / `awaiting_acceptance`、`opened` / `reopened` / `synchronize`、同 `sha` 幂等、bot 绑定与模型钉/回滚、只读唤醒文案）、真实 HMAC 签名经插件真实路由 handler 的入口测试 |
+| 覆盖 | GitHub 评论/审查/PR 载荷瘦身（`issue_comment` 仅 PR、`pull_request_review_comment`、`pull_request_review`）、generic `mr_comment` 与 `pr synchronize`、`matchIssue` 按已关联 PR url 匹配、MR 评论写 `issue.commented`（accepted 带 `state:'in_progress'` 重开、closed 跳过、Bot / `ignoreAuthors` / 空正文 / action 过滤）、`mrReviewer` 对新提交写 `issue.mr_review_requested`（仅 `in_progress` / `awaiting_acceptance`、`opened` / `reopened` / `synchronize`、同 `sha` 幂等、bot 绑定与模型钉/回滚、只读唤醒文案）、真实 HMAC 签名经插件真实路由 handler 的入口测试；审查修复后补：`mrReview` 折叠与 stale 请求丢弃、被新 sha 取代/结论评论/需求结束时的审查会话退役、外部 `human` 登录名仍计入预算、generic 长正文截断与无 id 重投幂等 |
 | 未验证 | **真实 GitHub webhook 投递**（样本按 GitHub 文档 schema 手写，离线只验证了签名与路由 handler）；**真实 LLM 审查会话**（派审 → 只读审查 → `wb_issue_comment` 写结论，仅用 stub agent 验证）；**`node scripts/host-smoke.mjs` 未因本改动通过**（当前宿主基线在 `client module /plugins/events` 一步 404 已知失败，未取得通过结果，不声称通过） |
 | 文档 | `docs/MR-LINK.md` 新增，FLOWS、SETTINGS、CI-LINK、REVIEW-NOTIFY、双语 README、AGENTS 同步 |
 

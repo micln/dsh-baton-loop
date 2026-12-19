@@ -110,6 +110,21 @@ export function createRetirement({ readIssue, onRetire = () => {}, onError = () 
         const reviewer = readIssue(issueId)?.reviewRequest?.sessionId
         if (typeof reviewer === 'string' && reviewer === event.payload?.bySessionId) request(reviewer, issueId, reviewerDone)
       }
+      // A newer PR commit supersedes the old MR reviewer session.
+      if (type === 'issue.mr_review_requested') {
+        const previous = event.payload?.previousSessionId
+        if (typeof previous === 'string' && previous !== '' && previous !== readIssue(issueId)?.mrReview?.sessionId) {
+          request(previous, issueId, issue => issue?.mrReview?.sessionId !== previous)
+        }
+      }
+      // The MR reviewer reports its conclusion as a requirement comment; that
+      // comment ends the read-only review session it came from.
+      if (type === 'issue.commented') {
+        const reviewer = readIssue(issueId)?.mrReview?.sessionId
+        if (typeof reviewer === 'string' && reviewer === event.payload?.bySessionId) {
+          request(reviewer, issueId, issue => issue?.mrReview?.sessionId === reviewer)
+        }
+      }
       // A stage handoff (stages.js): the next bot gets its own session, the
       // previous stage's session ends once the requirement no longer points at it.
       const previous = event.payload?.previousSessionId
@@ -119,9 +134,15 @@ export function createRetirement({ readIssue, onRetire = () => {}, onError = () 
       if (!settles) return
       const issue = readIssue(issueId)
       const sessionId = issue?.leadSessionId
-      if (typeof sessionId !== 'string' || sessionId === '') return
-      if (!SETTLED.has(issue.state)) return
-      request(sessionId, issueId, leadSettled)
+      if (typeof sessionId === 'string' && sessionId !== '' && SETTLED.has(issue.state)) {
+        request(sessionId, issueId, leadSettled)
+      }
+      // Accepted or closed ends any MR reviewer session still attached.
+      const mrReviewer = issue?.mrReview?.sessionId
+      if (typeof mrReviewer === 'string' && mrReviewer !== '' && mrReviewer !== sessionId
+        && (issue.state === 'accepted' || issue.state === 'closed')) {
+        request(mrReviewer, issueId, current => current?.state === 'accepted' || current?.state === 'closed')
+      }
     },
 
     /** Sessions currently tracked; diagnostics and tests only. */
