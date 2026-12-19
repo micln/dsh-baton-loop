@@ -4,7 +4,18 @@
 结论的时效性以小节标题里的日期为准，最新一条在最上面。**未验证项不要当成已完成。**
 
 
-**最新一条（优先看）：MR 联动（2026-12-19，分支 `feat/mr-docs`，基于 master `86659b6`）**
+**最新一条（优先看）：MR 自动发现（2026-12-19，分支 `feat/mr-watch-docs`，基于 master `39f6192`）**
+
+| 项目 | 结果 |
+|---|---|
+| 单测（本 worktree 实测） | `npm test` **710 pass / 0 fail**（新增 `mr-watch.test.js` 28 个 + `plugin-mr-watch.test.js` 7 个 = 35 个；`mr-watch.test.js` 790 行，>600 软警告、<800 通过） |
+| 发布白名单 | `npm pack --dry-run` 56 个文件，含 `mr-watch.js` |
+| 覆盖 | 候选需求过滤（非 closed + `workspacePath` + worktree 分支 / `in_progress` / `awaiting_acceptance` / `accepted` 且有 `links.prs`）、`worktree.branch` 优先于 `baton/<id>`、`mrWatch` 设置与 `normalizeConfig` 默认 `off`、remote→CLI（github/gitlab/gitea/codeberg 与未知 host 探测）、gh/glab/gt 列表命令精确参数与 `cwd`、JSON 归一化、空数组 = 成功但没有 MR、每个 workspace 全部候选列表成功前零 emit（remote 检测失败/CLI 缺失或失败/JSON 畸形只写诊断）、显式 provider 不读 remote、评论/评审读取失败不阻断已成功的 PR link/push（gh 的 issue/inline/review 三类、glab 跳过 system 便签、gt 的 comment/review）、评论正文截断 4000 与空正文跳过、PR/评论 payload 与 `mr-watch:*` dedupeKey、`lastMrWatch` / `lastMrWatchError`（成功清空）、emit 失败隔离、扫描并发合并与 stop/kick、设置保存（全局/项目）后 kick 扫描；插件端到端验证 `external.received` → `issue.linked` / `issue.mr_review_requested` / `issue.commented`、`mrReviewer` fresh 只读审查与 owner 跟进唤醒、重复扫描与新 sha 去重 |
+| 真实 CLI | 仅在本机跑过 `gh pr list --head <不存在分支> --state all --limit 10 --json number,url,title,headRefName,headRefOid,state` 返回 `[]`（真实 GitHub CLI 读取语法通过）；`gh auth status` 已登录。`glab auth status` 有已登录的自建 host，但真实 glab/gt 的 MR 读取与评论未在本仓库验证（全部离线 fake `cliExec` 测试）；`gt`（gitea-cli）本机未安装，未实测 |
+| 未验证 | 真实 glab / gt MR 读取与评论、真实 host 上的自动发现、真实 LLM 审查闭环、真实 GitHub webhook；`node scripts/host-smoke.mjs` 未通过（当前宿主基线在 `client module /plugins/events` 一步 404，已知失败，不声称通过） |
+| 文档 | [`docs/MR-LINK.md`](MR-LINK.md) 新增 §13（MR 自动发现）并更新代码/设置/测试清单与限制；[`docs/SETTINGS.md`](SETTINGS.md)、[`docs/FLOWS.md`](FLOWS.md)、双语 README、`AGENTS.md` 同步 |
+
+**上一条：MR 联动（2026-12-19，分支 `feat/mr-docs`，基于 master `86659b6`）**
 
 | 项目 | 结果 |
 |---|---|

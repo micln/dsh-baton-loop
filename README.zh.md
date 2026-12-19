@@ -169,6 +169,8 @@ HTTP 入口收到的 GitHub 事件（`pull_request`、`check_suite`、`check_run
 
 GitHub webhook 的 `issue_comment`（仅 PR 评论）、`pull_request_review_comment`、`pull_request_review` 与 `pull_request`（`opened` / `reopened` / `synchronize`）会关联回需求：MR 评论写成 `issue.commented` 并唤醒跟进会话（已验收需求重开），新 PR 提交则为 `mrReviewer` 机器人新开一个只读代码审查会话（默认关；在 profile、项目设置或设置页填机器人 id，独立于 `autoReviewer`）。generic 发送方可 POST `{ "kind": "mr_comment", … }` 或 `{ "kind": "pr", "action": "synchronize", … }` 载荷；`ingress.github.ignoreAuthors`（仅认 profile config）用于跳过指定评论作者。细节、载荷示例与限制见 [`docs/MR-LINK.md`](docs/MR-LINK.md)。
 
+不想配 webhook 时：在面板「设置」里选「自动发现关联 MR」（`mrWatch`），用本机已安装并已登录的 `gh` / `glab` / `gt` 读取 worktree 需求的 MR 信息与评论；对应 CLI 必须已登录（`gh auth login` / `glab auth login` / `gt auth login`）。它复用同一条 `external.received` → MR 联动链路，不依赖公网入口。`auto` 按 workspace 的 git remote 选 CLI，显式 `gh` / `glab` / `gt` 则直接使用对应 CLI。`mrWatch` 也可写在 profile 或项目设置（`mrWatch: auto`），但面板保存的值优先于 profile；`mrReviewer`（审查机器人开关）与 `mrWatch` 独立。默认每 60s 轮询（`mrWatchIntervalMs`，仅认 profile config，下限 5000ms）。细节见 [`docs/MR-LINK.md`](docs/MR-LINK.md) §13。
+
 ## 每条需求独立 worktree（可选）
 
 默认关闭；关闭时行为完全不变，也不会调用 git。给项目把 `worktreeMode` 设成 `per-issue`（设置页，或在 `.baton/settings.json` 写 `"worktreeMode": "per-issue"`）后，每条需求开工时会先建一个 git worktree：位置 `<workspace>/.baton/worktrees/<issueId>`，分支 `baton/<issueId>`，基于当前 HEAD（或 profile 的 `config.worktreeBase`）。`.baton/worktrees/` 会写进仓库的 `.git/info/exclude`，`git status` 保持干净，不改任何受版本管理的文件。会话仍在工作区目录里打开（侧栏归组不受影响），唤醒文案写明 worktree 路径和分支，要求 agent 只在那里改、在那个分支上提交，禁止直接改主干。需求验收通过或结束、会话退役后，worktree 干净才用 `git worktree remove`（不加 `--force`）删除，分支保留；不干净就留着。工作区不是 git 仓库时照常开工、不建 worktree；git 命令失败按启动失败处理（退避重试，用尽后 blocked）。设置页里这一项是下拉（关闭 / 每需求）。细节见 [`docs/WORKTREE.md`](docs/WORKTREE.md)。
@@ -190,7 +192,7 @@ GitHub webhook 的 `issue_comment`（仅 PR 评论）、`pull_request_review_com
 - **全局**——对所有需求生效，存在本实例的存储里，重启后仍在，不用改 profile。
 - **项目**——只对某个工作区的需求生效，保存在 `<workspace>/.baton/settings.json`。文件只存覆盖项，其余继承全局；被覆盖字段有重置控件，清空所有覆盖项即恢复继承。项目文件可以随仓库共享。
 
-每个输入框下面都有一句说明这个旋钮是干什么的——只有标题的话看不懂。可改的字段：自动认领的目标（第一个可用机器人 / 关闭 / 指定机器人）、新机器人的默认并发（机器人自己的并发数优先）、唤醒会话的预设（从宿主预设清单生成的下拉单选）、自动续跑次数与冷却、单条需求的自动唤醒预算（人工评论与验收不占额度，重新指派或解除阻塞会清零）、每需求 worktree（关闭 / 每需求下拉）、自动派审（带「关闭」的机器人下拉）、人工终审、审查员换模型与要求 CI 通过（三个勾选框）、级联深度上限、并发唤醒上限、心跳间隔（0 = 关闭）。其中级联深度、并发唤醒上限和心跳只属于实例，不进项目层。
+每个输入框下面都有一句说明这个旋钮是干什么的——只有标题的话看不懂。可改的字段：自动认领的目标（第一个可用机器人 / 关闭 / 指定机器人）、新机器人的默认并发（机器人自己的并发数优先）、唤醒会话的预设（从宿主预设清单生成的下拉单选）、自动续跑次数与冷却、单条需求的自动唤醒预算（人工评论与验收不占额度，重新指派或解除阻塞会清零）、每需求 worktree（关闭 / 每需求下拉）、自动派审（带「关闭」的机器人下拉）、MR 自动 CR（带「关闭」的机器人下拉）、自动发现关联 MR（关闭 / 自动 / GitHub / GitLab / Gitea 下拉）、人工终审、审查员换模型与要求 CI 通过（三个勾选框）、级联深度上限、并发唤醒上限、心跳间隔（0 = 关闭）。其中级联深度、并发唤醒上限和心跳只属于实例，不进项目层。
 
 全局层属于本机实例；项目设置是共享文件。revision 用于检测过期的项目设置表单，冲突后须重新读取。遇到错误或冲突时应先检查并解决；并发外部编辑或多个客户端操作并不是分布式事务。
 
@@ -254,6 +256,8 @@ workbench:
         events: [issue.blocked, issue.submitted, issue.machine_reviewed, issue.review_skipped, task.failed]
   autoReviewer: ''         # 机器人 id = 提交后自动派审；'' / none = 关
   mrReviewer: ''           # 机器人 id = 关联 MR 新提交时做只读代码审查；'' / none = 关
+  mrWatch: auto            # off / auto / gh / glab / gt；面板、项目或 profile 均可设（面板保存的值优先）
+  mrWatchIntervalMs: 60000 # MR 自动发现轮询间隔；仅认 profile config，最小 5000
   humanFinalAcceptance: true   # 审查员通过只记机器初审，人终审
   reviewerDifferentModel: false # 审查员与跟进会话模型相同时不派审
   agentDefaults: {}        # fresh 派发用的 { provider, model, reasoningEffort }；
@@ -261,7 +265,7 @@ workbench:
   rules: []                # 播种订阅规则，见下
 ```
 
-除 `quietHours`、`ingress`、`notify`、`rules`、模型默认值、三个 `startRetry*`、`maxTaskAttempts` 以及自动派审的三个开关与 `requireCiPass`（可写在项目 `.baton/settings.json`）外，其余都能在面板「设置」页改；存储里的值优先于 profile。工作区里的项目层 `<workspace>/.baton/settings.json` 只覆盖那个项目的按项目旋钮。`startRetry*` 描述的是本机怎么处理一次失败的启动，不是单条需求的偏好，所以只认 profile 配置。
+除 `quietHours`、`ingress`、`notify`、`rules`、模型默认值、三个 `startRetry*`、`maxTaskAttempts`、`mrWatchIntervalMs` 以及自动派审的三个开关与 `requireCiPass`（可写在项目 `.baton/settings.json`）外，其余都能在面板「设置」页改；存储里的值优先于 profile。`mrReviewer` / `mrWatch` 是可在面板或 profile 设置的按项目旋钮（面板保存的值优先）；`mrWatchIntervalMs` 描述本机的轮询间隔，只认 profile 配置。`startRetry*` 描述的是本机怎么处理一次失败的启动，不是单条需求的偏好，所以只认 profile 配置。工作区里的项目层 `<workspace>/.baton/settings.json` 只覆盖那个项目的按项目旋钮。
 
 规则是数据，不是代码：
 
@@ -279,7 +283,7 @@ npm test          # node --test，离线、无需安装
 npm pack --dry-run
 ```
 
-结构：`index.js`（宿主插件：装配、总线推进、dispatch、boot/dispose），其组成部分拆在 `emit-event.js`（单事件写入路径）、`projects.js`（`.baton/` 快照）、`settings-api.js`、`roles.js`、`queue.js`、`liveness.js`、`agent-sessions.js`、`wake.js` / `wake-message.js`、`queries.js`、`commands-api.js`、`ingress-http.js`、`plugin-config.js`、`restart.js`；`workspace-sync.js`（把会话挂回 cwd 所属工作区）、`bus.js`（信封、claim/lease、游标、死信）、`policy.js`（决策链与闸门）、`issue.js`（issue/task 状态机辅助函数）、`flows.js`（状态与事件模型定义：状态、事件、触发器、消费方、设计迁移）、`store.js`（storage-domain 表 + 同步影子）、`tools.js` + `tools-progress.js` + `tools-ci.js`（十八个工具）、`ci-link.js`（CI / PR 关联与 CI 门禁）、`mr-link.js`（MR 评论与新提交审查联动）、`progress.js`（需求进度记录）、`commands.js`（工具与面板共用的载荷构造）、`service.js` + `wire.js` + `typert.js`（Remote 面）、`client.js`（浏览器 bundle）。
+结构：`index.js`（宿主插件：装配、总线推进、dispatch、boot/dispose），其组成部分拆在 `emit-event.js`（单事件写入路径）、`projects.js`（`.baton/` 快照）、`settings-api.js`、`roles.js`、`queue.js`、`liveness.js`、`agent-sessions.js`、`wake.js` / `wake-message.js`、`queries.js`、`commands-api.js`、`ingress-http.js`、`plugin-config.js`、`restart.js`；`workspace-sync.js`（把会话挂回 cwd 所属工作区）、`bus.js`（信封、claim/lease、游标、死信）、`policy.js`（决策链与闸门）、`issue.js`（issue/task 状态机辅助函数）、`flows.js`（状态与事件模型定义：状态、事件、触发器、消费方、设计迁移）、`store.js`（storage-domain 表 + 同步影子）、`tools.js` + `tools-progress.js` + `tools-ci.js`（十八个工具）、`ci-link.js`（CI / PR 关联与 CI 门禁）、`mr-link.js`（MR 评论与新提交审查联动）、`mr-watch.js`（用本机 gh/glab/gt CLI 自动发现 MR）、`progress.js`（需求进度记录）、`commands.js`（工具与面板共用的载荷构造）、`service.js` + `wire.js` + `typert.js`（Remote 面）、`client.js`（浏览器 bundle）。
 
 `WB_DEBUG=1` 会把启动轨迹写到 `/tmp/wb-workbench-debug.log`。
 

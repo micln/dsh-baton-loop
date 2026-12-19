@@ -170,6 +170,7 @@ flowchart LR
 - **协议事件**：`issue.relocated` / `issue.phase` / `issue.state_changed` 当前没有主动生产者，只由通用入口注入。阶段切换实际由 `issue.commented` 的 `phase` 字段完成。
 - **总线保留类型**：`agent.idle` / `wake.decided` / `wake.suppressed` 登记在 `bus.js`，当前没有生产者或消费者，不计入 29。
 - **MR 联动不改需求状态**：`issue.mr_review_requested` 只触发 fresh 只读审查，不记 `reviewRequest` / `machineReview`；`issue.commented` 只在需求为 `accepted` 时由 `mr-link.js` 带 `state: 'in_progress'`，沿用人工评论的重开语义，其余状态不变（见 [`MR-LINK.md`](MR-LINK.md)）。
+- **MR 自动发现不进关系模型**：`mr-watch.js`（本机 `gh` / `glab` / `gt` CLI 轮询，可选）只 emit 既有 `external.received`（`source: 'mr-watch'`），再由既有 `ci` / `mr` 触发器消费；不新增事件、触发器或消费方，计数仍 **29 事件 / 8 触发器**（见 [`MR-LINK.md`](MR-LINK.md) §13）。
 - **状态投影不是总线订阅**：`index.js` 的 `projection` 订阅是兼容占位；真正的投影在 `emit-event.js` 写入项目文件时同步完成。
 
 ## 7. 按项目自定义：阶段（2026-11-30）
