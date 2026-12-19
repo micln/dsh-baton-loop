@@ -58,6 +58,8 @@
     "auto-review.js",
     "notify.js",
     "worktree.js",
+    "worktree-merge.js",
+    "worktree-pr.js",
     "ci-link.js",
     "mr-link.js",
     "mr-watch.js",

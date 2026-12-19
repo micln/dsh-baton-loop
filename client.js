@@ -299,6 +299,21 @@ window.__ModuleLoader__.load({
         result: RECORD,
       },
       {
+        method: 'worktreeStatus',
+        description: 'Live merge readiness for one worktree requirement: local main-branch merge and PR/MR state.',
+        params: [arg('issueId', STRING, 'Requirement id.')],
+        result: RECORD,
+      },
+      {
+        method: 'worktreeAction',
+        description: 'Run one manual worktree action: merge (into the main branch), create-pr, or merge-pr.',
+        params: [
+          arg('issueId', STRING, 'Requirement id.'),
+          arg('action', STRING, 'merge, create-pr or merge-pr.'),
+        ],
+        result: RECORD,
+      },
+      {
         method: 'workspaces',
         description: 'Projects (DSH workspaces) that own issues, with issue counts.',
         params: [],
@@ -1609,6 +1624,13 @@ window.__ModuleLoader__.load({
       projects: [],
       workspaceOptions: [],
       issue: undefined,
+      // Manual worktree merge controls: live status for the selected issue.
+      worktreeStatus: undefined,
+      worktreeStatusFor: null,
+      worktreeStatusLoading: false,
+      worktreeStatusError: undefined,
+      worktreeUnsupported: false,
+      worktreeBusy: false,
       comments: [],
       decisions: [],
       status: undefined,
@@ -2781,13 +2803,52 @@ window.__ModuleLoader__.load({
       }
     }
 
+    let worktreeStatusGeneration = 0
+
+    /** Load the host's live git + PR/MR readiness for one worktree issue. */
+    async function loadWorktreeStatus(remote, t, issueId, expectedIssueGeneration = issueGeneration) {
+      const generation = ++worktreeStatusGeneration
+      const isCurrent = () => generation === worktreeStatusGeneration
+        && expectedIssueGeneration === issueGeneration && panel.get().issueId === issueId
+      if (typeof remote.worktreeStatus !== 'function') {
+        if (isCurrent()) panel.set({ worktreeStatusLoading: false, worktreeUnsupported: true })
+        return false
+      }
+      panel.set({ worktreeStatusLoading: true, worktreeStatusError: undefined })
+      try {
+        const status = await callRpc(remote.worktreeStatus(issueId))
+        if (!isCurrent()) return false
+        panel.set({ worktreeStatus: status, worktreeStatusFor: issueId, worktreeStatusLoading: false })
+        return true
+      } catch (error) {
+        if (isCurrent()) {
+          panel.set({ worktreeStatusLoading: false, worktreeStatusError: `${t('failed')}: ${messageOf(error)}` })
+        }
+        return false
+      }
+    }
+
     async function openIssue(remote, t, issueId) {
       const generation = ++issueGeneration
-      panel.set({ issueId, issue: undefined, busy: true, error: undefined })
+      worktreeStatusGeneration += 1
+      panel.set({
+        issueId, issue: undefined, busy: true, error: undefined,
+        worktreeStatus: undefined, worktreeStatusFor: null, worktreeStatusLoading: false,
+        worktreeStatusError: undefined, worktreeUnsupported: false,
+      })
       const isCurrent = () => generation === issueGeneration && panel.get().issueId === issueId
       try {
         const view = await callRpc(remote.getIssue(issueId))
-        if (isCurrent()) panel.set({ issue: view.issue, comments: view.comments, decisions: view.decisions, busy: false })
+        if (!isCurrent()) return
+        const hasWorktree = view.issue?.worktree !== null && typeof view.issue?.worktree === 'object'
+        const supported = typeof remote.worktreeStatus === 'function' && typeof remote.worktreeAction === 'function'
+        panel.set({
+          issue: view.issue, comments: view.comments, decisions: view.decisions, busy: false,
+          worktreeStatusFor: hasWorktree ? issueId : null,
+          worktreeUnsupported: hasWorktree && !supported,
+          worktreeStatusLoading: hasWorktree && supported,
+        })
+        if (hasWorktree && supported) await loadWorktreeStatus(remote, t, issueId, generation)
       } catch (error) {
         if (isCurrent()) panel.set({ busy: false, error: `${t('failed')}: ${messageOf(error)}` })
       }
@@ -4623,6 +4684,94 @@ window.__ModuleLoader__.load({
       }
     }
 
+    /**
+     * Turn the host's worktree status into the two button faces. The host owns
+     * git/CLI checks (docs/WORKTREE.md); this only picks the wording and tone.
+     * `term` follows the hosting platform: GitHub is PR, GitLab/Gitea are MR.
+     */
+    function worktreeView(status, t) {
+      if (status === null || typeof status !== 'object' || status.available !== true) return null
+      const term = status.pr?.term === 'PR' ? 'PR' : 'MR'
+      const local = status.local !== null && typeof status.local === 'object' ? status.local : {}
+      const target = typeof local.target === 'string' ? local.target : ''
+      let localKey
+      let localTone
+      let localEnabled = false
+      switch (local.state) {
+        case 'ready': localKey = 'worktreeMergeLocal'; localEnabled = true; break
+        case 'merged': localKey = 'worktreeMergedLocal'; localTone = 'success'; break
+        case 'conflict': localKey = 'worktreeMergeConflict'; localTone = 'danger'; break
+        case 'dirty-worktree': localKey = 'worktreeDirtyWorktree'; localTone = 'danger'; break
+        case 'dirty-main': localKey = 'worktreeDirtyMain'; localTone = 'danger'; break
+        case 'not-on-target': localKey = 'worktreeNotOnTarget'; localTone = 'danger'; break
+        case 'missing-branch': localKey = 'worktreeMissingBranch'; localTone = 'danger'; break
+        case 'no-method': localKey = 'worktreeNoMethod'; localTone = 'danger'; break
+        case 'not-accepted': localKey = 'worktreeNotAccepted'; localTone = 'muted'; break
+        default: localKey = 'worktreeLocalUnavailable'; localTone = 'danger'
+      }
+      const pr = status.pr !== null && typeof status.pr === 'object' ? status.pr : {}
+      let prKey
+      let prTone
+      let prEnabled = false
+      let prAction = 'none'
+      if (pr.state === 'open') {
+        if (pr.canMerge === true && pr.action === 'merge') {
+          prKey = 'worktreeMergePr'
+          prEnabled = true
+          prAction = 'merge-pr'
+        } else {
+          prKey = 'worktreePrCannotMerge'
+          prTone = 'danger'
+        }
+      } else if (pr.state === 'merged') {
+        prKey = 'worktreePrMerged'
+        prTone = 'success'
+      } else if (pr.state === 'closed') {
+        if (pr.canCreate === true && pr.action === 'create') {
+          prKey = 'worktreeRecreatePr'
+          prEnabled = true
+          prAction = 'create-pr'
+        } else {
+          prKey = 'worktreePrClosed'
+          prTone = 'muted'
+        }
+      } else if (pr.state === 'none') {
+        if (pr.canCreate === true && pr.action === 'create') {
+          prKey = 'worktreeCreatePr'
+          prEnabled = true
+          prAction = 'create-pr'
+        } else {
+          prKey = 'worktreeCreatePr'
+          prTone = 'muted'
+        }
+      } else if (pr.state === 'not-accepted') {
+        prKey = 'worktreeNotAccepted'
+        prTone = 'muted'
+      } else {
+        prKey = 'worktreePrUnavailable'
+        prTone = 'danger'
+      }
+      return {
+        term,
+        target,
+        local: {
+          label: t(localKey).replace('{target}', target),
+          tone: localTone,
+          enabled: localEnabled,
+          reason: typeof local.reason === 'string' && local.reason !== '' ? local.reason : null,
+        },
+        pr: {
+          label: t(prKey).replace('{term}', term),
+          tone: prTone,
+          enabled: prEnabled,
+          action: prAction,
+          url: safeHref(pr.url) ?? '',
+          number: Number.isInteger(pr.number) ? pr.number : null,
+          reason: typeof pr.reason === 'string' && pr.reason !== '' ? pr.reason : null,
+        },
+      }
+    }
+
     /** The agent-written progress record (baton_progress_update); null when empty. */
     const PROGRESS_ROWS = Object.freeze(['tried', 'blocker', 'next', 'notes'])
     function progressView(progress) {
@@ -4775,6 +4924,61 @@ window.__ModuleLoader__.load({
               if (value !== current) onDensity(value)
             },
           }, h('span', null, label), current === value ? h(Glyph, { name: 'check', size: 12 }) : null))))
+    }
+
+    /**
+     * Manual worktree actions: merge the requirement branch into the main
+     * workspace, or create/merge the hosting PR/MR. Hidden for non-worktree
+     * requirements; every disabled state states its reason next to the button.
+     */
+    function WorktreeMergeSection({ t, issue, status, loading, error, unsupported, busy, onAction, onRefresh }) {
+      if (issue === undefined || issue === null || issue.worktree === null || typeof issue.worktree !== 'object') return null
+      const title = h('h3', { className: 'wb-section-title' }, h(Glyph, { name: 'branch', size: 12 }), t('worktreeMergeTitle'))
+      const refresh = h('button', {
+        type: 'button', className: 'wb-btn', 'data-tone': 'muted', disabled: busy === true, onClick: onRefresh,
+      }, t('worktreeRefresh'))
+      if (unsupported === true) {
+        return h('section', { className: 'wb-loop wb-merge' }, title, h('p', { className: 'wb-hint' }, t('worktreeActionsNeedsRestart')))
+      }
+      if (loading === true) {
+        return h('section', { className: 'wb-loop wb-merge' }, title, h('p', { className: 'wb-hint' }, t('worktreeStatusLoading')))
+      }
+      if (typeof error === 'string' && error !== '') {
+        return h('section', { className: 'wb-loop wb-merge' }, title,
+          h('div', { className: 'wb-callout', 'data-tone': 'danger' }, h(Glyph, { name: 'alert', size: 14 }), h('span', null, error)),
+          h('div', { className: 'wb-merge-row' }, refresh))
+      }
+      const view = worktreeView(status, t)
+      if (view === null) {
+        return h('section', { className: 'wb-loop wb-merge' }, title,
+          h('p', { className: 'wb-hint' }, t('failed')),
+          h('div', { className: 'wb-merge-row' }, refresh))
+      }
+      const reason = (text, tone) => (typeof text === 'string' && text !== ''
+        ? h('span', { className: 'wb-merge-reason', 'data-tone': tone }, text)
+        : null)
+      return h('section', { className: 'wb-loop wb-merge' },
+        title,
+        h('div', { className: 'wb-merge-row' },
+          h('button', {
+            type: 'button', className: 'wb-btn', 'data-tone': view.local.tone,
+            disabled: busy === true || view.local.enabled !== true,
+            title: view.local.reason ?? undefined,
+            onClick: view.local.enabled === true ? () => onAction('merge') : undefined,
+          }, view.local.label),
+          reason(view.local.reason, view.local.tone)),
+        h('div', { className: 'wb-merge-row' },
+          h('button', {
+            type: 'button', className: 'wb-btn', 'data-tone': view.pr.tone,
+            disabled: busy === true || view.pr.enabled !== true,
+            title: view.pr.reason ?? undefined,
+            onClick: view.pr.enabled === true ? () => onAction(view.pr.action) : undefined,
+          }, view.pr.label),
+          view.pr.url === '' ? null : h('a', {
+            className: 'wb-merge-link', href: view.pr.url, target: '_blank', rel: 'noreferrer noopener',
+          }, `${t('worktreeViewPr').replace('{term}', view.term)}${view.pr.number === null ? '' : ` #${view.pr.number}`}`),
+          reason(view.pr.reason, view.pr.tone)),
+        h('div', { className: 'wb-merge-row' }, refresh))
     }
 
     function PageBody(props) {
@@ -5089,6 +5293,45 @@ window.__ModuleLoader__.load({
         } catch (error) {
           panel.set({ busy: false, error: `${t('failed')}: ${messageOf(error)}` })
         }
+      }
+
+      /** One manual worktree action (merge local, create PR/MR, merge PR/MR). */
+      async function runWorktreeAction(action) {
+        const current = panel.get()
+        const issueId = current.issueId
+        if (typeof issueId !== 'string' || issueId === '') return
+        panel.set({ worktreeBusy: true, error: undefined, notice: undefined })
+        try {
+          const result = await callRpc(remote.worktreeAction(issueId, action))
+          await refreshSelectedIssue(remote, t, issueId)
+          if (panel.get().issueId !== issueId) {
+            panel.set({ worktreeBusy: false })
+            return
+          }
+          const term = result?.pr?.term === 'PR' ? 'PR' : 'MR'
+          let notice = t('worktreeActionDone')
+          if (action === 'merge' && result?.local?.state === 'merged') {
+            notice = t('worktreeMergedNotice').replace('{target}', result.local.target ?? '')
+          } else if (action === 'create-pr') {
+            notice = t('worktreePrCreatedNotice').replace('{term}', term)
+          } else if (action === 'merge-pr') {
+            notice = result?.pr?.state === 'merged'
+              ? t('worktreePrMergedNotice').replace('{term}', term)
+              : t('worktreePrMergeRequestedNotice').replace('{term}', term)
+          }
+          panel.set({ worktreeBusy: false, notice })
+        } catch (error) {
+          panel.set({ worktreeBusy: false })
+          if (panel.get().issueId !== issueId) return
+          panel.set({ error: `${t('failed')}: ${messageOf(error)}` })
+          await loadWorktreeStatus(remote, t, issueId, issueGeneration)
+        }
+      }
+
+      async function refreshWorktreeStatus() {
+        const current = panel.get()
+        if (typeof current.issueId !== 'string' || current.issueId === '') return
+        await loadWorktreeStatus(remote, t, current.issueId, issueGeneration)
       }
 
       // A Ready requirement is either about to start, parked behind a busy
@@ -5583,6 +5826,18 @@ window.__ModuleLoader__.load({
                       h(ProgressSection, { key: `p:${issue.id}`, t, issue, shell }),
                       typeof issue.acceptedNote !== 'string' || issue.acceptedNote === '' ? null : h('div', { className: 'wb-callout' }, h(Glyph, { name: 'check', size: 14 }), h('span', null, h('b', null, t('acceptNote')), ' ', issue.acceptedNote)),
                       h(LinksSection, { t, issue }),
+                      h(WorktreeMergeSection, {
+                        key: `wt:${issue.id}`,
+                        t,
+                        issue,
+                        status: state.worktreeStatusFor === issue.id ? state.worktreeStatus : undefined,
+                        loading: state.worktreeStatusFor === issue.id && state.worktreeStatusLoading === true,
+                        error: state.worktreeStatusFor === issue.id ? state.worktreeStatusError : undefined,
+                        unsupported: state.worktreeUnsupported === true,
+                        busy: state.busy === true || state.worktreeBusy === true,
+                        onAction: action => { void runWorktreeAction(action) },
+                        onRefresh: () => { void refreshWorktreeStatus() },
+                      }),
                       blockedCallout,
                       decisionCallout,
                       heldCallout,
@@ -6522,6 +6777,7 @@ window.__ModuleLoader__.load({
       jumpToIssue,
       sessionJump: { request: requestJump, take: takeJump, subscribe: subscribeJump },
       refreshSelectedIssue,
+      loadWorktreeStatus,
       submitCompose,
       restartWorkbench,
       waitForHost,
@@ -6589,7 +6845,7 @@ window.__ModuleLoader__.load({
       needsMeReason,
       /** Loop facts the detail pane reads off `getIssue` (stages, progress, CI/PR, review, blocks). */
       blockNeeds, stageGated, stageInfo, durationText, ciView, progressView, machineReviewView,
-      LoopPills, StageSection, ProgressSection, LinksSection, DetailMore, ViewMenu,
+      LoopPills, StageSection, ProgressSection, LinksSection, DetailMore, ViewMenu, worktreeView, WorktreeMergeSection,
       /** The shell's live pending interactions, joined to a requirement's session. */
       pendingSummary,
       pendingDecisions,

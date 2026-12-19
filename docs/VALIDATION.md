@@ -4,6 +4,19 @@
 结论的时效性以小节标题里的日期为准，最新一条在最上面。**未验证项不要当成已完成。**
 
 
+**最新一条（优先看）：worktree 验收后手动合入 + PR/MR 管理（2026-12-19，分支 `feat/worktree-merge-actions`）**
+
+| 项目 | 结果 |
+|---|---|
+| 单测（本 worktree 实测） | `npm test` **781 tests / 774 pass / 7 skipped / 0 fail**（基线 760 + 新增 21：`worktree-merge.test.js` 6 个真实 git 用例、`worktree-pr.test.js` 8 个注入 CLI 用例、`worktree-panel.test.js` 5 个面板/字典用例、`plugin-worktree.test.js` 增加 2 个端到端用例）；`node --test size-limit.test.js` 通过（`client.js` 5878 → 6134 行，LEGACY 同步上调并写明本轮用在哪里；`client.dicts.js` 695 行只触发 >600 软警告） |
+| 发布白名单 | `npm pack --dry-run` **59 files**，含新文件 `worktree-merge.js`、`worktree-pr.js` |
+| 本地合并覆盖 | 真实 git 临时仓库：squash 单提交 + `Baton-Loop-Issue/Head` trailer；仓库不允许 squash 时 merge commit 双亲；冲突预检禁用且直接执行失败会 `git merge --abort`/`reset --hard` 回滚；worktree 脏、主工作区脏（忽略未跟踪 `.baton/`）、不在目标分支、未验收、分支缺失、只允许 rebase 等状态；分支新提交后重新可合并并再次 squash 成功；插件级 `api.worktreeAction('merge')` 端到端 |
+| PR/MR 覆盖 | `worktree-pr.test.js` 用注入 CLI 断言 gh/glab/gt 的 list/view 解析、GitHub 显示 PR 而 GitLab/Gitea 显示 MR、`prMergeability` 的冲突/BLOCKED/BEHIND/DRAFT/UNKNOWN/CI/审批/草稿等映射、仓库合并方式选择（squash → merge → rebase；GitLab 不允许 squash 时走 default；Gitea 明确报 squash 禁用时回退 default）、remote 识别/探测与多平台歧义、创建与合并的完整参数（`--delete-branch=false`、`--remove-source-branch=false`、`--match-head-commit` 等）。插件级用例走完整 GitHub 流程：push 被注入拦截、`gh pr create` 后 `issue.linked` 变为 open、`gh pr merge` 后 link 变 merged 且需求仍 accepted、不唤醒 |
+| 面板覆盖 | `worktree-panel.test.js` 钉死 en/zh 全部新文案、`worktreeView` 全状态映射（ready/conflict/dirty/not-on-target/missing/no-method/merged/not-accepted/PR states）、红色禁用按钮、外链、非 worktree 不渲染、旧宿主显示重启提示、`openIssue` 加载 `worktreeStatus`；`wire-contract.test.js` 验证新增 `worktreeStatus` / `worktreeAction` 两侧 descriptor 一致 |
+| 真实 CLI / 宿主 | 本机真实 `gh` 实测 `gh repo view cli/cli --json squashMergeAllowed,mergeCommitAllowed,rebaseMergeAllowed` 返回三个布尔字段、`gh pr list --state all --json …,mergeable,mergeStateStatus,isDraft` 返回可解析 JSON、`gh pr merge --help` 含 `--merge/--rebase/--squash/--match-head-commit/--delete-branch`；未真实创建或合并远端 PR/MR。`node scripts/host-smoke.mjs` 在当前宿主于 `client module /plugins/events` 404（已知基线失败，与本次无关，未取得通过结果） |
+| 未验证 | 真实远端 PR/MR 创建、合并、保护规则/CI 门禁/merge queue 拒绝；真实 `glab` / `gt` 写操作（只有注入 CLI 测试；Gitea `repo view --json allow_*` 字段名按 Gitea CLI 源码写入，未实机验证）；真实宿主里的按钮点击与手工浏览器渲染；无 remote / CLI 不可用时的真实降级体验；旧数据里的分支 head 与 squash 记录匹配之外的手工 squash（可能仍显示可合并）；`.baton/` 被 Git 跟踪时主工作区会显示 dirty 并要求先提交 |
+| 文档 | 双语 README 的 worktree 段、`docs/WORKTREE.md`、`docs/PANEL-CLIENT.md`、`docs/HARD-CONSTRAINTS.md`、`docs/WORKSPACE-DEV.md` §8、`docs/VALIDATION.md`（本文件）同步 |
+
 **最新一条（优先看）：面板静默化第二批（2026-12-19，分支 `feat/quiet-task-list`）**
 
 | 项目 | 结果 |

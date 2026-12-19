@@ -34,15 +34,14 @@ const LEGACY = {
   // follow-up) reorders the cards (MCP, tools, skills), adds a whole-group
   // tick button per group and auto-groups user tools by their name family.
   // 6175 (same day) is the bot-editor redesign: profile hero for identity,
-  // captions under their controls, section headers with count pills. Final
-  // count, no headroom.
-  'client.js': 6175,
-  // 6275 (2026-12-19, branch feat/stages-editor) bought the project stage
-  // pipeline editor (structured stage cards, criteria rows, raw-repair box for
-  // an invalid file), the detail's stage owner/criteria/next-hop facts, and the
-  // relations tab's stage pipeline + stage-move table. Strings and CSS again
-  // live in the data chunks; the logic itself is the line growth. No headroom.
-  'client.js': 6275,
+  // captions under their controls, section headers with count pills.
+  // 2026-12-19 branch merges then added the project stage pipeline editor and
+  // stage cards (feat/stages-editor), the quiet issue rows / More / progress and
+  // wake folding / tool search (feat/quiet-task-list), the session-header jump
+  // chip (feat/session-jump-back), the baton_* tool rename + MCP surface
+  // (feat/mcp-endpoint), and the worktree manual merge / PR-MR actions
+  // (feat/worktree-merge-actions). Combined final count: 7088. No headroom.
+  'client.js': 7088,
 }
 
 const dir = new URL('.', import.meta.url)

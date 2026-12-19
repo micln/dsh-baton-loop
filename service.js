@@ -95,6 +95,19 @@ export async function loadWorkbenchService(api) {
       return issueView(issue)
     }
 
+    /** Live merge readiness for a worktree requirement (local git + hosting CLI). */
+    async worktreeStatus(issueId) {
+      if (typeof issueId !== 'string' || issueId === '') throw new Error('issueId is required')
+      return api.worktreeStatus(issueId)
+    }
+
+    /** Manual merge actions: merge-local | create-pr | merge-pr. */
+    async worktreeAction(issueId, action) {
+      if (typeof issueId !== 'string' || issueId === '') throw new Error('issueId is required')
+      if (!['merge', 'create-pr', 'merge-pr'].includes(action)) throw new Error('unknown worktree action')
+      return api.worktreeAction(issueId, action)
+    }
+
     /** Live agents, for the board's agent tab. */
     agents() {
       const items = api.agents()

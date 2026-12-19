@@ -19,9 +19,17 @@ function git(cwd, ...args) {
 
 function initRepo(root) {
   git(root, 'init', '-q')
+  git(root, 'config', 'user.name', 'baton')
+  git(root, 'config', 'user.email', 'baton@example.invalid')
+  // Global git hooks in a developer environment may write build artifacts;
+  // these fixture repositories should stay about the worktree merge itself.
+  git(root, 'config', 'core.hooksPath', '/dev/null')
+  // The test fixture puts its storage-domain lock in the workspace (production
+  // does not); keep that harness artifact out of the local dirty check.
+  writeFileSync(join(root, '.git', 'info', 'exclude'), 'domain-*.lock\n')
   writeFileSync(join(root, 'README.md'), 'hello\n')
   git(root, 'add', 'README.md')
-  git(root, '-c', 'user.name=baton', '-c', 'user.email=baton@example.invalid', 'commit', '-q', '-m', 'init')
+  git(root, 'commit', '-q', '-m', 'init')
 }
 
 function spyExec() {
@@ -155,4 +163,118 @@ test('a git failure on start takes the start-retry path and opens no session', a
   assert.equal(issue.leadSessionId, null)
   assert.deepEqual([...plugin.agents.keys()], ['session-author'], 'no session was opened')
   assert.match(plugin.api.runtime.status.lastStartError.error, /worktree add failed: fatal: simulated/)
+})
+
+
+async function acceptWithWork(root, plugin, issue, worker, file = 'work.txt') {
+  const path = join(root, '.baton', 'worktrees', issue.id)
+  writeFileSync(join(path, file), 'from the worktree\n')
+  git(path, 'add', '-A')
+  git(path, 'commit', '-q', '-m', 'requirement change')
+  await callTool(plugin.tools, 'baton_issue_submit', { issueId: issue.id, summary: 'done' }, worker)
+  await settle()
+  await plugin.api.reviewIssue({ issueId: issue.id, verdict: 'accept', by: 'human' })
+  await waitFor(() => plugin.api.status().lastWorktreeCleanup !== undefined, 'cleanup')
+  return git(root, 'rev-parse', `baton/${issue.id}`).trim()
+}
+
+test('after acceptance the detail actions merge the branch locally with squash', async () => {
+  const root = fixture().root
+  initRepo(root)
+  perIssueProject(root)
+  const plugin = await startOne()
+  const { api, tools, issue, worker } = plugin
+  const branchHead = await acceptWithWork(root, plugin, issue, worker)
+  const status = await api.worktreeStatus(issue.id)
+  assert.equal(status.available, true)
+  assert.equal(status.accepted, true)
+  assert.equal(status.local.state, 'ready')
+  assert.equal(status.local.canMerge, true)
+  assert.equal(status.local.method, 'squash')
+  assert.equal(status.local.target, 'master')
+  assert.equal(status.local.head, branchHead)
+  assert.equal(status.pr.state, 'unavailable', 'the fixture has no remote, so the PR side explains why')
+
+  const after = await api.worktreeAction(issue.id, 'merge')
+  assert.equal(after.local.state, 'merged')
+  assert.equal(after.local.canMerge, false)
+  assert.equal(api.getIssue(issue.id).state, 'accepted')
+  assert.equal(existsSync(join(root, 'work.txt')), true)
+  assert.equal(git(root, 'rev-parse', '--abbrev-ref', 'HEAD').trim(), 'master')
+  assert.match(git(root, 'log', '-1', '--format=%B'), new RegExp(`Baton-Loop-Issue: ${issue.id}`))
+  assert.equal(git(root, 'rev-parse', `baton/${issue.id}`).trim(), branchHead, 'the requirement branch is kept')
+  assert.equal(existsSync(join(root, '.baton', 'worktrees', issue.id)), false, 'acceptance cleanup still removed the worktree')
+})
+
+test('GitHub PR actions are named PR, create and merge through gh, and update links', async () => {
+  const root = fixture().root
+  initRepo(root)
+  git(root, 'remote', 'add', 'origin', 'https://github.com/o/r.git')
+  perIssueProject(root)
+  let created = false
+  let merged = false
+  let branchHead
+  const prUrl = 'https://github.com/o/r/pull/7'
+  const row = () => ({
+    number: 7, url: prUrl, title: 'isolate me', state: merged ? 'MERGED' : 'OPEN',
+    headRefName: `baton/${currentId}`, headRefOid: branchHead,
+    mergeable: 'MERGEABLE', mergeStateStatus: 'CLEAN', isDraft: false, baseRefName: 'master',
+  })
+  let currentId = ''
+  const cliCalls = []
+  const cliExec = async (file, args) => {
+    cliCalls.push([file, [...args]])
+    assert.equal(file, 'gh')
+    if (args[0] === 'repo' && args[1] === 'view') {
+      return { stdout: JSON.stringify({ squashMergeAllowed: true, mergeCommitAllowed: true, rebaseMergeAllowed: true }), stderr: '' }
+    }
+    if (args[0] === 'pr' && args[1] === 'list') return { stdout: JSON.stringify(created ? [row()] : []), stderr: '' }
+    if (args[0] === 'pr' && args[1] === 'view') return { stdout: JSON.stringify(row()), stderr: '' }
+    if (args[0] === 'pr' && args[1] === 'create') { created = true; return { stdout: `${prUrl}\n`, stderr: '' } }
+    if (args[0] === 'pr' && args[1] === 'merge') { merged = true; return { stdout: '', stderr: '' } }
+    throw new Error(`unexpected gh call: ${args.join(' ')}`)
+  }
+  const pushes = []
+  const gitExec = (args, options) => {
+    if (args[0] === 'push') { pushes.push(args); return Promise.resolve({ stdout: '', stderr: '' }) }
+    return execGit(args, options)
+  }
+  const plugin = await startOne({ exec: gitExec, cliExec })
+  const { api, issue, worker } = plugin
+  currentId = issue.id
+  branchHead = await acceptWithWork(root, plugin, issue, worker)
+
+  const before = await api.worktreeStatus(issue.id)
+  assert.equal(before.pr.provider, 'gh')
+  assert.equal(before.pr.term, 'PR')
+  assert.equal(before.pr.state, 'none')
+  assert.equal(before.pr.action, 'create')
+  assert.equal(before.pr.canCreate, true)
+
+  const createdStatus = await api.worktreeAction(issue.id, 'create-pr')
+  assert.equal(createdStatus.pr.term, 'PR')
+  assert.equal(createdStatus.pr.state, 'open')
+  assert.equal(createdStatus.pr.canMerge, true)
+  assert.equal(createdStatus.pr.method, 'squash')
+  assert.equal(createdStatus.pr.url, prUrl)
+  assert.deepEqual(pushes[0].slice(0, 3), ['push', '--set-upstream', 'origin'])
+  const createCall = cliCalls.find(call => call[1][0] === 'pr' && call[1][1] === 'create')
+  assert.deepEqual(createCall[1].slice(0, 5), ['pr', 'create', '--base', 'master', '--head'])
+  assert.ok(createCall[1].includes('--head') && createCall[1].includes(`baton/${issue.id}`))
+  let links = api.getIssue(issue.id).links.prs
+  assert.equal(links.length, 1)
+  assert.equal(links[0].url, prUrl)
+  assert.equal(links[0].state, 'open')
+
+  const mergedStatus = await api.worktreeAction(issue.id, 'merge-pr')
+  assert.equal(mergedStatus.pr.state, 'merged')
+  assert.equal(mergedStatus.local.state, 'merged')
+  assert.equal(mergedStatus.local.via, 'pr')
+  links = api.getIssue(issue.id).links.prs
+  assert.equal(links[0].state, 'merged')
+  const mergeCall = cliCalls.find(call => call[1][0] === 'pr' && call[1][1] === 'merge')
+  assert.ok(mergeCall[1].includes('--squash'))
+  assert.ok(mergeCall[1].includes('--delete-branch=false'))
+  assert.deepEqual(mergeCall[1].slice(-2), ['--match-head-commit', branchHead])
+  assert.equal(api.getIssue(issue.id).state, 'accepted')
 })

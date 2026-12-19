@@ -376,6 +376,10 @@ details.wb-loop>summary.wb-section-title{font-size:var(--wb-meta);line-height:va
 .wb-btn[data-primary=true]:hover{filter:brightness(1.08)}
 .wb-btn[data-tone=muted]{background:transparent;color:${MUTED}}
 .wb-btn[data-tone=muted]:hover{color:${TEXT};background:${HOVER}}
+.wb-btn[data-tone=danger]{border-color:rgba(229,83,75,.5);color:var(--dsw-alias-state-error-primary,#dc2626)}
+.wb-btn[data-tone=success]{border-color:rgba(63,185,80,.5);color:var(--dsw-alias-state-success-primary,#16a34a)}
+.wb-btn[data-tone=danger]:hover{background:rgba(229,83,75,.08)}
+.wb-btn[data-tone=success]:hover{background:rgba(63,185,80,.08)}
 .wb-btn:disabled{opacity:.5;cursor:default}
 /* Session-header jump chip. It sits in the conversation header, outside
    .wb-panel, so it carries its own metrics; the seat clips on overflow, which is
@@ -384,6 +388,14 @@ details.wb-loop>summary.wb-section-title{font-size:var(--wb-meta);line-height:va
 .wb-jump:hover{background:${HOVER};color:${TEXT}}
 .wb-jump:focus-visible{outline:2px solid ${ACCENT};outline-offset:1px}
 .wb-jump svg{flex:none;display:block}
+.wb-btn:disabled[data-tone=danger],.wb-btn:disabled[data-tone=success]{opacity:1;cursor:default}
+.wb-merge{margin:0 0 14px;max-width:820px}
+.wb-merge-row{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0 0 8px;min-width:0}
+.wb-merge-reason{font-size:var(--wb-meta);line-height:var(--wb-meta-lh);color:${MUTED};min-width:0;overflow-wrap:anywhere}
+.wb-merge-reason[data-tone=danger]{color:var(--dsw-alias-state-error-primary,#dc2626)}
+.wb-merge-reason[data-tone=success]{color:var(--dsw-alias-state-success-primary,#16a34a)}
+.wb-merge-link{font-size:var(--wb-ui);line-height:var(--wb-ui-lh);color:${ACCENT};text-decoration:none;overflow-wrap:anywhere}
+.wb-merge-link:hover{text-decoration:underline}
 .wb-hint{font-size:var(--wb-meta);color:${MUTED};line-height:var(--wb-meta-lh);margin:0}
 .wb-composer{display:flex;flex-direction:row;align-items:flex-end;gap:8px;border:1px solid ${BORDER};border-radius:10px;background:${SURFACE};padding:8px 10px}
 .wb-composer textarea{flex:1 1 auto;width:auto;min-width:0;box-sizing:border-box;border:0;background:transparent;color:${TEXT};font-family:var(--dsw-font-family);font-size:var(--dsh-content-font-size,14px);line-height:calc(24px + var(--dsh-content-font-delta,0px));resize:none;outline:none;min-height:calc(24px + var(--dsh-content-font-delta,0px) + 4px);max-height:160px;padding:2px}

@@ -291,6 +291,21 @@ export const WORKBENCH_SPEC = Object.freeze([
     result: RECORD,
   },
   {
+    method: 'worktreeStatus',
+    description: 'Live merge readiness for one worktree requirement: local main-branch merge and PR/MR state.',
+    params: [arg('issueId', STRING, 'Requirement id.')],
+    result: RECORD,
+  },
+  {
+    method: 'worktreeAction',
+    description: 'Run one manual worktree action: merge (into the main branch), create-pr, or merge-pr.',
+    params: [
+      arg('issueId', STRING, 'Requirement id.'),
+      arg('action', STRING, 'merge, create-pr or merge-pr.'),
+    ],
+    result: RECORD,
+  },
+  {
     method: 'workspaces',
     description: 'Projects (DSH workspaces) that own issues, with issue counts.',
     params: [],

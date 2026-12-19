@@ -15,6 +15,12 @@
 import { execFile } from 'node:child_process'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { execCli } from './mr-watch.js'
+import { inspectLocalMerge, mergeLocally, readBranchHead } from './worktree-merge.js'
+import {
+  choosePrMethod, createProviderPr, inspectProviderPr, mergeProviderPr, prTerm,
+  readAllowedMethods, resolveProvider, termForUrl,
+} from './worktree-pr.js'
 
 /** Values the `worktreeMode` setting accepts; the first is the default. */
 export const WORKTREE_MODES = Object.freeze(['off', 'per-issue'])
@@ -172,11 +178,31 @@ export async function removeWorktree({ exec = execGit, workspace, worktree, time
  * @param deps.tracked `() => sessionIds` the retirement still owns.
  * @param deps.trace debug sink.
  * @param deps.exec optional git runner (tests).
+ * @param deps.cliExec optional host CLI runner (tests).
+ * @param deps.linkIssue record a created/merged PR on the requirement.
  */
-export function createWorktrees({ runtime, config, knob, readIssue, tracked = () => [], trace = () => {}, exec }) {
+export function createWorktrees({
+  runtime, config, knob, readIssue, tracked = () => [], trace = () => {},
+  exec, cliExec, linkIssue,
+}) {
   const run = exec ?? execGit
+  const runCli = cliExec ?? execCli
   const inflight = new Set()
+  const actionLocks = new Map()
   const timeoutMs = () => config.worktreeTimeoutMs ?? WORKTREE_TIMEOUT_MS
+
+  function errorText(error) {
+    return String(error?.stderr || error?.message || error || 'unknown error').replace(/\s+/g, ' ').trim().slice(0, 500)
+  }
+
+  async function serialize(issueId, fn) {
+    const previous = actionLocks.get(issueId) ?? Promise.resolve()
+    const current = previous.catch(() => {}).then(fn)
+    actionLocks.set(issueId, current)
+    try { return await current } finally {
+      if (actionLocks.get(issueId) === current) actionLocks.delete(issueId)
+    }
+  }
 
   async function prepare(issue) {
     if (knob(issue, 'worktreeMode') !== 'per-issue') return undefined
@@ -226,5 +252,268 @@ export function createWorktrees({ runtime, config, knob, readIssue, tracked = ()
     }
   }
 
-  return { prepare, cleanup, settle }
+  function worktreeOf(issue) {
+    return issue?.worktree !== null && typeof issue?.worktree === 'object'
+      && typeof issue.worktree.branch === 'string' && issue.worktree.branch !== ''
+      && typeof issue.worktree.path === 'string'
+      ? issue.worktree
+      : null
+  }
+
+  function emptyPr(term) {
+    return {
+      state: 'unavailable', provider: null, term, url: null, number: null, title: null,
+      sha: null, branch: null, base: null, mergeable: null, mergeState: null,
+      canCreate: false, canMerge: false, action: 'none', method: null, reason: null,
+    }
+  }
+
+  function prFields(pr, provider, term) {
+    return {
+      provider, term,
+      url: typeof pr?.url === 'string' && pr.url !== '' ? pr.url : null,
+      number: Number.isInteger(pr?.number) ? pr.number : null,
+      title: typeof pr?.title === 'string' ? pr.title : null,
+      sha: typeof pr?.sha === 'string' && pr.sha !== '' ? pr.sha : null,
+      branch: typeof pr?.branch === 'string' ? pr.branch : null,
+      base: typeof pr?.base === 'string' && pr.base !== '' ? pr.base : null,
+      draft: pr?.draft === true,
+      mergeable: typeof pr?.mergeable === 'string' ? pr.mergeable : null,
+      mergeState: typeof pr?.mergeState === 'string' ? pr.mergeState : null,
+    }
+  }
+
+  async function readStatus(issueId) {
+    const issue = readIssue(issueId)
+    if (issue === undefined) throw new Error(`no such requirement: ${issueId}`)
+    const worktree = worktreeOf(issue)
+    if (worktree === null) {
+      return { available: false, issueId, reason: '这条需求没有 worktree' }
+    }
+    const timeout = timeoutMs()
+    const workspace = issue.workspacePath
+    const accepted = issue.state === 'accepted'
+    const base = { available: true, issueId, accepted, branch: worktree.branch, path: worktree.path }
+    if (!accepted) {
+      return {
+        ...base,
+        local: {
+          state: 'not-accepted', canMerge: false, reason: '验收通过后才能合并到主分支',
+          branch: worktree.branch, target: null, head: null, method: null,
+        },
+        pr: { ...emptyPr('MR'), state: 'not-accepted', reason: '验收通过后可操作' },
+      }
+    }
+    if (typeof workspace !== 'string' || workspace === '') {
+      return {
+        ...base,
+        local: {
+          state: 'unavailable', canMerge: false, reason: '需求没有工作区路径',
+          branch: worktree.branch, target: null, head: null, method: null,
+        },
+        pr: { ...emptyPr('MR'), reason: '需求没有工作区路径' },
+      }
+    }
+    let branchHead
+    try {
+      branchHead = await readBranchHead({ exec: run, workspace, branch: worktree.branch, timeoutMs: timeout })
+    } catch { /* reported through local stderr */ }
+    const linked = Array.isArray(issue.links?.prs) ? issue.links.prs : []
+    const linkedUrl = linked.find(row => typeof row?.url === 'string' && row.url !== '')?.url ?? null
+    let providerInfo
+    try {
+      const explicit = knob(issue, 'mrWatch')
+      providerInfo = await resolveProvider({
+        explicit: ['gh', 'glab', 'gt'].includes(explicit) ? explicit : undefined,
+        workspace, branch: worktree.branch, gitExec: run, run: runCli, timeoutMs: timeout,
+      })
+    } catch (error) {
+      providerInfo = { provider: null, error: errorText(error) }
+    }
+    const provider = providerInfo.provider ?? null
+    const term = provider !== null ? prTerm(provider) : termForUrl(linkedUrl)
+    let allowed = null
+    if (provider !== null) {
+      try {
+        allowed = await readAllowedMethods({ provider, cwd: workspace, run: runCli, timeoutMs: timeout })
+      } catch { allowed = null }
+    }
+    const [localRaw, prRaw] = await Promise.all([
+      inspectLocalMerge({
+        exec: run, workspace, issueId, worktree, accepted: true, allowed, term, timeoutMs: timeout,
+      }),
+      provider === null
+        ? Promise.resolve(null)
+        : inspectProviderPr({
+          provider, branch: worktree.branch, head: branchHead, linked, cwd: workspace,
+          run: runCli, timeoutMs: timeout,
+        }).catch(error => ({ state: 'unavailable', pr: null, canMerge: false, reason: errorText(error) })),
+    ])
+    let local = localRaw
+    const mergedPrHeadMatches = prRaw?.state === 'merged'
+      && (typeof prRaw.pr?.sha !== 'string' || prRaw.pr.sha === '' || prRaw.pr.sha === branchHead)
+    if (local.state !== 'merged' && mergedPrHeadMatches && branchHead !== undefined) {
+      local = {
+        ...local, state: 'merged', canMerge: false, via: 'pr',
+        reason: `已通过 ${term} 合并到 ${local.target ?? '主分支'}（本地主分支可能需要 pull）`,
+      }
+    }
+    const basePr = prRaw === null ? emptyPr(term) : prFields(prRaw.pr, provider, term)
+    let pr
+    if (provider === null) {
+      pr = {
+        ...basePr, state: 'unavailable', provider: null, term,
+        url: linkedUrl, canCreate: false, canMerge: false, action: 'none',
+        reason: providerInfo.error ?? '无法识别 git 托管平台',
+      }
+    } else if (prRaw === null || prRaw.state === 'unavailable') {
+      pr = {
+        ...basePr, state: 'unavailable', canCreate: false, canMerge: false, action: 'none',
+        url: basePr.url ?? linkedUrl,
+        reason: prRaw?.reason ?? `无法读取 ${term} 状态`,
+      }
+    } else if (prRaw.state === 'open') {
+      const method = choosePrMethod(provider, allowed)
+      let canMerge = prRaw.canMerge && method !== null
+      let reason = prRaw.canMerge ? null : prRaw.reason
+      if (method === null) {
+        canMerge = false
+        reason = '仓库不允许 squash、merge commit 或 rebase 合并'
+      }
+      if (prRaw.pr?.sha && branchHead && prRaw.pr.sha !== branchHead) {
+        canMerge = false
+        reason = `本地分支与 ${term} 的 head 不一致，请先 push 或 pull`
+      }
+      pr = {
+        ...basePr, state: 'open', canCreate: false, canMerge, method, action: canMerge ? 'merge' : 'none',
+        reason: canMerge ? null : reason,
+      }
+    } else if (prRaw.state === 'merged') {
+      pr = {
+        ...basePr, state: 'merged', canCreate: false, canMerge: false, method: null, action: 'none',
+        reason: prRaw.reason ?? `已通过 ${term} 合并（本地主分支可能需要 pull）`,
+      }
+    } else if (prRaw.state === 'closed') {
+      const canCreate = branchHead !== undefined && local.state !== 'merged'
+      pr = {
+        ...basePr, state: 'closed', canCreate, canMerge: false, method: null,
+        action: canCreate ? 'create' : 'none',
+        reason: canCreate ? `上一个 ${term} 已关闭，可重新创建` : (local.state === 'merged' ? `分支已合并到 ${local.target}` : `找不到分支 ${worktree.branch}`),
+      }
+    } else {
+      const canCreate = branchHead !== undefined && local.state !== 'merged'
+      pr = {
+        ...emptyPr(term), provider, term, state: 'none', canCreate, canMerge: false,
+        method: null, action: canCreate ? 'create' : 'none',
+        reason: canCreate ? null : (local.state === 'merged' ? `分支已合并到 ${local.target}` : `找不到分支 ${worktree.branch}`),
+      }
+    }
+    return { ...base, local, pr }
+  }
+
+  async function status(issueId) {
+    try {
+      return await readStatus(issueId)
+    } catch (error) {
+      runtime.status.lastWorktreeError = `status ${issueId}: ${errorText(error)}`
+      throw error
+    }
+  }
+
+  async function recordLink(issueId, pr) {
+    if (typeof linkIssue !== 'function' || typeof pr?.url !== 'string' || pr.url === '') return
+    try {
+      await linkIssue({
+        issueId, kind: 'pr', url: pr.url, branch: pr.branch, number: pr.number,
+        state: pr.state, sha: pr.sha,
+      })
+    } catch (error) {
+      runtime.status.lastWorktreeLinkError = `link ${issueId}: ${errorText(error)}`
+      trace(`worktree:link-failed ${issueId} ${errorText(error)}`)
+    }
+  }
+
+  async function action(issueId, name) {
+    return serialize(issueId, async () => {
+      const issue = readIssue(issueId)
+      if (issue === undefined) throw new Error(`no such requirement: ${issueId}`)
+      const worktree = worktreeOf(issue)
+      if (worktree === null) throw new Error('这条需求没有 worktree')
+      if (issue.state !== 'accepted') throw new Error('验收通过后才能执行合并操作')
+      try {
+        if (name === 'merge') {
+          const current = await readStatus(issueId)
+          if (current.local?.canMerge !== true || current.local.state !== 'ready') {
+            throw new Error(`现在不能合并到主分支：${current.local?.reason ?? current.local?.state ?? '状态未知'}`)
+          }
+          await mergeLocally({
+            exec: run, workspace: issue.workspacePath, issueId, worktree, title: issue.title,
+            target: current.local.target, head: current.local.head, method: current.local.method,
+            timeoutMs: timeoutMs(),
+          })
+          // A requirement accepted with a dirty worktree keeps it for later
+          // commits; once it has merged cleanly, finish the cleanup that the
+          // acceptance pass had to skip.
+          await cleanup(issueId)
+        } else if (name === 'create-pr') {
+          const current = await readStatus(issueId)
+          if (current.pr?.action !== 'create' || current.pr.canCreate !== true) {
+            throw new Error(`现在不能创建 ${current.pr?.term ?? 'PR/MR'}：${current.pr?.reason ?? current.pr?.state ?? '状态未知'}`)
+          }
+          if (current.pr.provider === null) throw new Error('无法识别 git 托管平台')
+          let remoteNames
+          try {
+            remoteNames = String((await run(['remote'], { cwd: issue.workspacePath, timeoutMs: timeoutMs() }))?.stdout ?? '').split(/\s+/).filter(Boolean)
+          } catch (error) { throw new Error(`读取 git remote 失败：${errorText(error)}`) }
+          if (remoteNames.length === 0) throw new Error('仓库没有配置 git remote')
+          const remote = remoteNames.includes('origin') ? 'origin' : remoteNames[0]
+          try {
+            await run(['push', '--set-upstream', remote, worktree.branch], { cwd: issue.workspacePath, timeoutMs: timeoutMs() })
+          } catch (error) { throw new Error(`push 分支失败：${errorText(error)}`) }
+          const targetBranch = current.local?.target
+          if (typeof targetBranch !== 'string' || targetBranch === '') throw new Error('无法确定 PR/MR 的目标分支')
+          const created = await createProviderPr({
+            provider: current.pr.provider, branch: worktree.branch, target: targetBranch,
+            title: issue.title, body: `Baton Loop requirement: ${issueId}\n\n${issue.title}`,
+            cwd: issue.workspacePath, run: runCli, timeoutMs: timeoutMs(),
+          })
+          await recordLink(issueId, {
+            ...created, state: 'open', branch: worktree.branch,
+            sha: created.sha ?? current.local?.head,
+          })
+        } else if (name === 'merge-pr') {
+          const current = await readStatus(issueId)
+          if (current.pr?.action !== 'merge' || current.pr.canMerge !== true) {
+            throw new Error(`现在不能合并 ${current.pr?.term ?? 'PR/MR'}：${current.pr?.reason ?? current.pr?.state ?? '状态未知'}`)
+          }
+          const provider = current.pr.provider
+          if (provider === null) throw new Error('无法识别 git 托管平台')
+          await mergeProviderPr({
+            provider,
+            pr: { url: current.pr.url, number: current.pr.number ?? undefined, sha: current.pr.sha ?? undefined },
+            method: current.pr.method, cwd: issue.workspacePath, run: runCli, timeoutMs: timeoutMs(),
+          })
+          const after = await readStatus(issueId)
+          await recordLink(issueId, {
+            url: after.pr?.url ?? current.pr.url,
+            number: after.pr?.number ?? current.pr.number,
+            state: after.pr?.state === 'merged' ? 'merged' : 'open',
+            branch: worktree.branch, sha: after.pr?.sha ?? current.pr.sha,
+          })
+        } else {
+          throw new Error(`unknown worktree action: ${name}`)
+        }
+        const result = await readStatus(issueId)
+        runtime.status.lastWorktreeAction = { issueId, action: name, ok: true, at: Date.now() }
+        trace(`worktree:action ${issueId} ${name} ok`)
+        return result
+      } catch (error) {
+        runtime.status.lastWorktreeAction = { issueId, action: name, ok: false, at: Date.now(), error: errorText(error) }
+        trace(`worktree:action ${issueId} ${name} failed ${errorText(error)}`)
+        throw error
+      }
+    })
+  }
+
+  return { prepare, cleanup, settle, status, action }
 }
