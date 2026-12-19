@@ -253,4 +253,11 @@ test('bot RPC carries JSON mcp/skills selections and rejects malformed ones', as
     assert.throws(() => service.roleSave('bot', 'Bot', 'prompt', '', '', '', 1, '', '', bad), /JSON array of names/)
   }
   assert.equal(calls.length, 2, 'malformed selections never reach saveRole')
+  // The 2026-12-19 arguments: disabled, scope, workspace. A caller that still
+  // passes only ten arguments gets a global, enabled bot.
+  const scoped = service.roleSave('bot', 'Bot', 'prompt', '', '', '', 1, '', '', '', true, 'project', 'ws-a')
+  assert.deepEqual({ disabled: scoped.role.disabled, scope: scoped.role.scope, workspace: scoped.role.workspace }, { disabled: true, scope: 'project', workspace: 'ws-a' })
+  const legacy = service.roleSave('bot', 'Bot', 'prompt', '', '', '', 1, '', '', '')
+  assert.deepEqual({ disabled: legacy.role.disabled, scope: legacy.role.scope, workspace: legacy.role.workspace }, { disabled: false, scope: 'global', workspace: '' })
+  assert.equal(calls.length, 4)
 })

@@ -138,7 +138,9 @@ test('the bot editor renders grouped ordinary tools and never an MCP tool checkb
   // row with a count pill and the bulk actions at the right.
   const hero = collect(tree, node => node.props?.className === 'wb-role-hero')
   assert.equal(hero.length, 1)
-  assert.equal(collect(hero[0], node => node.type === 'input').length, 2, 'name and id are the two hero fields')
+  assert.equal(collect(hero[0], node => node.type === 'input').length, 1, 'only the name is an input; the id is a compact read-only line')
+  assert.equal(textOf(collect(hero[0], node => node.props?.className === 'wb-role-idline')[0]).includes('dev'), true)
+  assert.equal(collect(tree, node => node.type === 'input' && node.props?.value === 'dev').length, 0, 'the id no longer takes an input row')
   assert.equal(collect(hero[0], node => node.props?.className === 'wb-avatar-pick').length, 1, 'the avatar picker sits in the hero')
   assert.equal(collect(hero[0], node => node.props?.className === 'wb-btn wb-role-avatar-change').length, 1)
   assert.equal(collect(tree, node => node.props?.className === 'wb-grid wb-role-capacity').length, 1)
@@ -251,32 +253,106 @@ test('new bot ids are generated and skip ids already in the roster', () => {
   assert.equal(ids.size, 50, 'generated ids do not repeat')
 })
 
-test('the bot editor shows a read-only generated id and has a New bot button', () => {
+test('the bot editor shows the generated id compactly and the list footer opens a new draft', () => {
   const role = { id: 'dev', name: 'Dev', prompt: 'x', allow: [], deny: [] }
   const tools = core.policyTools(TOOLS)
   const draft = { id: 'dev', name: 'Dev', prompt: 'x', ...core.roleDraftPolicy(role, tools), model: '', load: '' }
-  const base = { busy: false, issues: [], roles: [role], models: [], skills: [], mcpServers: [], tools, roleDraft: draft, roleId: 'dev' }
+  const base = { busy: false, issues: [], roles: [role], models: [], skills: [], mcpServers: [], tools, roleDraft: draft, roleId: 'dev', workspaceOptions: [] }
   core.panel.set({ roleDraft: draft })
-  let tree = core.RoleBody({ t: key => key, state: base, remote: {} })
+  const tree = core.RoleBody({ t: key => key, state: base, remote: {} })
 
   const idInputs = collect(tree, node => node.type === 'input' && node.props?.value === 'dev')
-  assert.equal(idInputs.length, 1)
-  assert.equal(idInputs[0].props.readOnly, true, 'the id is generated and cannot be typed over')
-  assert.equal(idInputs[0].props.onChange, undefined)
+  assert.equal(idInputs.length, 0, 'the id is no longer a full input row')
+  const idLine = collect(tree, node => node.props?.className === 'wb-role-idline')[0]
+  assert.ok(idLine !== undefined, 'the id stays visible as a compact line')
+  assert.ok(textOf(idLine).includes('dev'))
 
-  const newButton = collect(tree, node => node.type === 'button' && String(node.props?.className ?? '').includes('wb-role-new'))[0]
-  assert.ok(newButton !== undefined, 'the editor has a New bot button')
-  assert.equal(textOf(newButton), 'roleNew')
+  core.panel.set({ tab: 'roles', roles: [role], roleDraft: draft, roleId: 'dev', tools, issues: [], models: [], skills: [], mcpServers: [], workspaceOptions: [], status: { counts: {} } })
+  const page = core.WorkbenchPage({ t: key => key, remote: {}, shell: undefined })
+  const newButton = collect(page, node => node.type === 'button' && String(node.props?.className ?? '').includes('wb-role-new'))[0]
+  assert.ok(newButton !== undefined, 'the bot list has a New bot button')
+  assert.equal(textOf(newButton), '＋ roleNew')
+  const listColumn = collect(page, node => node.props?.className === 'wb-list')[0]
+  assert.ok(collect(listColumn, node => node === newButton).length === 1, 'the button lives under the bot list, not in the editor')
+  assert.equal(collect(tree, node => node.type === 'button' && String(node.props?.className ?? '').includes('wb-role-new')).length, 0)
   newButton.props.onClick()
   const next = core.panel.get()
   assert.equal(next.roleId, '', 'no roster row is selected for the new draft')
   assert.equal(next.roleDraft.name, '')
   assert.equal(next.roleDraft.prompt, '')
+  assert.equal(next.roleDraft.scope, 'global')
   assert.match(next.roleDraft.id, /^bot-[0-9a-z]{8}$/)
   assert.notEqual(next.roleDraft.id, 'dev', 'a new draft gets its own generated id')
+})
 
-  tree = core.RoleBody({ t: key => key, state: { ...base, roleDraft: next.roleDraft, roleId: '' }, remote: {} })
-  const freshId = collect(tree, node => node.type === 'input' && node.props?.value === next.roleDraft.id)
-  assert.equal(freshId.length, 1)
-  assert.equal(freshId[0].props.readOnly, true)
+test('a new bot picks global or a project, and an existing bot can be disabled', () => {
+  const globalRole = { id: 'bot-a', name: 'A', prompt: 'p', allow: [], deny: [], scope: 'global', disabled: false }
+  const projectRole = {
+    id: 'bot-p', name: 'P', prompt: 'p', allow: [], deny: [], scope: 'project',
+    workspaceId: 'ws-a', workspaceTitle: 'Alpha', workspacePath: '/tmp/alpha', disabled: true,
+  }
+  const tools = core.policyTools(TOOLS)
+  const workspaceOptions = [
+    { id: 'ws-a', title: 'Alpha', path: '/tmp/alpha' },
+    { id: 'ws-b', title: 'Beta', path: '/tmp/beta' },
+  ]
+  const newDraft = core.newRoleDraft([globalRole, projectRole], tools)
+  const state = {
+    busy: false, issues: [], roles: [globalRole, projectRole], tools, models: [], skills: [], mcpServers: [],
+    roleDraft: newDraft, roleId: '', workspaceOptions,
+  }
+  core.panel.set({ roleDraft: newDraft })
+  let tree = core.RoleBody({ t: key => key, state, remote: {} })
+  const select = collect(tree, node => node.props?.className === 'wb-role-scope-select')[0]
+  assert.ok(select !== undefined, 'a new bot has a scope picker')
+  const options = collect(select, node => node.type === 'option')
+  assert.deepEqual(options.map(option => option.props.value), ['', 'ws-a', 'ws-b'])
+  assert.equal(textOf(options[0]), 'roleScopeGlobal')
+  assert.equal(textOf(options[1]), 'roleScopeProject · Alpha')
+  select.props.onChange({ target: { value: 'ws-a' } })
+  let draft = core.panel.get().roleDraft
+  assert.equal(draft.scope, 'project', 'picking a project marks the draft as project-level')
+  assert.equal(draft.workspace, 'ws-a')
+  assert.equal(draft.id, newDraft.id, 'the scope change keeps the generated id')
+
+  // Existing bots: fixed scope shown as a pill, never as an editable picker.
+  const projectDraft = {
+    ...core.roleDraftPolicy(projectRole, tools), id: projectRole.id, name: projectRole.name,
+    prompt: projectRole.prompt, model: '', load: 0,
+  }
+  core.panel.set({ roleDraft: projectDraft })
+  tree = core.RoleBody({ t: key => key, state: { ...state, roleDraft: projectDraft, roleId: projectRole.id }, remote: {} })
+  assert.equal(collect(tree, node => node.props?.className === 'wb-role-scope-select').length, 0)
+  const read = collect(tree, node => node.props?.className === 'wb-role-scope-read')[0]
+  assert.ok(read !== undefined)
+  assert.ok(textOf(read).includes('roleProject · Alpha'), 'the fixed scope names the project')
+  const toggle = collect(tree, node => node.props?.className === 'wb-role-disabled')[0]
+  assert.ok(toggle !== undefined)
+  const checkbox = collect(toggle, node => node.type === 'input' && node.props?.type === 'checkbox')[0]
+  assert.equal(checkbox.props.checked, true, 'a disabled bot shows a ticked toggle')
+  checkbox.props.onChange({ target: { checked: false } })
+  assert.equal(core.panel.get().roleDraft.disabled, false, 'unticking re-enables the bot in the draft')
+  assert.equal(core.panel.get().roleDraft.scope, 'project', 'the scope survives the toggle')
+})
+
+test('the bot list badges each bot as global or project and marks disabled ones', () => {
+  const globalRole = { id: 'bot-g', name: 'G', prompt: 'p', allow: [], deny: [], scope: 'global', disabled: false }
+  const projectRole = {
+    id: 'bot-p', name: 'P', prompt: 'p', allow: [], deny: [], scope: 'project',
+    workspaceId: 'ws-a', workspaceTitle: 'Alpha', workspacePath: '/tmp/alpha', disabled: true,
+  }
+  const tools = core.policyTools(TOOLS)
+  core.panel.set({
+    tab: 'roles', roles: [globalRole, projectRole], roleId: '', tools, issues: [], models: [], skills: [], mcpServers: [],
+    workspaceOptions: [{ id: 'ws-a', title: 'Alpha', path: '/tmp/alpha' }], status: { counts: {} },
+    roleDraft: core.newRoleDraft([globalRole, projectRole], tools),
+  })
+  const page = core.WorkbenchPage({ t: key => key, remote: {}, shell: undefined })
+  const rows = collect(page, node => node.props?.className === 'wb-row')
+  assert.equal(rows.length, 2)
+  assert.equal(rows[0].props['data-disabled'], false)
+  assert.equal(rows[1].props['data-disabled'], true)
+  assert.ok(textOf(rows[0]).includes('roleGlobal'), 'global bots say so')
+  assert.ok(textOf(rows[1]).includes('roleProject · Alpha'), 'project bots name their project')
+  assert.ok(textOf(rows[1]).includes('roleDisabledOn'), 'disabled bots are marked in the list')
 })

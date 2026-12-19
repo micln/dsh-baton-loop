@@ -196,6 +196,7 @@ export function createAutoReview({ agentRuntime, models, runtime, trace, emit, k
     if (issue.reviewRequest?.submittedEventId === submitted.id) return
     const role = getRole(roleId)
     if (role === undefined) return skip(issue, submitted, roleId, 'reviewer-missing', `机器人 ${roleId} 不存在`)
+    if (role.disabled === true) return skip(issue, submitted, roleId, 'reviewer-disabled', `机器人 ${roleId} 已被禁用`)
     const reviewer = await reviewerModel(role)
     if (reviewer.error) runtime.status.lastAutoReviewError = `${issue.id}: ${reviewer.error}`
     if (knob(issue, 'reviewerDifferentModel') === true) {

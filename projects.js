@@ -11,6 +11,7 @@ import { existsSync, lstatSync, realpathSync } from 'node:fs'
 import { basename, join, sep } from 'node:path'
 import { ProjectFiles } from './project-files.js'
 import { readProjectSettings } from './settings.js'
+import { readProjectBots } from './bot-store.js'
 
 /**
  * @param {object} deps
@@ -188,6 +189,13 @@ function refreshProjects() {
       project.settings = settings
       if (settings.error) errors.push(`settings: ${settings.error}`)
       else runtime.projectSettings.set(workspace.path, settings.values)
+      // Project-level bots travel with the project (<workspace>/.baton/bots.json).
+      // A bad file yields no bots from this project and a reported error; unlike
+      // settings it does not make the project unavailable (global bots and the
+      // project's issues still work).
+      const bots = readProjectBots(workspace.path)
+      project.bots = bots
+      if (bots.error) runtime.status.lastRoleError = `${workspace.path}: ${bots.error}`
       project.error = project.partialError ?? (errors.length ? errors.join('; ') : undefined)
     } catch (error) {
       if (!project) { project = { workspace, snapshots: { issues: new Map(), tasks: new Map() } }; runtime.projects.set(workspace.path, project) }

@@ -172,7 +172,11 @@ export function createStages({ runtime, trace, emit, knob, getRole, bindRole, pr
     const from = stages[index]
     const to = stages[index + 1]
     const handoff = typeof to.bot === 'string' && to.bot !== issue.assignee
-    if (handoff && getRole(to.bot) === undefined) throw new Error(`stage "${to.id}" names bot "${to.bot}", which does not exist`)
+    if (handoff) {
+      const target = getRole(to.bot)
+      if (target === undefined) throw new Error(`stage "${to.id}" names bot "${to.bot}", which does not exist`)
+      if (target.disabled === true) throw new Error(`stage "${to.id}" names bot "${to.bot}", which is disabled`)
+    }
     const outputs = gated ? (issue.stageOutputs ?? {}) : { ...(issue.stageOutputs ?? {}), [from.id]: { text: output } }
     const brief = stageBrief({ ...issue, stageOutputs: outputs }, stages, to.id)
     // Who must hear about it: the lead when someone else released the gate;
@@ -263,6 +267,7 @@ export function createStages({ runtime, trace, emit, knob, getRole, bindRole, pr
       const reviewer = stage.reviewer ?? reviewerIdOf(knob(issue, 'autoReviewer'))
       if (reviewer === null) throw new Error(`stage "${stage.id}" has gate "reviewer" but neither stage.reviewer nor autoReviewer names a bot`)
       if (getRole(reviewer) === undefined) throw new Error(`reviewer bot "${reviewer}" does not exist`)
+      if (getRole(reviewer).disabled === true) throw new Error(`reviewer bot "${reviewer}" is disabled`)
       const payload = gateEvent.payload ?? {}
       const output = typeof payload.output === 'string' ? payload.output : ''
       const outcome = await requestReviewer(issue, stage, reviewer, gateEvent, output, parseEvidence(payload.evidence))
@@ -292,6 +297,7 @@ export function createStages({ runtime, trace, emit, knob, getRole, bindRole, pr
       reviewer = stage.reviewer ?? reviewerIdOf(knob(issue, 'autoReviewer'))
       if (reviewer === null) throw new Error(`stage "${stage.id}" has gate "reviewer" but neither stage.reviewer nor autoReviewer names a bot`)
       if (getRole(reviewer) === undefined) throw new Error(`reviewer bot "${reviewer}" does not exist`)
+      if (getRole(reviewer).disabled === true) throw new Error(`reviewer bot "${reviewer}" is disabled`)
     }
     if (stage.gate === 'none') {
       const moved = await advance(issue, stages, index, { output: text, by, bySessionId })
@@ -424,9 +430,11 @@ export function createStages({ runtime, trace, emit, knob, getRole, bindRole, pr
     if (stages === null) return null
     const first = stages[0]
     if (typeof first.bot !== 'string' || first.bot === '') return null
-    const missing = getRole(first.bot) === undefined
-    if (!missing && first.bot === issue.assignee) return null
-    return { stage: first.id, label: first.label, bot: first.bot, missing }
+    const firstRole = getRole(first.bot)
+    const missing = firstRole === undefined
+    const disabled = firstRole?.disabled === true
+    if (!missing && !disabled && first.bot === issue.assignee) return null
+    return { stage: first.id, label: first.label, bot: first.bot, missing, disabled }
   }
 
   /** Extra `issue.started` payload: the first stage (or the handed-off one) and its brief. */

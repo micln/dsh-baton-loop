@@ -23,7 +23,7 @@ test('bot RPCs retain legacy descriptors for hot-reloaded clients', () => {
   assert.deepEqual(methods.get('botBind').parameters.map(item => item.name), ['sessionId', 'botId'])
   assert.deepEqual(methods.get('roleBind').parameters.map(item => item.name), ['sessionId', 'roleId'])
   for (const name of ['botSave', 'roleSave']) {
-    assert.deepEqual(methods.get(name).parameters.map(item => item.name).slice(-2), ['mcp', 'skills'])
+    assert.deepEqual(methods.get(name).parameters.map(item => item.name).slice(-5), ['mcp', 'skills', 'disabled', 'scope', 'workspace'])
   }
   assert.deepEqual(methods.get('mcpServers').parameters.map(item => item.name), [])
 })
@@ -225,6 +225,13 @@ test('bot MCP and skills selections use null for all and an array for a whitelis
   assert.equal(staleAccessSignature(new Error('gateway/arguments-invalid: unexpected "mcp"')), true)
   assert.equal(staleAccessSignature(new Error('gateway/arguments-invalid: unexpected "skills"')), true)
   assert.equal(staleAccessSignature(new Error('gateway/arguments-invalid: unexpected "autoAssign"')), false)
+  assert.equal(client.core.staleScopeSignature(new Error('gateway/arguments-invalid: unexpected "disabled"')), true)
+  assert.equal(client.core.staleScopeSignature(new Error('gateway/arguments-invalid: unexpected "scope"')), true)
+  assert.equal(client.core.staleScopeSignature(new Error('gateway/arguments-invalid: unexpected "workspace"')), true)
+  assert.equal(client.core.staleScopeSignature(new Error('gateway/arguments-invalid: unexpected "mcp"')), false)
+  assert.equal(client.core.roleScopeChanged({ scope: 'global', workspace: '', disabled: false }), false)
+  assert.equal(client.core.roleScopeChanged({ scope: 'global', workspace: '', disabled: true }), true)
+  assert.equal(client.core.roleScopeChanged({ scope: 'project', workspace: 'ws', disabled: false }), true)
 
   const storage = memoryStorage()
   persistRoleDraft(storage, draft)
@@ -233,4 +240,24 @@ test('bot MCP and skills selections use null for all and an array for a whitelis
   assert.equal(restored.skills, null)
   assert.deepEqual(restored.originalAccess, { mcp: ['alpha'], skills: null })
   assert.equal(roleAccessChanged(restored), false)
+})
+
+test('a role draft remembers its scope and disabled state across a bundle reload', () => {
+  const { persistRoleDraft, readRoleDraft } = client.core
+  const storage = memoryStorage()
+  persistRoleDraft(storage, { id: 'bot-a', name: 'A', prompt: 'x', scope: 'project', workspace: 'ws-a', disabled: true })
+  const restored = readRoleDraft(storage)
+  assert.equal(restored.scope, 'project')
+  assert.equal(restored.workspace, 'ws-a')
+  assert.equal(restored.disabled, true)
+  // A draft from before these fields existed still reads as a global, enabled bot.
+  persistRoleDraft(storage, { id: 'bot-b', name: 'B', prompt: 'x' })
+  const legacy = readRoleDraft(storage)
+  assert.equal(legacy.scope, 'global')
+  assert.equal(legacy.workspace, '')
+  assert.equal(legacy.disabled, false)
+  // A blank new draft with only a chosen project still survives (scope is a choice).
+  const onlyScope = { id: 'bot-c', name: '', prompt: '', scope: 'project', workspace: 'ws-a', disabled: false }
+  persistRoleDraft(storage, onlyScope)
+  assert.equal(readRoleDraft(storage).workspace, 'ws-a')
 })

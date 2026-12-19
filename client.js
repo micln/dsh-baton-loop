@@ -141,6 +141,9 @@ window.__ModuleLoader__.load({
           arg('avatar', STRING, 'One emoji or character for compact places; empty uses the name\'s first character.'),
           arg('mcp', STRING, 'JSON array of MCP server names this bot may use; empty means every server.'),
           arg('skills', STRING, 'JSON array of skill names this bot may use; empty means every skill.'),
+          arg('disabled', BOOLEAN, 'true disables this bot: it leaves rosters and assignment and starts no new sessions (already running sessions continue).'),
+          arg('scope', STRING, "'project' stores the bot in the workspace's .baton/bots.json; empty or 'global' keeps it in the local global registry."),
+          arg('workspace', STRING, 'Workspace id or path for a project bot; ignored for a global bot.'),
         ],
         result: {
           type: 'object',
@@ -199,6 +202,9 @@ window.__ModuleLoader__.load({
           arg('avatar', STRING, 'One emoji or character for compact places; empty uses the name\'s first character.'),
           arg('mcp', STRING, 'JSON array of MCP server names this bot may use; empty means every server.'),
           arg('skills', STRING, 'JSON array of skill names this bot may use; empty means every skill.'),
+          arg('disabled', BOOLEAN, 'true disables this bot: it leaves rosters and assignment and starts no new sessions (already running sessions continue).'),
+          arg('scope', STRING, "'project' stores the bot in the workspace's .baton/bots.json; empty or 'global' keeps it in the local global registry."),
+          arg('workspace', STRING, 'Workspace id or path for a project bot; ignored for a global bot.'),
         ],
         result: {
           type: 'object',
@@ -631,12 +637,25 @@ window.__ModuleLoader__.load({
       return [...new Set([...unknown, ...tools.filter(name => !selected.some(item => sameBotTool(item, name)))])]
     }
 
+    /** Workspace key the editor's scope select uses for a project bot. */
+    function roleWorkspaceKey(role) {
+      if (typeof role?.workspaceId === 'string' && role.workspaceId !== '') return role.workspaceId
+      if (typeof role?.workspacePath === 'string' && role.workspacePath !== '') return role.workspacePath
+      return ''
+    }
+
     function roleDraftPolicy(role, tools) {
       const mcp = Array.isArray(role?.mcp) ? [...role.mcp] : null
       const skills = Array.isArray(role?.skills) ? [...role.skills] : null
       return {
         allow: selectedTools(role, tools),
         deny: Array.isArray(role?.deny) ? [...role.deny] : [],
+        // Bot placement and enabled state. Scope is chosen when the bot is
+        // created and the panel never edits it afterwards; the draft still
+        // carries it so a save (and an HMR-restored draft) targets the same file.
+        scope: role?.scope === 'project' ? 'project' : 'global',
+        workspace: role?.scope === 'project' ? roleWorkspaceKey(role) : '',
+        disabled: role?.disabled === true,
         originalPolicy: {
           id: textOf(role?.id),
           allow: Array.isArray(role?.allow) ? [...role.allow] : [],
@@ -714,6 +733,17 @@ window.__ModuleLoader__.load({
     function staleAccessSignature(error) {
       const text = messageOf(error)
       return text.includes('arguments-invalid') && (text.includes('mcp') || text.includes('skills'))
+    }
+
+    /** The running host predates the bot's disabled/scope/workspace arguments. */
+    function staleScopeSignature(error) {
+      const text = messageOf(error)
+      return text.includes('arguments-invalid') && (text.includes('disabled') || text.includes('scope') || text.includes('workspace'))
+    }
+
+    /** Whether dropping the disabled/scope/workspace arguments would lose a choice. */
+    function roleScopeChanged(draft) {
+      return draft?.disabled === true || draft?.scope === 'project' || textOf(draft?.workspace) !== ''
     }
 
     function changeRoleTools(draft, selected, tools) {
@@ -1263,6 +1293,9 @@ window.__ModuleLoader__.load({
           } : {}),
           model: textOf(parsed.model),
           load: Number.isFinite(Number(parsed.load)) && Number(parsed.load) >= 1 ? Math.floor(Number(parsed.load)) : '',
+          scope: parsed.scope === 'project' ? 'project' : 'global',
+          workspace: textOf(parsed.workspace),
+          disabled: parsed.disabled === true,
         }
       } catch {
         return null
@@ -1280,7 +1313,8 @@ window.__ModuleLoader__.load({
         // A blank new-bot draft (only its generated id) must never overwrite a
         // stored draft. A selected existing bot still has originalPolicy.id, and
         // any typed name/prompt persists, so an old HMR copy cannot erase those.
-        if (name === '' && prompt === '' && textOf(draft.originalPolicy?.id) === '') return
+        if (name === '' && prompt === '' && textOf(draft.originalPolicy?.id) === ''
+          && draft.disabled !== true && draft.scope !== 'project') return
         storage.setItem(ROLE_DRAFT_KEY, JSON.stringify({
           id, name,
           avatar: textOf(draft.avatar),
@@ -1306,6 +1340,9 @@ window.__ModuleLoader__.load({
           } : {}),
           model: textOf(draft.model),
           load: Number.isFinite(Number(draft.load)) && Number(draft.load) >= 1 ? Math.floor(Number(draft.load)) : '',
+          scope: draft.scope === 'project' ? 'project' : 'global',
+          workspace: textOf(draft.workspace),
+          disabled: draft.disabled === true,
         }))
       } catch {}
     }
@@ -3241,7 +3278,7 @@ window.__ModuleLoader__.load({
     function ComposeCard({ t, state, remote, panel }) {
       // The registry, not the board: a fresh board has no projects to offer yet.
       const options = Array.isArray(state.workspaceOptions) ? state.workspaceOptions : []
-      const roles = Array.isArray(state.roles) ? state.roles : []
+      const roles = Array.isArray(state.roles) ? state.roles.filter(role => role.disabled !== true) : []
       // With no workspace to name, the host falls back to its configured cwd, so
       // an empty picker must not block the human from filing the requirement.
       const needsWorkspace = options.length > 0
@@ -3464,7 +3501,7 @@ window.__ModuleLoader__.load({
               },
             },
             [h('option', { key: '@pick', value: '' }, t('assignQuick'))]
-              .concat(roles.map(role => h('option', { key: role.id, value: role.id }, roleOptionLabel(role))))))
+              .concat(roles.filter(role => role.disabled !== true).map(role => h('option', { key: role.id, value: role.id }, roleOptionLabel(role))))))
             : owner === null
             ? null
             : h(RoleAvatar, {
@@ -5460,7 +5497,7 @@ window.__ModuleLoader__.load({
               if (roleId !== '') void assignIssue(roleId)
             },
           }, [h('option', { key: '@pick', value: '' }, t('assignQuick'))]
-            .concat(state.roles.map(role => h('option', { key: role.id, value: role.id }, roleOptionLabel(role))))))
+            .concat(state.roles.filter(role => role.disabled !== true).map(role => h('option', { key: role.id, value: role.id }, roleOptionLabel(role))))))
         : null
 
       // The review card shows the same checklist the detail pane does; a single
@@ -5697,6 +5734,7 @@ window.__ModuleLoader__.load({
                     key: role.id,
                     className: 'wb-row',
                     'data-active': role.id === state.roleId,
+                    'data-disabled': role.disabled === true,
                     onClick: () => panel.set({
                       roleId: role.id,
                       roleDraft: {
@@ -5730,7 +5768,26 @@ window.__ModuleLoader__.load({
                             const total = (state.tools ?? []).length
                             const open = selectedTools(role, state.tools ?? []).length
                             return open >= total ? t('roleAllTools') : `${t('roleTools')} ${open}/${total}`
-                          })()))))))),
+                          })()),
+                          h('span', {
+                            className: 'wb-pill wb-role-pill-scope',
+                            'data-scope': role.scope === 'project' ? 'project' : 'global',
+                          }, role.scope === 'project'
+                            ? `${t('roleProject')} · ${projectTitle(t, role)}`
+                            : t('roleGlobal')),
+                          role.disabled === true ? h('span', { className: 'wb-pill wb-role-pill-off' }, t('roleDisabledOn')) : null))))),
+                  h('div', { className: 'wb-role-listfoot' },
+                    h('button', {
+                      type: 'button',
+                      className: 'wb-btn wb-role-new',
+                      disabled: state.busy === true,
+                      onClick: () => panel.set({
+                        roleId: '',
+                        roleDraft: newRoleDraft(state.roles ?? [], state.tools ?? []),
+                        roleError: undefined,
+                        notice: undefined,
+                      }),
+                    }, `＋ ${t('roleNew')}`))),
               h(SplitHandle, { t }),
               h('div', { className: 'wb-detail' }, h(RoleBody, { key: state.roleId ?? '', t, state, remote })))
             : state.issues.length === 0
@@ -6323,7 +6380,17 @@ window.__ModuleLoader__.load({
       const { t, state, remote } = props
       const empty = newRoleDraft(state.roles ?? [], state.tools ?? [])
       const draft = state.roleDraft ?? empty
-      const set = (key, value) => panel.set({ roleDraft: { ...draft, [key]: value }, roleError: undefined })
+      // A multi-field update (scope + workspace) must spread the same draft once;
+      // two `set` calls would both spread the stale closure and lose the first.
+      const change = patch => panel.set({ roleDraft: { ...draft, ...patch }, roleError: undefined })
+      const set = (key, value) => change({ [key]: value })
+      const isNewBot = textOf(draft.originalPolicy?.id) === ''
+      // Only registered workspaces: a legacy issue bucket (id null) is not a
+      // project the host reloads bots for, so a bot saved there would vanish
+      // from the list. Project robots belong to real workspaces.
+      const workspaceOptions = (Array.isArray(state.workspaceOptions) ? state.workspaceOptions : [])
+        .filter(workspace => typeof workspace.id === 'string' && workspace.id !== '')
+      const roleForDraft = (state.roles ?? []).find(role => role.id === textOf(draft.id))
       // The picker is a small fixed popover, not a field: anchored under the
       // avatar button, dismissed by Escape or a click on the transparent backdrop.
       const [picker, setPicker] = React.useState(null)
@@ -6360,6 +6427,12 @@ window.__ModuleLoader__.load({
         panel.set({ busy: true, roleError: undefined })
         try {
           const names = Array.isArray(state.tools) ? state.tools : []
+          const scope = draft.scope === 'project' ? 'project' : 'global'
+          const workspace = textOf(draft.workspace)
+          if (scope === 'project' && workspace === '') {
+            panel.set({ busy: false, roleError: t('roleWorkspaceRequired') })
+            return
+          }
           const policy = roleSavePolicy(draft, names, state.roles ?? [])
           if (policy.error) {
             panel.set({ busy: false, roleError: t(policy.error) })
@@ -6373,21 +6446,38 @@ window.__ModuleLoader__.load({
             (draft.avatar ?? '').trim(),
             draft.mcp === null || draft.mcp === undefined ? '' : JSON.stringify(draft.mcp),
             draft.skills === null || draft.skills === undefined ? '' : JSON.stringify(draft.skills),
+            draft.disabled === true, scope, workspace,
           ]
           let result
           try {
             result = await botRpc(remote, 'botSave', 'roleSave', ...args)
           } catch (error) {
-            // A hot-swapped client can meet a host whose descriptor still has
-            // eight arguments. If the user did not change the MCP/skills
-            // selection the old call loses nothing; otherwise say so in the
-            // drawer instead of silently dropping a selection.
-            if (!staleAccessSignature(error)) throw error
-            if (roleAccessChanged(draft)) {
+            // A hot-swapped client can meet an older host. Descriptors grew in
+            // two steps (mcp/skills, then disabled/scope/workspace); if the user
+            // did not choose anything the old call cannot carry, fall back to
+            // the ten- then eight-argument call. Otherwise say what is needed.
+            const scopeStale = staleScopeSignature(error)
+            if (!scopeStale && !staleAccessSignature(error)) throw error
+            // An eight-argument host rejects first on mcp/skills, so check the
+            // newer fields regardless of which descriptor mismatch was reported.
+            if (roleScopeChanged(draft)) {
+              panel.set({ busy: false, roleError: t('roleScopeNeedsRestart') })
+              return
+            }
+            if (!scopeStale && roleAccessChanged(draft)) {
               panel.set({ busy: false, roleError: t('roleAccessNeedsRestart') })
               return
             }
-            result = await botRpc(remote, 'botSave', 'roleSave', ...args.slice(0, 8))
+            try {
+              result = await botRpc(remote, 'botSave', 'roleSave', ...(scopeStale ? args.slice(0, 10) : args.slice(0, 8)))
+            } catch (inner) {
+              if (!staleAccessSignature(inner)) throw inner
+              if (roleAccessChanged(draft)) {
+                panel.set({ busy: false, roleError: t('roleAccessNeedsRestart') })
+                return
+              }
+              result = await botRpc(remote, 'botSave', 'roleSave', ...args.slice(0, 8))
+            }
           }
           const saved = result.bot ?? result.role
           if (panel.get().roleDraft === draft) {
@@ -6580,19 +6670,44 @@ window.__ModuleLoader__.load({
               h('label', { className: 'wb-field' },
                 h('span', null, t('roleName')),
                 h('input', { type: 'text', value: draft.name ?? '', onChange: event => set('name', event.target.value) })),
-              h('label', { className: 'wb-field wb-role-id' },
-                h('span', null, t('roleId')),
-                h('input', {
-                  type: 'text',
-                  value: draft.id ?? '',
-                  readOnly: true,
-                  'aria-readonly': 'true',
-                  title: t('roleIdHint'),
-                  spellCheck: false,
-                  autoComplete: 'off',
-                  onFocus: event => event.target.select(),
-                })))),
+              h('div', { className: 'wb-role-idline', title: t('roleIdHint') },
+                h('span', { className: 'wb-role-id-label' }, t('roleId')),
+                h('code', { className: 'wb-role-id-value' }, draft.id ?? '')))),
           h('p', { className: 'wb-hint wb-role-avatar-hint' }, t('roleAvatarHint')),
+          h('div', { className: 'wb-role-attrs' },
+            isNewBot
+              ? h('label', { className: 'wb-field wb-role-scope' },
+                h('span', null, t('roleScope')),
+                h('select', {
+                  className: 'wb-role-scope-select',
+                  value: draft.scope === 'project' ? textOf(draft.workspace) : '',
+                  onChange: event => {
+                    const value = event.target.value
+                    change(value === ''
+                      ? { scope: 'global', workspace: '' }
+                      : { scope: 'project', workspace: value })
+                  },
+                },
+                h('option', { value: '' }, t('roleScopeGlobal')),
+                workspaceOptions.map(workspace => h('option', {
+                  key: projectKey(workspace),
+                  value: projectKey(workspace),
+                }, `${t('roleScopeProject')} · ${projectTitle(t, workspace)}`))),
+                h('p', { className: 'wb-hint' }, t('roleScopeHint')))
+              : h('div', { className: 'wb-role-scope-read' },
+                h('span', { className: 'wb-hint' }, t('roleScope')),
+                h('span', { className: 'wb-pill wb-role-pill-scope' },
+                  draft.scope === 'project'
+                    ? `${t('roleProject')} · ${projectTitle(t, roleForDraft ?? { path: textOf(draft.workspace) })}`
+                    : t('roleGlobal')),
+                h('p', { className: 'wb-hint' }, t('roleScopeFixedHint'))),
+            h('label', { className: 'wb-role-disabled', title: t('roleDisabledHint') },
+              h('input', {
+                type: 'checkbox',
+                checked: draft.disabled === true,
+                onChange: event => set('disabled', event.target.checked),
+              }),
+              h('span', null, t('roleDisabled')))),
           h('label', { className: 'wb-field wb-role-prompt' },
             h('span', null, t('rolePrompt')),
             h('textarea', { rows: 4, value: draft.prompt ?? '', onChange: event => set('prompt', event.target.value) }))),
@@ -6702,17 +6817,6 @@ window.__ModuleLoader__.load({
 
         state.roleError === undefined ? null : h('div', { className: 'wb-error' }, state.roleError),
         h('div', { className: 'wb-actions wb-role-actions' },
-          h('button', {
-            type: 'button',
-            className: 'wb-btn wb-role-new',
-            disabled: state.busy,
-            onClick: () => panel.set({
-              roleId: '',
-              roleDraft: newRoleDraft(panel.get().roles ?? [], panel.get().tools ?? []),
-              roleError: undefined,
-              notice: undefined,
-            }),
-          }, t('roleNew')),
           h('button', { type: 'button', className: 'wb-btn', 'data-primary': true, disabled: state.busy, onClick: () => { void save() } }, t('roleSave')),
           draft.id.trim() === '' ? null : h('button', {
             type: 'button',
@@ -6909,6 +7013,8 @@ window.__ModuleLoader__.load({
       roleDraftPolicy,
       newRoleId,
       newRoleDraft,
+      staleScopeSignature,
+      roleScopeChanged,
       isMcpTool,
       policyTools,
       toolGroups,

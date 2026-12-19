@@ -45,7 +45,10 @@ const LEGACY = {
   // visible jump-back chip label (feat/jump-back-visible): +1 line each, none spare.
   // 7138 (2026-12-19) adds the New bot button, the generated read-only bot id
   // (`newRoleId`/`newRoleDraft`) and the blank-new-draft persistence guard. No headroom.
-  'client.js': 7138,
+  // 7244 (2026-12-19) moves that button under the bot list, shows the id as a
+  // compact line, and adds the global/project scope picker, the disabled toggle,
+  // scope/disabled badges and the 13-argument save with its old-host fallbacks.
+  'client.js': 7244,
 }
 
 const dir = new URL('.', import.meta.url)

@@ -133,6 +133,9 @@ export const WORKBENCH_SPEC = Object.freeze([
       arg('avatar', STRING, 'One emoji or character for compact places; empty uses the name\'s first character.'),
       arg('mcp', STRING, 'JSON array of MCP server names this bot may use; empty means every server.'),
       arg('skills', STRING, 'JSON array of skill names this bot may use; empty means every skill.'),
+      arg('disabled', BOOLEAN, 'true disables this bot: it leaves rosters and assignment and starts no new sessions (already running sessions continue).'),
+      arg('scope', STRING, "'project' stores the bot in the workspace's .baton/bots.json; empty or 'global' keeps it in the local global registry."),
+      arg('workspace', STRING, 'Workspace id or path for a project bot; ignored for a global bot.'),
     ],
     result: {
       type: 'object',
@@ -191,6 +194,9 @@ export const WORKBENCH_SPEC = Object.freeze([
       arg('avatar', STRING, 'One emoji or character for compact places; empty uses the name\'s first character.'),
       arg('mcp', STRING, 'JSON array of MCP server names this bot may use; empty means every server.'),
       arg('skills', STRING, 'JSON array of skill names this bot may use; empty means every skill.'),
+      arg('disabled', BOOLEAN, 'true disables this bot: it leaves rosters and assignment and starts no new sessions (already running sessions continue).'),
+      arg('scope', STRING, "'project' stores the bot in the workspace's .baton/bots.json; empty or 'global' keeps it in the local global registry."),
+      arg('workspace', STRING, 'Workspace id or path for a project bot; ignored for a global bot.'),
     ],
     result: {
       type: 'object',

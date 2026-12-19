@@ -443,8 +443,22 @@ details.wb-loop>summary.wb-section-title{font-size:var(--wb-meta);line-height:va
 .wb-role-avatar-change:hover{background:${SELECTED};color:${ACCENT}}
 .wb-role-hero-fields{display:flex;flex-direction:column;gap:12px;flex:1 1 240px;min-width:0;max-width:360px}
 .wb-role-hero-fields .wb-field{margin-bottom:0}
-.wb-role-hero-fields .wb-field.wb-role-id{max-width:230px}
 .wb-role-hero-fields input[type=text]{font-size:14px;line-height:22px}
+.wb-role-idline{display:flex;align-items:center;gap:8px;min-width:0;margin-top:-6px}
+.wb-role-id-label{font-size:var(--wb-tag);line-height:var(--wb-tag-lh);font-weight:500;letter-spacing:.04em;text-transform:uppercase;color:${MUTED}}
+.wb-role-id-value{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:var(--wb-meta);line-height:var(--wb-meta-lh);color:${MUTED};white-space:nowrap;overflow:hidden;text-overflow:ellipsis;user-select:all}
+.wb-role-attrs{display:flex;align-items:flex-end;flex-wrap:wrap;gap:10px 18px;margin:0 0 14px}
+.wb-role-attrs .wb-field.wb-role-scope{margin:0;min-width:220px;max-width:320px}
+.wb-role-attrs .wb-role-scope-read{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.wb-role-attrs .wb-role-scope-read .wb-hint{margin:0}
+.wb-role-attrs .wb-role-scope .wb-hint,.wb-role-attrs .wb-role-scope-read .wb-hint:last-child{flex:1 0 100%;margin:0;font-size:12px;line-height:18px}
+.wb-role-attrs .wb-role-disabled{display:inline-flex;align-items:center;gap:8px;padding:8px 0;margin:0;min-height:38px;box-sizing:border-box;font-size:var(--wb-ui);line-height:var(--wb-ui-lh);color:${TEXT}}
+.wb-role-attrs .wb-role-disabled input{width:auto;margin:0;padding:0;accent-color:${ACCENT}}
+.wb-role-listfoot{position:sticky;bottom:-14px;z-index:1;margin:10px -6px -14px;padding:10px 6px 14px;border-top:1px solid ${BORDER};background:var(--dsw-alias-bg-base,${SURFACE})}
+.wb-role-listfoot .wb-btn{width:100%;padding:8px 12px;border-radius:9px;font-weight:500;color:${ACCENT};border:1px dashed ${BORDER};background:transparent}
+.wb-role-listfoot .wb-btn:hover{background:${HOVER};border-style:solid}
+.wb-role-pill-off{background:rgba(220,38,38,.12);color:var(--dsw-alias-state-error-primary,#b91c1c)}
+.wb-row[data-disabled=true] .wb-role-name{color:${MUTED}}
 .wb-role .wb-card .wb-role-avatar-hint{margin:0 0 16px;font-size:12px;line-height:18px}
 .wb-role .wb-role-prompt{margin-bottom:0}
 .wb-role .wb-role-prompt textarea{min-height:96px;padding:10px 12px;line-height:22px;resize:vertical}

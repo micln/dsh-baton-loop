@@ -1,13 +1,19 @@
-# 全局机器人（bot）
+# 机器人（bot）
 
 从 `AGENTS.md` 拆出（2026-11-27）。机器人的存储、生效点、工具勾选与预设挂载。
 
-## 全局机器人（bot）
+## 机器人（bot）：全局与项目级
 
-机器人是全局共享的具名定义，不是 DSH 会话；本次集成暂不支持项目级机器人，未来可能考虑支持。机器人含头像 `avatar`、提示词（第一行即一句话能力摘要）、并发容量 `load`、可选 model 和工具策略。历史内部字段、键与函数仍可保留 `role` 命名，不能擅自改掉兼容字段。
+机器人是具名定义，不是 DSH 会话。它含头像 `avatar`、提示词（第一行即一句话能力摘要）、并发容量 `load`、可选 model、工具策略、`disabled` 与归属。历史内部字段、键与函数仍可保留 `role` 命名，不能擅自改掉兼容字段。
 
-- **ID 自动生成、不可编辑**：编辑器底部操作条有「新建机器人」按钮（`.wb-role-new`），生成 `bot-` + 8 位随机 base36 的 id（`newRoleId(roles)`，与当前名单去重），空草稿由 `newRoleDraft(roles, tools)` 产出；`RoleBody` 的 id 输入 `readOnly`（`readOnly: true`、无 `onChange`，聚焦全选方便复制）。没有选中角色时（初始、删除后、点新建）草稿都带生成 id；旧本地草稿 id 为空时，启动时会补一个。`baton_bot_save` / `roleSave` RPC 仍要显式 id（agent/MCP 调用方传自己的 id，面板传草稿里的生成值）；`roleSavePolicy` 仍保留「不能用已存在 id 新建」的保护。
-- **空草稿不落盘**：`persistRoleDraft` 只在 `name` 非空、或 `prompt` 非空、或 `originalPolicy.id` 非空（选中的已有机器人）时写入；只带生成 id 的全新空草稿不写，避免删除后的空草稿/旧 HMR 副本盖掉存档。
+- **两种归属**：`scope: 'global'`（默认）存在本机 `baton` storage domain 的 `rules` 表；`scope: 'project'` 存在 `<workspace>/.baton/bots.json`（`{version:1,bots:[role,…]}`，随项目走；`bot-store.js` 走与 settings/stage-store 相同的锁 + sha256 revision + 备份 + 临时文件原子替换 + 回读）。`refreshProjects()` 在每个 project 上读 `project.bots = readProjectBots(path)`，`roles.js` 的 `listRoles()` 把全局与所有项目机器人合成一个注册表并给每条附加 `scope` / `workspaceId` / `workspaceTitle` / `workspacePath`；`getRole(id)` 先查全局再查各项目（生成 id 全局唯一，保存时拒绝跨 scope / 跨项目重复：`a global bot already uses the id`、`a bot in another project uses the id`、`a project bot already uses the id`）。保存项必须带 `{ scope, workspace }`（workspace 是注册表 id 或路径，用 `settingsWorkspace` 解析）；`POST botSave`/`roleSave` 的最后三个参数是 `disabled: boolean`、`scope: 'global'|'project'`、`workspace: string`（13 参）。RPC 层由 `service.roleSave` 把缺省当 global/enabled；`baton_bot_save` 有可选 `disabled`，不传 scope（工具创建的仍是全局机器人）。`deleteRole(id)` 会找到 id 所在的全局键或项目文件并删除（项目文件写回空列表）。
+- **加载与损坏**：`refreshProjects` 读 `readProjectBots`；坏文件（JSON/字段类型/重复 id/超过 256 KiB）不让整个项目不可用，只是这个项目不出机器人，并把错误写 `runtime.status.lastRoleError`；`saveRole` 遇到坏文件拒绝覆盖（先修文件）。项目 `.baton/bots.json` 里的机器人不存储 `scope`/workspace 字段——它们是按文件位置派生的。
+- **禁用**：`disabled: true` 存在角色记录里。`listRoles()` / `getRole()` 仍然返回它（面板要显示并允许重新启用）；但 `baton_bot_list` 过滤掉、`botRosterText` 名册过滤掉、`settings-api` 的 reviewer/autoAssign 选项过滤掉、`autoAssignTarget` 跳过它并回退到第一个启用机器人、`baton_issue_create`/`baton_issue_assign`/`baton_task_dispatch` 拒绝指派它（`bot is disabled: <id>`）、`queue.pumpQueues` 不为它开始新会话（ready 需求等启用后再起；已在进行的会话继续）。stage 的 bot/reviewer 引用被禁用的机器人时校验报错（首阶段 `startStage` 按 missing 类似处理，自动阻塞并写明「已被禁用」）；autoReviewer / mrReviewer 指向禁用机器人时跳过审查并写相应 reason（`reviewer-disabled`）。`baton_bot_bind` 仍可显式绑定（手动会话不受影响）。
+- **首次安装的研发小队**：`seedRoles()` 预置 6 个全局机器人：`steward` 大总管 🧭（load 3）、`pm` 产品经理 🧩、`architect` 架构师 🏗、`developer` 开发工程师 🛠、`tester` 测试工程师 🧪、`verifier` 审查员 🔍（其余 load 2）。每个 prompt 的第一行是能力摘要、换行后是角色指令。**不要用 `dev` / `reviewer` 之类宿主常见预设名做 seed id**：机器人优先于同名 preset（`getRole` 先命中），测试里 `preset: 'dev'` 的宿主预设会被劫持。`seedRoles` 仍对已存在的 seed 只补 `load`/`avatar` 缺省，不覆盖用户改过的 prompt；缺失的 seed（含本次新增的 pm/architect/developer/tester）在下次启动时补上。
+- **ID 自动生成、不可编辑**：`newRoleId(roles)` 生成 `bot-` + 8 位随机 base36，与当前名单去重，空草稿由 `newRoleDraft(roles, tools)` 产出（带 `scope:'global'`, `workspace:''`, `disabled:false`）。没有选中角色时（初始、删除后、点新建）草稿都带生成 id；旧本地草稿 id 为空时启动时补一个。**「新建机器人」按钮在机器人列表列底部**（`.wb-role-listfoot` 内 `.wb-btn.wb-role-new`，`position:sticky;bottom:-14px`），不在 `RoleBody` 操作条里；列表为空时也渲染。`RoleBody` 的 id 不再是输入框：只读的小字一行 `.wb-role-idline`（`<code>`，`user-select:all`，`title=roleIdHint`）。`roleSavePolicy` 仍保留「不能用已存在 id 新建」的保护。
+- **归属选择与禁用编辑**：`RoleBody` 基本信息卡在头像提示之后有 `.wb-role-attrs` 一行：**新建草稿**（`originalPolicy.id === ''`）显示 `.wb-role-scope-select` 下拉（`''`=系统全局，其余是已注册 workspace 的 `projectKey`/`projectTitle`；选项只取有 `id` 的 `workspaceOptions`，issue-only bucket 不作为项目归属），`onChange` 一次 `change({scope, workspace})`；**已有机器人**不显示下拉，只显示 `.wb-role-scope-read` 里的归属 pill（`roleScopeFixedHint` 说明创建后不可改）。同一行有 `.wb-role-disabled` checkbox（class 故意不用 `wb-check`，否则工具的 `.wb-check` 计数测试会把它算进去）。草稿持久化字段新增 `scope`/`workspace`/`disabled`（`readRoleDraft`/`persistRoleDraft`）；`persistRoleDraft` 的空草稿闸门还放行「选了项目归属或标了禁用」的草稿（不覆盖已有存档）。列表行 `data-disabled`、pill `.wb-role-pill-scope`（全局/`项目 · <title>`）与 `.wb-role-pill-off`（已禁用）；assign 下拉（详情、行内快捷指派、ComposeCard）过滤 `disabled`。
+- **旧宿主降级**：`roleSave` 第一次带 13 参调用；网关报 `arguments-invalid` 且提到 `disabled`/`scope`/`workspace`（`staleScopeSignature`）或提到 `mcp`/`skills`（`staleAccessSignature`）时，先看用户是否真的选了 `roleScopeChanged`（scope project / workspace 非空 / disabled true）——有就 `roleScopeNeedsRestart` 不再退回；否则 10 参或 8 参降级（access 改动仍有 `roleAccessNeedsRestart`）。`wire.js` 与 `client.js` 的 `WORKBENCH_SPEC` 必须同步（`wire-contract.test.js`），新参数是 BOOLEAN/STRING/STRING。
+- **空草稿不落盘**：`persistRoleDraft` 在 `name` 与 `prompt` 都空、`originalPolicy.id` 空、且未选项目/未禁用时跳过写入；只带生成 id 的全新空草稿不写，避免删除后的空草稿/旧 HMR 副本盖掉存档。
 
 机器人页（面板「机器人」tab）的表单控件全部来自宿主实况，不要手输：
 

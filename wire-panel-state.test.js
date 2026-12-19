@@ -185,7 +185,7 @@ test('typing survives the bundle being replaced under the user', () => {
 
   assert.equal(client.core.readRoleDraft(storage), null)
   client.core.persistRoleDraft(storage, { id: 'dev', name: '开发', avatar: '🛠', prompt: '做开发', allow: ['a', 7, 'b'], deny: [], model: 'm', load: 2 })
-  assert.deepEqual(client.core.readRoleDraft(storage), { id: 'dev', name: '开发', avatar: '🛠', prompt: '做开发', allow: ['a', 'b'], deny: [], mcp: null, skills: null, model: 'm', load: 2 })
+  assert.deepEqual(client.core.readRoleDraft(storage), { id: 'dev', name: '开发', avatar: '🛠', prompt: '做开发', allow: ['a', 'b'], deny: [], mcp: null, skills: null, model: 'm', load: 2, scope: 'global', workspace: '', disabled: false })
   client.core.persistRoleDraft(storage, { id: '', name: '', prompt: '', allow: [], deny: [], load: 3 })
   assert.equal(client.core.readRoleDraft(storage).name, '开发', 'a stale empty draft cannot erase another copy')
   client.core.persistRoleDraft(storage, null)

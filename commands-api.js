@@ -46,6 +46,7 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
       const issue = runtime.store.get('issues', issueId)?.issue
       if (issue === undefined) throw new Error(`no such requirement: ${issueId}`)
       if (typeof assignee !== 'string' || assignee.trim() === '') throw new Error('assignee is required')
+      if (getRole(assignee.trim())?.disabled === true) throw new Error(`bot is disabled: ${assignee.trim()}`)
       await resetWakeBudget(issueId)
       await emit({
         source: 'workbench',
@@ -65,6 +66,7 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
       // before anything is written so a typo cannot leave a half-created issue.
       const wanted = typeof assignee === 'string' ? assignee.trim() : ''
       if (wanted !== '' && getRole(wanted) === undefined) throw new Error(`no such agent role: ${wanted}`)
+      if (wanted !== '' && getRole(wanted)?.disabled === true) throw new Error(`bot is disabled: ${wanted}`)
       const parsedCriteria = parseCriteria(criteria)
       const issueId = `issue-${randomUUID()}`
       // The panel sends a workspace id (or, for a legacy bucket, its path). The
@@ -389,6 +391,7 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
       const wanted = typeof preset === 'string' ? preset.trim() : ''
       // A bot wins a name collision with a preset, like `startIssue`.
       const bot = wanted === '' ? undefined : getRole(wanted)
+      if (bot?.disabled === true) throw new Error(`bot is disabled: ${wanted}`)
       let resolvedPreset = wanted === '' ? undefined : wanted
       if (bot !== undefined) {
         resolvedPreset = undefined

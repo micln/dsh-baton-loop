@@ -254,6 +254,9 @@ export function createMrLink({ runtime, trace = () => {}, emit, knob, getRole, b
     if (role === undefined) {
       return diagnose(event, { ok: false, kind: 'mr_review', issueId: match.issueId, reason: 'reviewer-missing', roleId, detail: roleId })
     }
+    if (role.disabled === true) {
+      return diagnose(event, { ok: false, kind: 'mr_review', issueId: match.issueId, reason: 'reviewer-disabled', roleId, detail: roleId })
+    }
     const sha = signal.sha
     const prUrl = signal.url
     const dedupeKey = `mr-review:${match.issueId}:${prUrl}:${sha}`
