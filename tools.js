@@ -240,25 +240,17 @@ export function registerTools(ctx, api) {
       properties: {
         issueId: { type: 'string', description: 'Requirement id.' },
         verdict: { type: 'string', enum: ['accept', 'reject'], description: 'accept moves to accepted; reject reopens the work.' },
-        body: { type: 'string', description: 'Review note recorded as a comment.' },
+        body: { type: 'string', description: 'Review note recorded with the verdict.' },
       },
       required: ['issueId', 'verdict'],
     },
     async (args, exec) => {
       const actor = actorOf(exec)
       const issueId = requireString(args, 'issueId')
-      // Both events this tool emits must name the caller: without `bySessionId`
-      // the bus reads a self-review as a third-party write and wakes this very
-      // session twice (its own note and its own verdict).
       const bySessionId = actor.sessionId ?? undefined
       const by = actor.sessionId ?? api.humanActor
-      // The auto-review session's accept keeps its note on the verdict
-      // (`machineReview.note`): as a comment it would resume the retired follower.
-      const reviewerAccept = args.verdict === 'accept' && bySessionId !== undefined && api.getIssue(issueId)?.reviewRequest?.sessionId === bySessionId
-      if (typeof args.body === 'string' && args.body.trim() !== '' && !reviewerAccept) {
-        await api.addComment({ issueId, body: args.body.trim(), actor: by, bySessionId })
-        await api.pumpNow()
-      }
+      // The note rides on the verdict itself: a separate comment would wake the
+      // follower before an accept (or a second time after a reject).
       const issue = await api.reviewIssue({ issueId, verdict: args.verdict, by, bySessionId, note: args.body })
       return { issueId, state: issue.state, acceptedBy: issue.acceptedBy ?? null }
     },
@@ -349,27 +341,19 @@ export function registerTools(ctx, api) {
       const issueId = requireString(args, 'issueId')
       const issue = api.getIssue(issueId)
       if (issue === undefined) throw new Error(`no such issue: ${issueId}`)
-      const comment = { id: newId('c'), actor: actor.sessionId ?? api.humanActor, body: requireString(args, 'body') }
-      const event = await api.emit({
-        source: 'tool',
-        type: 'issue.commented',
-        dedupeKey: commandKey('issue.commented', issueId),
+      const body = requireString(args, 'body')
+      return api.addComment({
+        issueId,
+        body,
+        actor: actor.sessionId ?? api.humanActor,
         // `phase` rides on the comment so an agent can move itself from dev to
         // test without a second tool and a second wake.
-        partition: `issue:${issueId}`,
-        subject: { kind: 'issue', id: issueId },
-        payload: {
-          issueId,
-          comment,
-          state: args.state,
-          labels: args.labels,
-          assignee: args.assignee,
-          phase: args.phase,
-          bySessionId: actor.sessionId ?? undefined,
-        },
+        phase: args.phase,
+        state: args.state,
+        labels: args.labels,
+        assignee: args.assignee,
+        bySessionId: actor.sessionId ?? undefined,
       })
-      await api.pumpNow()
-      return { issueId, commentId: comment.id, eventId: event.event.id, state: api.getIssue(issueId)?.state }
     },
     { presentCall: args => ({ card: 'generic', title: 'Comment on issue', kind: 'write', rawInput: args.issueId }) },
   ))
@@ -403,6 +387,7 @@ export function registerTools(ctx, api) {
           criteria: issue.criteria ?? [],
           evidence: issue.evidence ?? [],
           submittedBy: issue.submittedBy ?? null,
+          acceptedNote: issue.acceptedNote ?? null,
           progress: readProgress(issue),
           ...stageView(issue),
           tasks: issue.tasks,

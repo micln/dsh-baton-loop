@@ -167,18 +167,16 @@ test('a review written by the owning session does not wake itself', async () => 
   const created = await callTool(tools, 'wb_issue_create', { title: 'T' }, main)
   await callTool(tools, 'wb_issue_comment', { issueId: created.issueId, body: 'working', state: 'in_progress' }, main)
   const before = main.received.length
-  // A rejection with a note emits a comment event and a review event. Both are
-  // written for the caller, so both must carry `bySessionId` or the tool wakes
-  // the session it just ran in.
+  // A rejection with a note emits only the review event; it is written for the
+  // caller, so it must carry `bySessionId` or the tool wakes the session it
+  // just ran in.
   await callTool(tools, 'wb_issue_review', { issueId: created.issueId, verdict: 'reject', body: 'needs work' }, main)
   assert.equal(main.received.length, before, 'a review written by the issue session must not wake itself')
   const rows = api.listEvents({ limit: 100 }).items
   const reviewed = rows.find(row => row.type === 'issue.reviewed')
   assert.equal(reviewed.payload.bySessionId, MAIN)
   assert.equal(reviewed.decision.suppressed, 'self_trigger')
-  const commented = rows.find(row => row.type === 'issue.commented')
-  assert.equal(commented.payload.bySessionId, MAIN)
-  assert.equal(commented.decision.suppressed, 'self_trigger')
+  assert.equal(api.getIssue(created.issueId).comments.length, 1, 'the note does not add a comment event')
   assert.equal(api.getIssue(created.issueId).state, 'in_progress')
 })
 

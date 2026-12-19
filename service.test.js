@@ -22,16 +22,35 @@ test('wakeCounts counts only delivered decisions, keyed by the issue event', () 
       4: { event: { seq: 4, partition: 'task:t1' } },
     },
     decisions: {
-      a: { decision: { seq: 1, mode: 'reuse', suppressed: false } },
-      b: { decision: { seq: 2, mode: 'fresh', suppressed: null } },
-      c: { decision: { seq: 3, mode: 'reuse', suppressed: true } },
-      d: { decision: { seq: 4, mode: 'reuse', suppressed: false } },
-      e: { decision: { seq: 1, mode: 'none', suppressed: false } },
+      a: { decision: { seq: 1, mode: 'reuse' } },
+      b: { decision: { seq: 2, mode: 'fresh', suppressed: undefined } },
+      c: { decision: { seq: 3, mode: 'reuse', suppressed: 'quiet_hours' } },
+      d: { decision: { seq: 4, mode: 'reuse' } },
+      e: { decision: { seq: 1, mode: 'none' } },
     },
   })
   const counts = wakeCounts(api)
   assert.equal(counts.get('iss-a'), 2)
   assert.equal(counts.get('iss-b') ?? 0, 0)
+})
+
+test('wakeCounts skips gates recorded with their real string suppression', () => {
+  const api = apiOf({
+    log: {
+      1: { event: { seq: 1, partition: 'issue:iss-a' } },
+      2: { event: { seq: 2, partition: 'issue:iss-a' } },
+      3: { event: { seq: 3, partition: 'issue:iss-a' } },
+      4: { event: { seq: 4, partition: 'issue:iss-a' } },
+    },
+    decisions: {
+      delivered: { decision: { seq: 1, mode: 'reuse' } },
+      budget: { decision: { seq: 2, mode: 'reuse', suppressed: 'budget' } },
+      depth: { decision: { seq: 3, mode: 'reuse', suppressed: 'depth' } },
+      concurrency: { decision: { seq: 4, mode: 'reuse', suppressed: 'concurrency' } },
+    },
+  })
+  const counts = wakeCounts(api)
+  assert.equal(counts.get('iss-a'), 1, 'a gate-suppressed wake was never delivered')
 })
 
 test('wakeCounts tolerates a store without tables or rows', () => {
@@ -42,8 +61,34 @@ test('wakeCounts tolerates a store without tables or rows', () => {
 test('issue view preserves session origin and tolerates historical rows', () => {
   const issue = { id: 'i', labels: [], comments: [], tasks: [], sessionOrigin: 'user@host#dsh' }
   assert.equal(issueView(issue).sessionOrigin, 'user@host#dsh')
+  assert.equal(issueView(issue).start, null)
+  assert.equal(issueView(issue).acceptedNote, null)
   delete issue.sessionOrigin
   assert.equal(issueView(issue).sessionOrigin, null)
+})
+
+test('issue view keeps the failed-start retry state and the acceptance note', () => {
+  const start = { attempts: 2, error: 'Unknown agent preset: dev', at: 100, nextStartAt: 200, gaveUp: false }
+  const issue = { id: 'i', labels: [], comments: [], tasks: [], start, acceptedNote: 'looks good' }
+  const view = issueView(issue)
+  assert.deepEqual(view.start, start)
+  assert.equal(view.acceptedNote, 'looks good')
+  const listed = issueView({ ...issue, start: undefined, acceptedNote: undefined })
+  assert.equal(listed.start, null)
+  assert.equal(listed.acceptedNote, null)
+})
+
+test('listIssues keeps the start state the panel uses for retry wording', async t => {
+  const start = { attempts: 2, error: 'Unknown agent preset: dev', at: 100, nextStartAt: 200, gaveUp: false }
+  const Service = await loadWorkbenchService({
+    humanActor: 'human',
+    getStore: () => storeOf({}),
+    listIssues: () => [{ id: 'iss-1', labels: [], comments: [], tasks: [], start }],
+  })
+  if (!Service) return t.skip('optional Typert peer is absent')
+  const service = Object.create(Service.prototype)
+  const result = service.listIssues(10)
+  assert.deepEqual(result.items[0].start, start)
 })
 
 test('bot RPC wrappers preserve the existing role registry and bindings', async t => {

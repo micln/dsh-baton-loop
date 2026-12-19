@@ -20,7 +20,7 @@ export function newId(prefix) {
  * @param options - issue, body, author, and the optional state/label edit.
  * @returns bus event input.
  */
-export function commentEvent({ issueId, body, actor, bySessionId, state, labels, assignee, commentId }) {
+export function commentEvent({ issueId, body, actor, bySessionId, state, labels, assignee, phase, commentId }) {
   return {
     source: 'comment',
     type: 'issue.commented',
@@ -32,6 +32,7 @@ export function commentEvent({ issueId, body, actor, bySessionId, state, labels,
       state,
       labels,
       assignee,
+      phase,
       bySessionId,
     },
   }

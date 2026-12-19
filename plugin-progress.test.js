@@ -128,14 +128,16 @@ test('a rejection keeps its note and the resumed follower hears the last progres
   assert.ok(intent, 'the section is frozen with the wake record for a byte-identical replay')
 })
 
-test('the panel review path records the note it also posts as a comment', async () => {
+test('a review note rides on the verdict instead of posting a waking comment', async () => {
   const { api, tools, issue, lead } = await started()
   await callTool(tools, 'wb_issue_submit', { issueId: issue.id, summary: 'done' }, lead)
   const reviewer = fakeAgent('session-reviewer')
   await callTool(tools, 'wb_issue_review', { issueId: issue.id, verdict: 'reject', body: 'needs docs' }, reviewer)
   const after = api.getIssue(issue.id)
   assert.equal(after.progress.rejection.note, 'needs docs')
-  assert.equal(after.comments.at(-1).body, 'needs docs', 'the comment stream still has the full note')
+  assert.equal(after.comments.length, 0, 'the note is not duplicated into a second event')
+  assert.equal(api.runtime.bus.since(0, 1000).filter(event => event.type === 'issue.commented').length, 0)
+  assert.equal(after.acceptedNote, null)
 })
 
 test('unblocking wakes with the last progress only when there is a record', async () => {

@@ -28,7 +28,6 @@ window.__ModuleLoader__.load({
     const PANEL_ID = 'workbench'
     /** Where the row sits among the sidebar's global pages. */
     const PANEL_ORDER = 20
-
     // ---- wire mirror (keep in sync with wire.js) ----
 
     const RECORD = Object.freeze({ type: 'object', additionalProperties: true })
@@ -4937,6 +4936,7 @@ window.__ModuleLoader__.load({
                         : null,
                       h(StageSection, { t, issue }),
                       h(ProgressSection, { key: `p:${issue.id}`, t, issue, shell }),
+                      typeof issue.acceptedNote !== 'string' || issue.acceptedNote === '' ? null : h('div', { className: 'wb-callout' }, h(Glyph, { name: 'check', size: 14 }), h('span', null, h('b', null, t('acceptNote')), ' ', issue.acceptedNote)),
                       h(LinksSection, { t, issue }),
                       blockedCallout,
                       decisionCallout,
