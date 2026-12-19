@@ -6,6 +6,7 @@
 
 
 - `issue.criteria` = `[{id,text,command?}]`，`issue.evidence` = 提交时的证据；解析与门禁在 `issue.js` 的 `parseCriteria` / `parseEvidence` / `acceptanceGaps`。
+- **只有需求的 lead 会话能提交。** `baton_issue_submit` 在 emit 前比较调用会话与 `issue.leadSessionId`，不同就抛错（不写事件、不改状态；无 lead 会话的需求也不能提交）。`baton_task_dispatch` 派出的子会话完成后用 `baton_task_complete` 回报，不要替 lead 提交——`issue.submitted` 会把需求置为 `awaiting_acceptance` 并退役 lead 会话，子会话提前提交会让「待人验收」与仍在复核/合并的 lead 会话同时出现。
 - `baton_issue_submit` 在 emit **之前**校验：带 command 的断言必须有 `exitCode === 0` 的证据，人工断言必须有 `verdict`；不通过就抛错、不写事件。`reviewIssue(accept)` 用同一份 `acceptanceGaps` 复核；开启 `requireCiPass` 时两处再加 `ciGaps`（最新 CI 须为成功，见 [`CI-LINK.md`](CI-LINK.md)）；`override` 只走面板 RPC，**不要**给 agent 工具加。
 - 自验收拦截在 `commands-api.reviewIssue`：`bySessionId` 等于 `issue.leadSessionId` 或 `issue.submittedBy` 时拒绝 accept。`acceptedIndependently` / `acceptanceOverride` 由 `issue.reviewed` 折叠。验收的 `note` 随 `issue.reviewed` 走：accept 存 `acceptedNote`（`issueView`、`baton_issue_get` 可读），reject 存 `progress.rejection.note`；**不再**先写一条 `issue.commented`，所以带批注的 accept 不会唤醒/复活跟进会话，reject 只唤醒一次。
 - `issue.updated` 带 `criteria` 会清空 `evidence`；`awaiting_acceptance` 阶段禁止改断言。

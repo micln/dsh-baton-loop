@@ -198,7 +198,8 @@ export function buildTools(api) {
   register(tool(
     'baton_issue_submit',
     'Submit the requirement you own for human acceptance. Use it when the work (including any test '
-      + 'round) is done; the requirement moves to awaiting acceptance. When the requirement carries '
+      + 'round) is done; the requirement moves to awaiting acceptance. Only the lead session attached to '
+      + 'the requirement may submit; a delegated session reports its result to the lead via baton_task_complete instead. When the requirement carries '
       + 'acceptance criteria, pass one evidence entry per criterion: a command criterion needs the '
       + 'command and exitCode 0, a manual one needs verdict "pass" or "fail". Missing evidence is rejected.',
     {
@@ -235,8 +236,16 @@ export function buildTools(api) {
       // event, move the requirement to awaiting acceptance, or leave evidence
       // behind. The reviewer would otherwise see a gate that was never checked.
       const issue = api.getIssue(issueId)
+      if (issue === undefined) throw new Error(`no such issue: ${issueId}`)
+      // A delegated session reporting success must not flip the requirement to
+      // awaiting acceptance while the lead session is still verifying/merging.
+      if (actor.bySessionId !== issue.leadSessionId) {
+        throw new Error(issue.leadSessionId
+          ? `cannot submit: only the requirement's lead session can submit (lead: ${issue.leadSessionId}); report your result with baton_task_complete instead`
+          : 'cannot submit: this requirement has no lead session')
+      }
       const evidence = parseEvidence(args.evidence)
-      const gaps = [...acceptanceGaps(issue?.criteria ?? [], evidence), ...stageSubmitGaps(api, issue, args.evidence), ...(api.ciGapsFor?.(issueId) ?? [])] // + last stage criteria, CI gate (requireCiPass)
+      const gaps = [...acceptanceGaps(issue.criteria ?? [], evidence), ...stageSubmitGaps(api, issue, args.evidence), ...(api.ciGapsFor?.(issueId) ?? [])] // + last stage criteria, CI gate (requireCiPass)
       if (gaps.length > 0) throw new Error(`cannot submit: ${gaps.join('; ')}`)
       const event = await api.emit({
         source: 'tool',

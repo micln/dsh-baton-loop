@@ -166,9 +166,9 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
       // Waiting at a stage gate, not for final acceptance: accept advances the stage.
       if (stageGate?.gated(issue)) return stageGate.decide({ issue, verdict, by, bySessionId, note })
       // A session cannot sign off its own work. Both identities matter: the
-      // session the requirement ran in, and the session that submitted it (a
-      // follower may submit from another session). Both checks run before the
-      // emit so a refused verdict leaves no event and no state change behind.
+      // session the requirement ran in, and the session that submitted it
+      // (older snapshots may record a different submitter). Both checks run
+      // before the emit so a refused verdict leaves no event and no state change behind.
       const selfReview = typeof bySessionId === 'string' && bySessionId !== ''
         && (bySessionId === issue.leadSessionId || bySessionId === issue.submittedBy)
       if (verdict === 'accept' && selfReview) {

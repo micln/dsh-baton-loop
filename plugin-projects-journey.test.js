@@ -141,8 +141,10 @@ test('the journey: submission waits for a human, rejection reopens the work', as
 
   const created = await callTool(tools, 'baton_issue_create', { title: 'needs review' }, author)
   await api.assignIssue({ issueId: created.issueId, assignee: 'bob', by: 'human' })
+  const lead = agents.get(api.getIssue(created.issueId).leadSessionId)
+  assert.ok(lead, 'the assigned bot has its own lead session')
 
-  const submitted = await callTool(tools, 'baton_issue_submit', { issueId: created.issueId, summary: 'done, please check' }, author)
+  const submitted = await callTool(tools, 'baton_issue_submit', { issueId: created.issueId, summary: 'done, please check' }, lead)
   assert.equal(submitted.state, 'awaiting_acceptance')
   assert.equal(api.getIssue(created.issueId).phase, null)
 

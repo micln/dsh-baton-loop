@@ -43,6 +43,22 @@ test('a submission without the required evidence is refused before anything is w
   assert.equal(after.evidence.length, 0, 'a refused submit must not store evidence')
 })
 
+test('a delegated session cannot submit: only the requirement lead session may', async () => {
+  const { api, tools, issue } = await started()
+  const worker = fakeAgent('session-delegate')
+  await assert.rejects(
+    callTool(tools, 'baton_issue_submit', { issueId: issue.id, summary: 'done from a delegated session' }, worker),
+    /only the requirement's lead session can submit/,
+  )
+  const after = api.getIssue(issue.id)
+  assert.equal(after.state, 'in_progress')
+  assert.equal(after.submittedBy, null)
+  const submitted = api.runtime.store.entries('log')
+    .map(([, row]) => row.event)
+    .filter(event => event?.type === 'issue.submitted' && event.payload?.issueId === issue.id)
+  assert.equal(submitted.length, 0, 'no issue.submitted event was appended')
+})
+
 test('a command criterion with a non-zero exit code blocks the submission', async () => {
   const { api, tools, issue, ownerSession } = await started()
   const agent = fakeAgent(ownerSession)
