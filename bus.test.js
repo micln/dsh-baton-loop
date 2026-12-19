@@ -165,6 +165,67 @@ test('a genuine dead letter survives ack and keeps its attempt count', () => {
   assert.equal(bus.deadLetters()[0].attempts, MAX_ATTEMPTS)
 })
 
+test('an out-of-order ack never advances the cursor past a gap', () => {
+  const bus = newBus()
+  const first = bus.append({ ...base, dedupeKey: 'a1' }).event
+  const second = bus.append({ ...base, dedupeKey: 'a2' }).event
+  const third = bus.append({ ...base, dedupeKey: 'a3' }).event
+  bus.ack('dispatch', third.seq)
+  bus.ack('dispatch', second.seq)
+  assert.equal(bus.cursorOf('dispatch'), 0, 'the unacked first event still blocks the cursor')
+  assert.deepEqual(bus.since(bus.cursorOf('dispatch')).map(event => event.seq), [first.seq, second.seq, third.seq])
+  assert.equal(bus.isCompleted('dispatch', second.seq), true)
+  assert.equal(bus.isCompleted('dispatch', first.seq), false)
+  assert.equal(bus.isCompleted('projection', second.seq), false, 'completion is per subscription')
+  bus.ack('dispatch', first.seq)
+  assert.equal(bus.cursorOf('dispatch'), third.seq, 'filling the gap advances through the contiguous run')
+  assert.deepEqual(bus.since(bus.cursorOf('dispatch')), [])
+})
+
+test('a late ack of an already-advanced pair never rewinds the cursor', () => {
+  const bus = newBus()
+  const first = bus.append({ ...base, dedupeKey: 'r1' }).event
+  const second = bus.append({ ...base, dedupeKey: 'r2' }).event
+  bus.ack('dispatch', first.seq)
+  bus.ack('dispatch', second.seq)
+  assert.equal(bus.cursorOf('dispatch'), second.seq)
+  bus.ack('dispatch', first.seq)
+  assert.equal(bus.cursorOf('dispatch'), second.seq)
+})
+
+test('a dead letter beyond a gap still waits for the earlier event', () => {
+  const bus = newBus()
+  const first = bus.append({ ...base, dedupeKey: 'd1' }).event
+  const second = bus.append({ ...base, dedupeKey: 'd2' }).event
+  bus.fail('dispatch', second.seq, 'boom')
+  bus.fail('dispatch', second.seq, 'boom')
+  assert.deepEqual(bus.fail('dispatch', second.seq, 'boom'), { attempts: MAX_ATTEMPTS, dead: true })
+  assert.equal(bus.cursorOf('dispatch'), 0, 'fail() does not skip the unacked earlier event')
+  assert.equal(bus.isCompleted('dispatch', second.seq), true)
+  assert.equal(bus.deadLetters().length, 1)
+  bus.ack('dispatch', first.seq)
+  assert.equal(bus.cursorOf('dispatch'), second.seq, 'the gap fill carries the cursor over the dead pair')
+  assert.equal(bus.deadLetters().length, 1, 'the dead letter survives the delayed cursor advance')
+})
+
+test('claim and non-dead fail keep their lease semantics with ordered acks', () => {
+  let now = 1_000
+  const bus = new Bus(memoryStore(), { maxDepth: 3, now: () => now, owner: 'me' })
+  const first = bus.append({ ...base, dedupeKey: 'c1' }).event
+  const second = bus.append({ ...base, dedupeKey: 'c2' }).event
+  assert.equal(bus.claim('dispatch', first.seq, 50), true)
+  assert.equal(bus.claim('dispatch', second.seq, 50), true)
+  bus.ack('dispatch', second.seq)
+  assert.equal(bus.store.get('claims', `dispatch-${second.seq}`), undefined, 'ack drops only its own claim')
+  assert.notEqual(bus.store.get('claims', `dispatch-${first.seq}`), undefined)
+  assert.deepEqual(bus.fail('dispatch', first.seq, 'boom'), { attempts: 1, dead: false })
+  assert.equal(bus.store.get('claims', `dispatch-${first.seq}`), undefined)
+  assert.equal(bus.cursorOf('dispatch'), 0)
+  assert.equal(bus.isCompleted('dispatch', second.seq), true)
+  const other = new Bus(bus.store, { maxDepth: 3, now: () => now, owner: 'other' })
+  assert.equal(other.claim('dispatch', first.seq, 50), true, 'an expired or released pair can be reclaimed')
+})
+
 test('wake message ids are deterministic per (event, target)', () => {
   assert.equal(deriveWakeMessageId(5, 'reuse:s1'), deriveWakeMessageId(5, 'reuse:s1'))
   assert.notEqual(deriveWakeMessageId(5, 'reuse:s1'), deriveWakeMessageId(5, 'reuse:s2'))

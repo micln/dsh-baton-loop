@@ -95,7 +95,7 @@ async function wake(event, decision, issueId, issueLeadTarget = false) {
   }
   if (prior?.delivered === true || (prior !== undefined && prior.phase === undefined)) {
     runtime.status.lastSkip = `${message.id} already delivered`
-    return
+    return { delivered: false }
   }
   const sessionId = decision.mode === 'fresh'
     ? (prior?.sessionId ?? plannedSessionId)
@@ -158,7 +158,7 @@ async function wake(event, decision, issueId, issueLeadTarget = false) {
     if (promptRole !== null) markPrompted(agent.id, promptRole)
     runtime.store.put('meta', doneKey, { value: { ...prior, delivered: true } })
     if (!await runtime.store.flush()) throw new Error('cannot persist reconciled wake')
-    return
+    return { delivered: true }
   }
   runtime.store.put('meta', doneKey, { value: { phase: 'intent', sessionId, eventId: event.id, rolePrompt: promptRole !== null, role: promptRole, ...(progressNote === '' ? {} : { progressNote }) } })
   if (!await runtime.store.flush()) throw new Error('cannot persist wake intent; no session was started')
@@ -182,12 +182,18 @@ async function wake(event, decision, issueId, issueLeadTarget = false) {
   // this same pump to finish — waiting deadlocked both until a restart. A
   // short bounded window is enough for the wake message to be spliced.
   const idle = agent.whenIdle()
-  await Promise.race([idle.catch(() => undefined), delay(config.wakeFlushTimeoutMs)])
-  if (!await ctx.sessions.flush(agent.session)) throw new Error(`cannot persist session wake ${message.id}`)
-  if (promptRole !== null) markPrompted(agent.id, promptRole)
-  runtime.store.put('meta', doneKey, { value: { at: Date.now(), sessionId: agent.id, eventId: event.id, delivered: true, rolePrompt: promptRole !== null, ...(progressNote === '' ? {} : { progressNote }) } })
-  if (!await runtime.store.flush()) throw new Error('cannot persist wake delivery')
-  runtime.status.lastWake = { eventId: event.id, sessionId: agent.id, mode: decision.mode }
+  // The followup is already in the session's inbox. The bounded settle wait and
+  // the delivery flush run as a separate phase so several wakes can overlap
+  // without changing the order in which their followups were queued.
+  const settle = async () => {
+    await Promise.race([idle.catch(() => undefined), delay(config.wakeFlushTimeoutMs)])
+    if (!await ctx.sessions.flush(agent.session)) throw new Error(`cannot persist session wake ${message.id}`)
+    if (promptRole !== null) markPrompted(agent.id, promptRole)
+    runtime.store.put('meta', doneKey, { value: { at: Date.now(), sessionId: agent.id, eventId: event.id, delivered: true, rolePrompt: promptRole !== null, ...(progressNote === '' ? {} : { progressNote }) } })
+    if (!await runtime.store.flush()) throw new Error('cannot persist wake delivery')
+    runtime.status.lastWake = { eventId: event.id, sessionId: agent.id, mode: decision.mode }
+  }
+  return { delivered: true, settle }
 }
 
   return { wake }

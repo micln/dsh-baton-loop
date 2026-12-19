@@ -20,7 +20,7 @@ import { acquireDomainOwner } from './domain-owner.js'
 import { createStrictStorageDomain } from './strict-storage.js'
 import { Bus, eventIdOf, normalizeEvent, fallbackDedupeKey } from './bus.js'
 import { openStore, Mutex } from './store.js'
-import { decide, gate, parseQuietHours, decisionKey } from './policy.js'
+import { parseQuietHours } from './policy.js'
 import { foldIssue, foldTask, commentTail, canTransition, ISSUE_STATES, ISSUE_TRANSITIONS } from './issue.js'
 import { createWorkspaceSync } from './workspace-sync.js'
 import { createRoles } from './roles.js'
@@ -31,9 +31,9 @@ import { createWake } from './wake.js'
 import { wakeMessageText, buildWakeMessage } from './wake-message.js'
 import { createIngressHttp } from './ingress-http.js'
 import { createNotify } from './notify.js'
-import { createAutoReview, reviewStillWanted, sessionModelKey } from './auto-review.js'
+import { createAutoReview, sessionModelKey } from './auto-review.js'
 import { createCiLink } from './ci-link.js'
-import { createMrLink, mrReviewStillWanted } from './mr-link.js'
+import { createMrLink } from './mr-link.js'
 import { createMrWatch } from './mr-watch.js'
 import { createEmitSerial } from './emit-event.js'
 import { createQueue } from './queue.js'
@@ -45,6 +45,7 @@ import { restartHost } from './restart.js'
 import { createRetirement } from './session-retire.js'
 import { createWorktrees } from './worktree.js'
 import { createStages } from './stages.js'
+import { createDispatchLoop } from './dispatch-loop.js'
 import { appendFileSync } from 'node:fs'
 import { loadWorkbenchService } from './service.js'
 import { registerTools } from './tools.js'
@@ -61,11 +62,6 @@ export const name = 'workbench'
  */
 export const inject = ['agents', 'sessions', 'tools', 'storageDomain']
 
-/** How many drain passes one pump may run before it yields to the next tick. */
-const PUMP_PASSES = 6
-
-
-
 const SUBSCRIPTION_PROJECTION = 'projection'
 const SUBSCRIPTION_DISPATCH = 'dispatch'
 
@@ -79,7 +75,6 @@ export function apply(ctx, rawConfig, testBackend) {
   trace('apply:enter')
   const config = normalizeConfig(rawConfig)
   const quietRanges = parseQuietHours(config.quietHours)
-  const mutex = new Mutex()
   const emitMutex = new Mutex()
 
   /** Mutable runtime state; all of it is reconstructible from the store. */
@@ -112,6 +107,11 @@ export function apply(ctx, rawConfig, testBackend) {
     // is a `link:`, so that is not what "development mode" can mean.
     restarting: false,
   }
+
+  /** Set once the dispatch loop is assembled below. */
+  let pumpLoop
+  /** Stable entry point for modules assembled before the loop exists. */
+  function schedulePump() { pumpLoop?.schedulePump() }
 
   const retirement = createRetirement({
     trace,
@@ -161,122 +161,6 @@ export function apply(ctx, rawConfig, testBackend) {
     return emitMutex.run(() => emitSerial(input, expectedIssue, expectedAutoAssignment))
   }
 
-  /** Coalesce pump requests: one microtask per burst. */
-  function schedulePump() {
-    if (runtime.disposed || runtime.pumpPromise !== undefined || runtime.timer !== undefined) return
-    runtime.pumpPromise = Promise.resolve()
-      .then(() => pump())
-      .catch(error => { runtime.status.lastPumpError = String(error?.message ?? error) })
-      .finally(() => { runtime.pumpPromise = undefined })
-  }
-
-  /**
-   * One pump: each subscription catches up from its cursor, serially.
-   *
-   * It drains in passes rather than once, because the tail of a pass *creates*
-   * events (starting a queued requirement emits `issue.started`). `emit` cannot
-   * schedule another pump while this one is running, so a single pass used to
-   * leave those events unprojected and unwoken until some unrelated event
-   * happened to arrive — the requirement sat in "进行中" with nobody on it.
-   */
-  async function pump() {
-    if (runtime.disposed || runtime.store === undefined) return
-    refreshProjects()
-    // Shared by every pass: a requirement whose start failed must cost one
-    // create/rollback per pump, not one per pass (`startCooldownMs: 0` retries
-    // on the next pump instead of spinning inside this one).
-    const attempted = new Set()
-    for (let pass = 0; pass < PUMP_PASSES && !runtime.disposed; pass += 1) {
-      const blocked = await mutex.run(async () => {
-        for (const subscriptionId of [SUBSCRIPTION_PROJECTION, SUBSCRIPTION_DISPATCH]) {
-          let progressed = true
-          while (progressed && !runtime.disposed) {
-            progressed = false
-            const cursor = runtime.bus.cursorOf(subscriptionId)
-            const batch = runtime.bus.since(cursor, 50)
-            for (const event of batch) {
-              if (runtime.disposed) break
-              const handled = await handleOne(subscriptionId, event)
-              if (handled === 'retry') {
-                if (!await runtime.store.flush()) throw new Error(`workbench storage flush failed: ${runtime.store.lastWriteError}`)
-                scheduleRetry()
-                return true
-              }
-              progressed = true
-            }
-          }
-          // Persist before the next subscription reads these projections: a wake
-          // decision must never see an issue state that a crash would lose.
-          const ok = await runtime.store.flush()
-          trace(`pump:flush ${subscriptionId} ok=${ok} err=${runtime.store.lastWriteError?.message ?? 'none'}`)
-          if (!ok) throw new Error(`workbench storage flush failed: ${runtime.store.lastWriteError}`)
-        }
-      })
-      if (blocked) return
-      // Promotions happen after the batch, never inside it: starting a requirement
-      // emits new events, and the next pass consumes them in order.
-      if (!runtime.disposed && runtime.suppressPromotions === 0) {
-        await pumpAssignments()
-        if (!runtime.disposed) await pumpQueues(attempted)
-        if (!runtime.disposed) { await reconcileStalledIssues(); await stages.sweep() }
-        if (!runtime.disposed) await reconcileStalledTasks()
-      }
-      if (runtime.disposed || !hasUnprocessedEvents()) return
-    }
-  }
-
-  /** Whether either subscription still has events waiting. */
-  function hasUnprocessedEvents() {
-    if (runtime.bus === undefined) return false
-    return [SUBSCRIPTION_PROJECTION, SUBSCRIPTION_DISPATCH]
-      .some(subscriptionId => {
-        const cursor = runtime.bus.cursorOf(subscriptionId)
-        return typeof runtime.bus.hasAfter === 'function'
-          ? runtime.bus.hasAfter(cursor)
-          : runtime.bus.since(cursor, 1).length > 0
-      })
-  }
-
-  /** A gate that must wait rather than drop; retry on a timer. */
-  function scheduleRetry() {
-    if (runtime.disposed || runtime.timer !== undefined) return
-    runtime.timer = setTimeout(() => {
-      runtime.timer = undefined
-      schedulePump()
-    }, config.retryDelayMs)
-    runtime.timer.unref?.()
-  }
-
-  /**
-   * Handle one (subscription, event) pair.
-   * @returns 'done' when the cursor may advance, 'retry' when it must wait.
-   */
-  async function handleOne(subscriptionId, event) {
-    runtime.domainOwner.verify()
-    if (!runtime.bus.claim(subscriptionId, event.seq)) return 'retry'
-    try {
-      if (event.seq <= (runtime.cutoffSeq ?? 0)) { runtime.bus.ack(subscriptionId, event.seq); return 'done' }
-      if (subscriptionId === SUBSCRIPTION_PROJECTION) { /* project files are authoritative */ }
-      else {
-        const outcome = await dispatch(event)
-        if (outcome === 'retry') {
-          runtime.store.del('claims', `${subscriptionId}-${event.seq}`)
-          return 'retry'
-        }
-      }
-      runtime.bus.ack(subscriptionId, event.seq)
-      // Dispatch only: projection sees the same event, and the retirement is a
-      // session action, not a state projection.
-      if (subscriptionId === SUBSCRIPTION_DISPATCH) { retirement.settle(event); worktrees.settle(event) }
-      return 'done'
-    } catch (error) {
-      trace(`handleOne:error ${subscriptionId}#${event.seq}: ${error?.message ?? error}`)
-      const failure = runtime.bus.fail(subscriptionId, event.seq, error?.message ?? error)
-      runtime.status.lastError = `${subscriptionId}#${event.seq}: ${error?.message ?? error}`
-      return failure.dead ? 'done' : 'retry'
-    }
-  }
-
   const {
     describeWorkspaceById, describeWorkspace, listRegistryWorkspaces, resolveWorkspace, settingsWorkspace,
     projectDirectoryExists, refreshProjects, prepareProjectWrite, projectAvailable, knownWorkspacePaths,
@@ -314,103 +198,6 @@ export function apply(ctx, rawConfig, testBackend) {
       const next = foldTask(current, event)
       if (next !== undefined && next !== current) runtime.store.put('tasks', taskId, { task: next })
     }
-  }
-
-  /** Decide and, when allowed, wake. Returns 'retry' when a gate is saturated. */
-  async function dispatch(event) {
-    trace(`dispatch:enter ${event.id} ${event.type}`)
-    if (event.suppressed !== undefined) return 'done'
-    const task = event.payload?.taskId ? runtime.store.get('tasks', event.payload.taskId)?.task : undefined
-    const issueId = event.subject?.kind === 'issue' ? event.subject.id : event.payload?.issueId ?? task?.issueId
-    const issue = issueId === undefined ? undefined : runtime.store.get('issues', issueId)?.issue
-    if (issueId !== undefined) {
-      if (!issue) {
-        const owner = runtime.store.get('meta', `eventProject:${event.id}`)?.value
-        const project = owner && [...runtime.projects.values()].find(item => owner.workspaceId != null ? item.workspace.id === owner.workspaceId : item.workspace.path === owner.path)
-        // A missing record is a deletion only after its owning project scanned successfully.
-        if (!project || project.error) return 'retry'
-        return 'done'
-      }
-      if (!projectAvailable(issue)) { runtime.status.lastProjectError = `project unavailable for pending event ${event.id}`; return 'retry' }
-    } else if (task && !task.localOnly && !projectAvailable(task)) {
-      return 'retry'
-    }
-    // A queued event describes an earlier snapshot, not authority to start work.
-    // In particular, an explicit wake must not bypass a later close or reassignment.
-    if (issue?.state === 'closed') return 'done'
-    if (event.type === 'issue.started' && (issue?.state !== 'in_progress' || issue.leadSessionId !== event.payload?.sessionId || !isLocalOrigin(issue.sessionOrigin))) return 'done'
-    if (event.type === 'task.dispatched' && (!task || task.state !== 'queued' || task.issueId !== event.payload?.issueId || task.mode !== event.payload?.mode || task.sessionId !== event.payload?.sessionId || task.prompt !== event.payload?.prompt)) return 'done'
-    if (event.type === 'issue.recovery' && (issue?.state !== 'in_progress' || issue.leadSessionId !== event.payload?.sessionId)) return 'done'
-    if ((event.type === 'issue.review_requested' && !reviewStillWanted(issue, event)) || stages.stale(event, issue)) return 'done'
-    if (event.type === 'issue.mr_review_requested' && !mrReviewStillWanted(issue, event)) return 'done'
-    const decision = decide(event, {
-      rules: loadRules(),
-      tasks: id => (id === undefined ? undefined : runtime.store.get('tasks', id)?.task),
-      issues: id => (id === undefined ? undefined : runtime.store.get('issues', id)?.issue),
-    })
-    const verdict = gate(decision, {
-      depth: event.depth,
-      // Depth and budget can be tuned per project: one noisy repository should
-      // not have to change the budget of every other one.
-      maxDepth: knob(issue, 'maxDepth'),
-      quietRanges,
-      now: Date.now(),
-      issueWakeCount: issueId === undefined ? 0 : (runtime.store.get('meta', `budget:${issueId}`)?.value ?? 0),
-      perIssueWakeBudget: knob(issue, 'perIssueWakeBudget'),
-      activeWakes: runtime.activeWakes,
-      maxConcurrentWakes: config.maxConcurrentWakes,
-    })
-
-    const record = {
-      eventId: event.id,
-      seq: event.seq,
-      type: event.type,
-      level: decision.level,
-      mode: decision.mode,
-      sessionId: decision.sessionId,
-      preset: decision.preset,
-      reason: verdict.suppressed === undefined ? decision.reason : `${decision.reason} (suppressed: ${verdict.suppressed})`,
-      suppressed: verdict.suppressed,
-      decidedAt: Date.now(),
-    }
-    trace(`dispatch:decide ${event.id} level=${decision.level} mode=${decision.mode} suppressed=${verdict.suppressed}`)
-    runtime.store.put('decisions', decisionKey(event.seq, SUBSCRIPTION_DISPATCH), { decision: record })
-
-    notify.onEvent(event, issue); await autoReview.onEvent(event, issue); await ciLink.onEvent(event); await mrLink.onEvent(event) // before the gates: they hold wakes, not notices
-
-    if (verdict.suppressed === 'concurrency') return 'retry'
-    if (verdict.suppressed !== undefined) return 'done'
-
-    if (event.type === 'issue.recovery' || event.type === 'task.recovery') {
-      const key = event.type === 'issue.recovery' ? `relive:${issueId}` : `relive-task:${event.payload.taskId}`
-      const mark = runtime.store.get('meta', key)?.value ?? { attempts: 0 }
-      if (mark.eventId !== event.id) {
-        runtime.store.put('meta', key, { value: { ...mark, attempts: mark.attempts + 1, at: Date.now(), eventId: event.id } })
-        if (!await runtime.store.flush()) throw new Error('cannot persist recovery attempt')
-      }
-    }
-    runtime.activeWakes += 1
-    try {
-      const issueLeadTarget = event.subject?.kind === 'issue' && decision.mode === 'reuse' &&
-        (decision.level === 'L2' || decision.level === 'L-target') && decision.sessionId === issue?.leadSessionId
-      await wake(event, decision, issueId, issueLeadTarget)
-      // The budget throttles autonomous wakes (agent loops, recovery sweeps).
-      // A human acting on the requirement must never be silenced by it: panel
-      // comments, verdicts and assignments are not counted. Comments carry the
-      // actor inside `payload.comment` instead of `payload.by`.
-      const externalWake = typeof event.payload?.bySessionId === 'string' && event.payload.bySessionId.startsWith('external:')
-      const humanWake = !externalWake && (event.payload?.by === 'human'
-        || event.payload?.bySessionId === 'human'
-        || event.payload?.comment?.actor === 'human')
-      if (issueId !== undefined && !humanWake) {
-        const key = `budget:${issueId}`
-        const current = runtime.store.get('meta', key)?.value ?? 0
-        runtime.store.put('meta', key, { value: current + 1 })
-      }
-    } finally {
-      runtime.activeWakes -= 1
-    }
-    return 'done'
   }
 
   const { listRoles, getRole, saveRole, seedRoles, deleteRole, roleOf, bindRole, applyRolePolicy } = createRoles({
@@ -476,6 +263,12 @@ export function apply(ctx, rawConfig, testBackend) {
     ignoreAuthors: Array.isArray(config.ingress?.github?.ignoreAuthors) ? config.ingress.github.ignoreAuthors : [],
   }) // external.received → issue.commented / issue.mr_review_requested
   const mrWatch = runtime.mrWatch = createMrWatch({ runtime, config, trace, emit, knob, exec: testBackend?.cliExec })
+
+  pumpLoop = createDispatchLoop({
+    runtime, config, trace, quietRanges, loadRules, knob, projectAvailable, isLocalOrigin, refreshProjects,
+    stages, retirement, worktrees, wake, notify, autoReview, ciLink, mrLink,
+    pumpAssignments, pumpQueues, reconcileStalledIssues, reconcileStalledTasks,
+  })
 
   const queries = createQueries({ ctx, runtime, refreshProjects, listRegistryWorkspaces, describeWorkspace, roleOf, startStatus, stagesForWorkspace: stages.stagesForWorkspace })
   const settingsApi = createSettingsApi({
@@ -552,23 +345,7 @@ export function apply(ctx, rawConfig, testBackend) {
      * `promote: false` forbids this drain from claiming/starting/reviving work:
      * a comment must stay a comment, never a hidden `issue.started`.
      */
-    async pumpNow(options = {}) {
-      const quiet = options.promote === false
-      if (quiet) runtime.suppressPromotions += 1
-      try {
-        for (let guard = 0; guard < 20; guard += 1) {
-          schedulePump()
-          const inFlight = runtime.pumpPromise
-          if (inFlight === undefined) break
-          await inFlight
-        }
-        if (!quiet && !runtime.disposed && runtime.timer === undefined && !hasUnprocessedEvents()) await pumpQueues()
-        const flushed = await runtime.store.flush()
-        trace(`flush ok=${flushed} err=${runtime.store.lastWriteError?.message ?? 'none'}`)
-      } finally {
-        if (quiet) runtime.suppressPromotions -= 1
-      }
-    },
+    pumpNow: options => pumpLoop.pumpNow(options),
     config,
     getStore: () => runtime.store,
     getIssue(id) {
@@ -634,6 +411,8 @@ export function apply(ctx, rawConfig, testBackend) {
       closing = (async () => {
         try { await runtime.mrWatch?.whenIdle?.() } catch (error) { trace(`mr-watch:whenIdle ${error?.message ?? error}`) }
         await Promise.allSettled([...operations, runtime.pumpPromise, runtime.reconcilePromise].filter(Boolean))
+        await pumpLoop?.whenIdle?.()
+        if (runtime.pumpPromise !== undefined) await Promise.allSettled([runtime.pumpPromise])
         if (runtime.store && !await runtime.store.flush()) throw new Error(`cannot flush before project owner release: ${runtime.store.lastWriteError}`)
         const errors = []
         for (const files of runtime.projectOwners.values()) {

@@ -167,3 +167,14 @@ test('gate distinguishes a self trigger from an unrouted event', () => {
   assert.equal(gate({ mode: 'none', reason: 'unrouted' }, {}).suppressed, 'unrouted')
   assert.equal(gate({ mode: 'none', reason: 'self trigger on issue session' }, {}).suppressed, 'self_trigger')
 })
+
+test('gate skips only the wake budget for a human wake', () => {
+  const target = { level: 'L2', mode: 'reuse', sessionId: 's' }
+  const spent = { issueWakeCount: 20, perIssueWakeBudget: 20 }
+  assert.equal(gate(target, spent).suppressed, 'budget')
+  assert.equal(gate(target, { ...spent, skipBudget: true }).suppressed, undefined, 'a human wake is not silenced by the budget')
+  assert.equal(gate(target, { ...spent, skipBudget: true, depth: 4, maxDepth: 3 }).suppressed, 'depth')
+  assert.equal(gate(target, { ...spent, skipBudget: true, now: Date.parse('2026-01-01T23:00:00'), quietRanges: parseQuietHours(['23:00-07:00']) }).suppressed, 'quiet_hours')
+  assert.equal(gate(target, { ...spent, skipBudget: true, activeWakes: 3, maxConcurrentWakes: 3 }).suppressed, 'concurrency')
+  assert.equal(gate({ mode: 'none', reason: 'self trigger' }, { ...spent, skipBudget: true }).suppressed, 'self_trigger')
+})

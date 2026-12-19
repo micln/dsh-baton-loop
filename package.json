@@ -38,6 +38,7 @@
     "projects.js",
     "agent-sessions.js",
     "wake.js",
+    "dispatch-loop.js",
     "wake-message.js",
     "ingress-http.js",
     "queries.js",

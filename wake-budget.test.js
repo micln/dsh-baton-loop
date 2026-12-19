@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { test, boot, fixture, fakeAgent } from './plugin-fixture.js'
+import { test, boot, fixture, fakeAgent, callTool } from './plugin-fixture.js'
 
 /** Pretend the requirement has been untouched for ten minutes. */
 function ageIssue(id) {
@@ -67,4 +67,72 @@ test('a wake caused by a human does not spend the budget', async () => {
 
   const after = plugin.api.runtime.store.get('meta', budgetKey(issue.id))?.value ?? 0
   assert.equal(after, before, 'a comment from a human must not be throttled by the budget')
+})
+
+test('a spent budget does not silence a human comment or rejection', async () => {
+  const plugin = await boot({ config: { cwd: fixture().root, agentLoadDefault: 1 } })
+  const issue = await plugin.api.createIssue({ title: 'human still heard', body: '' })
+  await plugin.api.assignIssue({ issueId: issue.id, assignee: 'steward', by: 'human' })
+  const leadId = plugin.api.getIssue(issue.id).leadSessionId
+  plugin.api.runtime.store.put('meta', budgetKey(issue.id), { value: 20 })
+  assert.equal(await plugin.api.runtime.store.flush(), true)
+
+  const lead = plugin.agents.get(leadId)
+  const beforeComment = lead.received.length
+  await plugin.api.addComment({ issueId: issue.id, body: 'keep going', by: 'human', actor: 'human' })
+  assert.equal(lead.received.length, beforeComment + 1, 'a human comment reaches the follower even at the budget cap')
+  assert.equal(plugin.api.runtime.store.get('meta', budgetKey(issue.id))?.value, 20, 'a human wake does not spend the budget')
+
+  const submitted = await callTool(plugin.tools, 'wb_issue_submit', { issueId: issue.id, summary: 'done' }, lead)
+  assert.equal(submitted.state, 'awaiting_acceptance')
+  assert.equal(plugin.api.runtime.store.get('meta', budgetKey(issue.id))?.value, 20)
+
+  await plugin.api.reviewIssue({ issueId: issue.id, verdict: 'reject', by: 'human', note: 'redo' })
+  const resumed = plugin.agents.get(leadId)
+  assert.ok(resumed, 'the rejection resumes the follower')
+  assert.equal(plugin.api.getIssue(issue.id).state, 'in_progress')
+  assert.equal(resumed.received.length, 1, 'a human rejection reaches the follower even at the budget cap')
+  assert.equal(plugin.api.runtime.store.get('meta', budgetKey(issue.id))?.value, 20, 'a human rejection does not spend the budget')
+  const rows = plugin.api.listDecisions({ includeSuppressed: true })
+  const rejected = rows.find(row => row.type === 'issue.reviewed')
+  const commented = rows.find(row => row.type === 'issue.commented')
+  assert.equal(rejected?.suppressed, undefined)
+  assert.equal(commented?.suppressed, undefined)
+})
+
+test('a spent budget still blocks agent wakes and external producers', async () => {
+  const plugin = await boot({ config: { cwd: fixture().root, agentLoadDefault: 1 } })
+  const issue = await plugin.api.createIssue({ title: 'agents stay throttled', body: '' })
+  await plugin.api.assignIssue({ issueId: issue.id, assignee: 'steward', by: 'human' })
+  const leadId = plugin.api.getIssue(issue.id).leadSessionId
+  const lead = plugin.agents.get(leadId)
+  plugin.api.runtime.store.put('meta', budgetKey(issue.id), { value: 20 })
+  assert.equal(await plugin.api.runtime.store.flush(), true)
+  const before = lead.received.length
+
+  await plugin.api.addComment({ issueId: issue.id, body: 'agent note', actor: 'session-other', bySessionId: 'session-other' })
+  assert.equal(lead.received.length, before, 'an agent comment is still suppressed by the budget')
+  assert.equal(plugin.api.runtime.store.get('meta', budgetKey(issue.id))?.value, 20)
+
+  await plugin.api.reviewIssue({ issueId: issue.id, verdict: 'reject', by: 'session-other', bySessionId: 'session-other' })
+  assert.equal(lead.received.length, before, 'an agent rejection is still suppressed by the budget')
+  assert.equal(plugin.api.getIssue(issue.id).state, 'in_progress')
+
+  await plugin.api.emit({
+    source: 'github',
+    type: 'issue.commented',
+    partition: `issue:${issue.id}`,
+    subject: { kind: 'issue', id: issue.id },
+    payload: {
+      issueId: issue.id,
+      comment: { id: 'c-external', actor: 'external:github', body: 'external note' },
+      by: 'human',
+      bySessionId: 'external:github',
+    },
+  })
+  await plugin.api.pumpNow({ promote: false })
+  assert.equal(lead.received.length, before, 'an external producer cannot claim the human budget exemption')
+  const suppressed = plugin.api.listDecisions({ includeSuppressed: true }).filter(row => row.suppressed === 'budget')
+  assert.equal(suppressed.length, 3)
+  assert.equal(plugin.api.runtime.store.get('meta', budgetKey(issue.id))?.value, 20)
 })

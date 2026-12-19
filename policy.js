@@ -219,6 +219,8 @@ export function decide(event, context) {
  * Order matters: cheap structural checks before anything that touches state.
  * @param decision - output of {@link decide}.
  * @param context - depth, budget, concurrency, quiet hours, clock.
+ *   `skipBudget` exempts a human-initiated wake from the per-issue wake
+ *   budget only; every other gate still applies.
  * @returns the decision plus a suppression reason when it must not wake.
  */
 export function gate(decision, context) {
@@ -231,12 +233,13 @@ export function gate(decision, context) {
     perIssueWakeBudget = 20,
     activeWakes = 0,
     maxConcurrentWakes = 3,
+    skipBudget = false,
   } = context
 
   if (decision.mode === 'none') return { decision, suppressed: decision.reason === 'unrouted' ? 'unrouted' : 'self_trigger' }
   if (depth > maxDepth) return { decision, suppressed: 'depth' }
   if (inQuietHours(now, quietRanges)) return { decision, suppressed: 'quiet_hours' }
-  if (issueWakeCount >= perIssueWakeBudget) return { decision, suppressed: 'budget' }
+  if (!skipBudget && issueWakeCount >= perIssueWakeBudget) return { decision, suppressed: 'budget' }
   if (activeWakes >= maxConcurrentWakes) return { decision, suppressed: 'concurrency' }
   return { decision, suppressed: undefined }
 }

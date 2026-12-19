@@ -384,9 +384,15 @@ export class Bus {
     return true
   }
 
-  /** Advance a subscription cursor and drop the claim it just finished. */
+  /**
+   * Advance a subscription cursor and drop the claim it just finished.
+   *
+   * Completions may arrive out of order once several wakes run concurrently.
+   * The cursor only moves through a contiguous run, so a later event can never
+   * skip an earlier one; leftover completions live in memory and are replayed
+   * after a restart (the wake intent makes that replay idempotent).
+   */
   ack(subscriptionId, seq) {
-    this.store.put('cursors', subscriptionId, { seq })
     const key = `${subscriptionId}-${seq}`
     this.store.del('claims', key)
     // A retry counter below MAX_ATTEMPTS is stale once the pair succeeds or is
@@ -394,6 +400,28 @@ export class Bus {
     // fail() advancing the cursor through ack().
     const row = this.store.get('dead', key)
     if (row !== undefined && row.attempts < MAX_ATTEMPTS) this.store.del('dead', key)
+    const cursor = this.cursorOf(subscriptionId)
+    if (seq <= cursor) return
+    if (this.completed === undefined) this.completed = new Map()
+    let done = this.completed.get(subscriptionId)
+    if (done === undefined) {
+      done = new Set()
+      this.completed.set(subscriptionId, done)
+    }
+    done.add(seq)
+    let next = cursor
+    while (done.has(next + 1)) {
+      next += 1
+      done.delete(next)
+    }
+    if (next > cursor) this.store.put('cursors', subscriptionId, { seq: next })
+    if (done.size === 0) this.completed.delete(subscriptionId)
+  }
+
+  /** Whether one pair is already reflected in the cursor or a pending ack. */
+  isCompleted(subscriptionId, seq) {
+    if (seq <= this.cursorOf(subscriptionId)) return true
+    return this.completed?.get(subscriptionId)?.has(seq) === true
   }
 
   /** Record one failed attempt; the third one moves the pair to the dead letter. */
