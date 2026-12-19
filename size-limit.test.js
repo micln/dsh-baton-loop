@@ -27,7 +27,12 @@ const LEGACY = {
   // outputs fold, the read-only progress block, CI/PR links, machine-review and
   // stage-gate wording on the review card, block needs. Its strings and CSS went
   // to the chunks and the glyph path table moved to client.styles.js (-14).
-  'client.js': 5878,
+  // 6275 (2026-12-19, branch feat/stages-editor) bought the project stage
+  // pipeline editor (structured stage cards, criteria rows, raw-repair box for
+  // an invalid file), the detail's stage owner/criteria/next-hop facts, and the
+  // relations tab's stage pipeline + stage-move table. Strings and CSS again
+  // live in the data chunks; the logic itself is the line growth. No headroom.
+  'client.js': 6275,
 }
 
 const dir = new URL('.', import.meta.url)

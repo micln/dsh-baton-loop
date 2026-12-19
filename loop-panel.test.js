@@ -7,6 +7,7 @@ import { client } from './wire-fixture.js'
 import { DICTS } from './client-chunks.mjs'
 import { panelFields, SETTINGS_FIELDS } from './settings.js'
 import { issueView } from './service.js'
+import { buildFlows } from './flows.js'
 
 /**
  * Panel wiring of the loop features (worktree, progress, auto review / block
@@ -35,6 +36,31 @@ test('every new panel string exists in both dictionaries', () => {
   // The stage-gate wording must say it is not the acceptance.
   assert.match(DICTS.zh.stageGateNeed, /不是需求验收/)
   assert.match(DICTS.en.stageGateNeed, /not acceptance/)
+})
+
+test('stage pipeline editor, detail and relations wording exist in both dictionaries', () => {
+  const keys = [
+    'stagesTitle', 'stagesEditorHint', 'stagesFile', 'stagesEmptyHint', 'stagesAdd', 'stagesStage', 'stagesRemove', 'stagesMoveUp', 'stagesMoveDown',
+    'stagesId', 'stagesLabel', 'stagesBot', 'stagesBotInherit', 'stagesGate', 'stagesGateNone', 'stagesGateReviewer', 'stagesGateHuman',
+    'stagesReviewer', 'stagesReviewerInherit', 'stagesMaxRounds', 'stagesTimeoutMs', 'stagesCriteria', 'stagesCriterionText',
+    'stagesCriterionCommand', 'stagesAddCriterion', 'stagesRemoveCriterion', 'stagesSave', 'stagesReload', 'stagesSaved',
+    'stagesNeedsRestart', 'stagesFileInvalid', 'stagesRawHint', 'stagesMissingBot', 'stagesMissingBotHelp', 'stagesLoadFirst',
+    'stagesCriteriaEmpty', 'stageRunsAs', 'stageGateLine', 'stageCriteriaTitle', 'stageNextSame', 'stageNextBot', 'stageCommand',
+    'flowStagesTitle', 'flowStagesHint', 'flowStageBot', 'flowStageOwner', 'flowStageGate', 'flowStageMove',
+  ]
+  for (const lang of ['en', 'zh']) {
+    for (const key of keys) assert.equal(typeof DICTS[lang][key], 'string', `${lang}.${key}`)
+  }
+  // Every designed stage move and its condition has readable wording.
+  const flow = buildFlows({ stages: [{ id: 'dev', label: '开发' }] })
+  for (const edge of flow.stageFlow) {
+    for (const lang of ['en', 'zh']) {
+      assert.equal(typeof DICTS[lang][`flowStageMove_${edge.stage}`], 'string', `${lang}.flowStageMove_${edge.stage}`)
+      if (typeof edge.condition === 'string' && edge.condition !== '') {
+        assert.equal(typeof DICTS[lang][`flowCond_${edge.condition}`], 'string', `${lang}.flowCond_${edge.condition}`)
+      }
+    }
+  }
 })
 
 test('every host settings field is rendered with a label, help line and a fitting control', () => {
@@ -87,7 +113,11 @@ function stagedProject() {
   mkdirSync(join(root, '.baton'))
   writeFileSync(join(root, '.baton', 'stages.json'), JSON.stringify({
     version: 1,
-    stages: [{ id: 'review', label: '需求评审', maxRounds: 3 }, { id: 'design', label: '设计', gate: 'human' }, { id: 'dev', label: '开发' }],
+    stages: [
+      { id: 'review', label: '需求评审', maxRounds: 3, bot: 'coder', criteria: [{ text: 'scope agreed', command: 'npm test' }] },
+      { id: 'design', label: '设计', gate: 'human' },
+      { id: 'dev', label: '开发', bot: 'qa' },
+    ],
   }))
   return root
 }
@@ -121,6 +151,10 @@ test('issueView carries worktree, links, CI, progress and stage definitions that
   assert.equal(row.stageDefs, undefined)
   const detail = issueView(issue, 0, true)
   assert.deepEqual(detail.stageDefs.map(stage => [stage.id, stage.label, stage.maxRounds, stage.gate]), [['review', '需求评审', 3, 'none'], ['design', '设计', null, 'human'], ['dev', '开发', null, 'none']])
+  assert.equal(detail.stageDefs[0].bot, 'coder', 'the detail can say who runs the stage')
+  assert.deepEqual(detail.stageDefs[0].criteria, [{ id: 'review.1', text: 'scope agreed', command: 'npm test' }])
+  assert.equal(detail.stageDefs[1].bot, null)
+  assert.equal(detail.stageDefs[2].bot, 'qa')
 
   const ci = core.ciView(detail)
   assert.equal(ci.status, 'failure')
@@ -135,6 +169,9 @@ test('issueView carries worktree, links, CI, progress and stage definitions that
   assert.deepEqual([stage.label, stage.index, stage.total, stage.round, stage.maxRounds, stage.gate], ['设计', 2, 3, 1, null, null])
   assert.equal(core.durationText(stage.stayMs), '2h')
   assert.deepEqual(stage.outputs.map(item => item.id), ['review'], 'only upstream outputs while the stage is running')
+  assert.deepEqual(stage.current, { id: 'design', bot: '', reviewer: '', gate: 'human', criteria: [] })
+  assert.deepEqual(stage.next, { id: 'dev', label: '开发', bot: 'qa' }, 'the next stage names the bot that takes over')
+  assert.deepEqual(stage.stages.map(item => item.bot), ['coder', '', 'qa'])
 
   // An unstaged, unlinked record keeps the new readers quiet.
   const plain = issueView(record())
@@ -183,4 +220,82 @@ test('icon paths ship in the styles chunk with every glyph the panel names', asy
   for (const name of ['comment', 'bolt', 'folder', 'search', 'check', 'alert', 'clock', 'branch', 'edit', 'arrowUp', 'arrowDown']) {
     assert.ok(Array.isArray(GLYPHS[name]) && GLYPHS[name].length > 0, name)
   }
+})
+
+test('the stage editor converts form drafts to the exact file body and back', () => {
+  const drafts = core.toStageDrafts([{
+    id: 'dev', label: '技术开发', bot: 'coder', gate: 'reviewer', reviewer: 'verifier',
+    maxRounds: 5, timeoutMs: 60000, criteria: [{ id: 'dev.1', text: 'suite', command: 'npm test' }],
+  }])
+  assert.equal(drafts[0].maxRounds, '5')
+  assert.equal(drafts[0].timeoutMs, '60000')
+  assert.deepEqual(core.stagesFromDrafts(drafts), [{
+    id: 'dev', label: '技术开发', bot: 'coder', reviewer: 'verifier', gate: 'reviewer',
+    maxRounds: 5, timeoutMs: 60000, criteria: [{ text: 'suite', command: 'npm test' }],
+  }])
+  const text = core.stagesFileText(drafts)
+  assert.deepEqual(JSON.parse(text), { version: 1, stages: core.stagesFromDrafts(drafts) })
+  const sparse = [{ id: 'a', label: 'A', bot: '', reviewer: '', gate: 'none', maxRounds: '', timeoutMs: '', criteria: [{ text: '', command: '' }, { text: ' ok ' }] }]
+  assert.deepEqual(core.stagesFromDrafts(sparse), [{ id: 'a', label: 'A', criteria: [{ text: 'ok' }] }])
+  const numberBad = [{ id: 'a', label: 'A', bot: '', reviewer: '', gate: 'none', maxRounds: 'lots', timeoutMs: '', criteria: [] }]
+  assert.equal(Number.isNaN(core.stagesFromDrafts(numberBad)[0].maxRounds), true, 'the host parser rejects a non-numeric limit')
+})
+
+test('the stage editor loads a project file and saves the form under its loaded revision', async () => {
+  const t = key => key
+  const calls = []
+  const remote = {
+    stages: workspace => {
+      calls.push(['load', workspace])
+      return { ok: true, value: {
+        file: '.baton/stages.json', exists: true, text: '{"version":1,"stages":[]}\n', stages: [{ id: 'dev', label: '开发', bot: 'coder', gate: 'none', criteria: [] }],
+        error: null, revision: 'r1',
+      } }
+    },
+    saveStages: (...args) => {
+      calls.push(['save', ...args])
+      return { ok: true, value: {
+        file: '.baton/stages.json', exists: true, text: args[1], stages: [{ id: 'dev', label: '开发', bot: '' }],
+        error: null, revision: 'r2',
+      } }
+    },
+  }
+  core.panel.set({
+    stages: undefined, stagesWorkspace: '', stagesDraft: undefined, stagesText: undefined, stagesRaw: false, stagesBusy: false, stagesError: undefined,
+    settings: { roles: [] }, issueId: null, tab: 'settings',
+  })
+  assert.equal(await core.loadStages(remote, t, '/project'), true)
+  assert.equal(core.panel.get().stagesWorkspace, '/project')
+  assert.equal(core.panel.get().stagesRaw, false)
+  assert.equal(core.panel.get().stagesDraft.stages[0].id, 'dev')
+  core.panel.set({ stagesDraft: { stages: [{ id: 'dev', label: '开发', bot: '', reviewer: '', gate: 'none', maxRounds: '', timeoutMs: '', criteria: [] }] } })
+  assert.equal(await core.saveStages(remote, t), true)
+  const save = calls.find(call => call[0] === 'save')
+  assert.equal(save[1], '/project')
+  assert.equal(save[3], 'r1', 'the revision from the read is sent back')
+  assert.deepEqual(JSON.parse(save[2]), { version: 1, stages: [{ id: 'dev', label: '开发' }] })
+  assert.equal(core.panel.get().stages.revision, 'r2')
+  assert.equal(core.panel.get().stagesDraft.stages[0].bot, '')
+  // A host that predates the editor's RPCs says to restart instead of pretending the project has no stages.
+  core.panel.set({ stages: undefined, stagesWorkspace: '', stagesDraft: undefined, stagesRaw: false, stagesError: undefined, stagesBusy: false })
+  assert.equal(await core.loadStages({}, t, '/project'), false)
+  assert.equal(core.panel.get().stagesError, 'stagesNeedsRestart')
+})
+
+test('an invalid stage file opens as raw text and a failed save keeps the draft and shows the host error', async () => {
+  const t = key => key
+  const data = { file: '.baton/stages.json', exists: true, text: '{broken', stages: [], error: 'invalid JSON: bad', revision: 'r1' }
+  const remote = {
+    stages: () => ({ ok: true, value: data }),
+    saveStages: () => ({ ok: false, error: { code: 'gateway', message: 'stages file changed since it was read; reload' } }),
+  }
+  core.panel.set({ stages: undefined, stagesWorkspace: '', stagesDraft: undefined, stagesText: undefined, stagesRaw: false, stagesError: undefined, stagesBusy: false, issueId: null, tab: 'settings' })
+  assert.equal(await core.loadStages(remote, t, '/project'), true)
+  assert.equal(core.panel.get().stagesRaw, true)
+  assert.equal(core.panel.get().stagesText, '{broken')
+  assert.equal(core.panel.get().stagesDraft, undefined)
+  core.panel.set({ stagesText: '{"version":1,"stages":[]}' })
+  assert.equal(await core.saveStages(remote, t), false)
+  assert.match(core.panel.get().stagesError, /changed since it was read/)
+  assert.equal(core.panel.get().stagesText, '{"version":1,"stages":[]}', 'the repair text stays in the editor')
 })

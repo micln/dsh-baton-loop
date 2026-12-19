@@ -437,6 +437,22 @@ details.wb-loop>summary.wb-section-title{font-size:var(--wb-meta);line-height:va
 @keyframes wb-slide{from{transform:translateX(20px);opacity:.5}to{transform:translateX(0);opacity:1}}
 .wb-btn:focus-visible,.wb-seg-item:focus-visible,.wb-tab:focus-visible,.wb-row:focus-visible,.wb-assign-wrap:focus-within{outline:2px solid rgba(88,166,255,.55);outline-offset:1px}
 @media (prefers-reduced-motion:reduce){.wb-drawer{animation:none}}
+/* Stage pipeline editor + relation-view stage cards. */
+.wb-stages-editor{margin-top:12px}
+.wb-stages-json{width:100%;box-sizing:border-box;font-family:var(--dsw-font-mono,ui-monospace,monospace);font-size:var(--wb-meta);line-height:var(--wb-meta-lh);border:1px solid ${BORDER};border-radius:8px;background:${RAISED};color:inherit;padding:8px 10px;resize:vertical}
+.wb-stage-card{border:1px solid ${BORDER};border-radius:10px;padding:10px 12px;margin:0 0 10px;background:${RAISED}}
+.wb-stage-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 8px}
+.wb-stage-criteria{display:flex;flex-direction:column;gap:4px;margin:6px 0 0}
+.wb-stage-criterion{display:flex;align-items:center;gap:6px}
+.wb-stage-criterion input{flex:1 1 0;min-width:0}
+.wb-stage-criterion-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:var(--wb-ui);line-height:var(--wb-ui-lh);color:${MUTED}}
+.wb-stage-warn{color:var(--dsw-alias-state-warning-primary,#b45309)}
+.wb-stage-flow{display:flex;flex-wrap:wrap;align-items:stretch;gap:6px;margin:0 0 12px}
+.wb-stage-flow-card{flex:1 1 180px;min-width:160px;border:1px solid ${BORDER};border-radius:8px;padding:8px 10px;background:${RAISED}}
+.wb-stage-flow-head{display:flex;align-items:baseline;justify-content:space-between;gap:6px}
+.wb-stage-flow-arrow{align-self:center;color:${MUTED}}
+.wb-stage-flow-criteria{margin:4px 0 0;padding-left:18px;font-size:var(--wb-meta);line-height:var(--wb-meta-lh);color:${MUTED}}
+.wb-stage-flow-card .wb-hint{margin:2px 0}
 @media (max-width:760px){.wb-head{padding:4px 14px}.wb-toolbar{padding-left:14px;padding-right:14px}.wb-detail-head,.wb-detail-scroll{padding-left:14px;padding-right:14px}}
 @container (max-width:380px){.wb-role-pills{display:none}}
 @container (max-width:340px){.wb-owner-name{display:none}}`

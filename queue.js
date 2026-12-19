@@ -37,8 +37,9 @@ export function projectWriteAmbiguous(error) {
  * @param {(sessionId: string) => Promise<boolean>} deps.discardAgent roll back a session createAgent returned.
  * @param {(issue: object) => Promise<object|undefined>} [deps.prepareWorktree] per-requirement worktree, see worktree.js.
  * @param {(issue: object) => object} [deps.stageStart] extra `issue.started` payload for a project with stages (stages.js); `{}` otherwise.
+ * @param {(issue: object) => (object|null)} [deps.stageFirst] first-stage bot alignment for a project with stages (stages.js), or null.
  */
-export function createQueue({ runtime, config, trace, emit, commandKey, localSessionOrigin, refreshProjects, projectAvailable, knob, autoAssignTarget, getRole, bindRole, applyRolePolicy, createAgent, discardAgent, prepareWorktree, stageStart }) {
+export function createQueue({ runtime, config, trace, emit, commandKey, localSessionOrigin, refreshProjects, projectAvailable, knob, autoAssignTarget, getRole, bindRole, applyRolePolicy, createAgent, discardAgent, prepareWorktree, stageStart, stageFirst }) {
 /**
  * Start the requirements this agent may work on now: a requirement in `ready`
  * waits here until the agent has a free slot, which is what makes the queue
@@ -291,6 +292,33 @@ async function pumpQueues(attempted = new Set()) {
     const loads = new Map()
     for (const issue of issues) {
       if (!projectAvailable(issue) || issue.assignee === null || issue.state !== 'ready') continue
+      // A project's first stage names who runs it. Apply that before any session
+      // is opened; later stages are handed off by `issue.stage_advanced`.
+      const first = stageFirst === undefined ? null : stageFirst(issue)
+      if (first !== null) {
+        if (first.missing) {
+          const reason = `第一阶段「${first.label}」（${first.stage}）指定的机器人「${first.bot}」不存在，需人工处理`
+          runtime.status.lastStagesError = `${issue.workspacePath}: ${reason}`
+          trace(`stage:first-missing ${issue.id} ${first.bot}`)
+          await blockIssue(issue.id, Date.now(), reason)
+          continue
+        }
+        await emit({
+          source: 'workbench',
+          type: 'issue.assigned',
+          partition: `issue:${issue.id}`,
+          subject: { kind: 'issue', id: issue.id },
+          dedupeKey: commandKey('issue.assigned', issue.id),
+          payload: {
+            issueId: issue.id,
+            assignee: first.bot,
+            by: 'workbench',
+            bySessionId: 'workbench',
+            summary: `第一阶段「${first.label}」由机器人 ${first.bot} 执行，自动指派`,
+          },
+        })
+        continue
+      }
       if (attempted.has(issue.id)) continue
       const key = startKey(issue.id)
       const stored = runtime.store.get('meta', key)?.value

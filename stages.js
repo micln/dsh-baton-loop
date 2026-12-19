@@ -21,10 +21,12 @@
  * @module dsh-baton-loop/stages
  */
 import { randomUUID } from 'node:crypto'
+import { realpathSync } from 'node:fs'
 import { acceptanceGaps, parseEvidence } from './issue.js'
 import { inQuietHours } from './policy.js'
 import { reviewerIdOf } from './auto-review.js'
-import { clipText, readProjectStages, roundsOf, stageBrief, stageIndex, STAGE_OUTPUT_LIMIT } from './stage-model.js'
+import { clearStagesCache, clipText, readProjectStages, roundsOf, stageBrief, stageIndex, STAGE_OUTPUT_LIMIT, STAGES_RELATIVE } from './stage-model.js'
+import { readStagesDetail, writeStagesFile } from './stage-store.js'
 
 /** Whether a queued stage wake still describes the requirement as it is now. */
 export function stageWakeStillWanted(issue, event) {
@@ -67,8 +69,11 @@ function reviewBriefOf(issue, stage, output, evidence) {
  * @param {() => void} deps.refreshProjects re-read project snapshots.
  * @param {Array} deps.quietRanges parsed quiet hours.
  * @param {() => object} deps.internal the plugin api (pumpNow, getIssue), resolved lazily.
+ * @param {(key: string) => object} [deps.settingsWorkspace] resolve a project key for the editor.
+ * @param {(project: object) => object} [deps.prepareProjectWrite] own + verify the project before a write.
+ * @param {() => void} [deps.schedulePump] re-read first-stage bots after the file changes.
  */
-export function createStages({ runtime, trace, emit, knob, getRole, bindRole, projectAvailable, refreshProjects, quietRanges = [], internal }) {
+export function createStages({ runtime, trace, emit, knob, getRole, bindRole, projectAvailable, refreshProjects, quietRanges = [], internal, settingsWorkspace, prepareProjectWrite, schedulePump }) {
   /** Stage definitions for one requirement's project, or null. */
   function stagesFor(issue) {
     const { stages, error } = readProjectStages(issue?.workspacePath)
@@ -76,11 +81,58 @@ export function createStages({ runtime, trace, emit, knob, getRole, bindRole, pr
     return stages
   }
 
+  /** Stage definitions for one project key, keeping the reader's diagnostic. */
+  function stagesInfoForWorkspace(key) {
+    if (typeof key !== 'string' || key === '') return { stages: null, error: null }
+    const project = [...runtime.projects.values()].find(item => item.workspace?.id === key || item.workspace?.path === key)
+    if (project === undefined) return { stages: null, error: null }
+    const { stages, error } = readProjectStages(project.workspace.path)
+    if (error !== undefined) runtime.status.lastStagesError = `${project.workspace.path}: ${error}`
+    return { stages, error: error ?? null }
+  }
+
   /** Stage definitions for a panel workspace key (id or path); never reads the store. */
   function stagesForWorkspace(key) {
-    if (typeof key !== 'string' || key === '') return null
-    const project = [...runtime.projects.values()].find(item => item.workspace?.id === key || item.workspace?.path === key)
-    return project === undefined ? null : stagesFor({ workspacePath: project.workspace.path })
+    return stagesInfoForWorkspace(key).stages
+  }
+
+  /**
+   * Read one project's stage file for the panel editor, with the raw text and
+   * a revision. An invalid definition is returned rather than thrown so the
+   * panel can show the parser error and the text to repair.
+   */
+  function stagesFileView(workspace) {
+    if (typeof workspace !== 'string' || workspace === '') throw new Error('workspace is required')
+    refreshProjects()
+    const selected = settingsWorkspace(workspace)
+    const detail = readStagesDetail(selected.path)
+    return {
+      workspace: selected.id ?? selected.path,
+      id: selected.id ?? null,
+      title: selected.title ?? selected.path,
+      path: selected.path,
+      file: STAGES_RELATIVE,
+      exists: detail.exists,
+      text: detail.text,
+      stages: detail.stages,
+      error: detail.error,
+      revision: detail.revision,
+    }
+  }
+
+  /** `saveStages`: validate, write under a lock/revision, then re-read. */
+  async function saveStagesFile({ workspace, text, revision } = {}) {
+    if (typeof workspace !== 'string' || workspace === '') throw new Error('workspace is required')
+    refreshProjects()
+    const selected = settingsWorkspace(workspace)
+    const root = realpathSync(selected.path)
+    const project = prepareProjectWrite(runtime.projects.get(root))
+    project.files.verifyProjectOwner()
+    const written = writeStagesFile(root, text, revision)
+    clearStagesCache()
+    refreshProjects()
+    schedulePump()
+    return { ...stagesFileView(selected.id ?? selected.path), backup: written.backup ?? null }
   }
 
   /** Current stage definition, or throws an explanation the agent can act on. */
@@ -356,6 +408,27 @@ export function createStages({ runtime, trace, emit, knob, getRole, bindRole, pr
     }
   }
 
+  /**
+   * The first stage's `bot` decides who runs the requirement before it has
+   * entered any stage. `null` when nothing has to change: no stages, no first
+   * bot, a requirement that already has a stage (a handoff set its assignee),
+   * or the assignee is already that bot and it exists.
+   *
+   * A first-stage bot that does not exist is returned with `missing: true`, so
+   * the queue can stop the requirement instead of opening a session that
+   * cannot run the stage.
+   */
+  function startStage(issue) {
+    if (typeof issue?.stage === 'string') return null
+    const stages = stagesFor(issue)
+    if (stages === null) return null
+    const first = stages[0]
+    if (typeof first.bot !== 'string' || first.bot === '') return null
+    const missing = getRole(first.bot) === undefined
+    if (!missing && first.bot === issue.assignee) return null
+    return { stage: first.id, label: first.label, bot: first.bot, missing }
+  }
+
   /** Extra `issue.started` payload: the first stage (or the handed-off one) and its brief. */
   function startPayload(issue) {
     const stages = stagesFor(issue)
@@ -371,9 +444,9 @@ export function createStages({ runtime, trace, emit, knob, getRole, bindRole, pr
   }
 
   return {
-    stagesFor, stagesForWorkspace, beforeRecovery, sweep, startPayload, stale, decide,
+    stagesFor, stagesForWorkspace, stagesInfoForWorkspace, beforeRecovery, sweep, startPayload, startStage, stale, decide,
     /** Waiting at a stage gate: `reviewIssue` routes the verdict here. */
     gated: issue => issue?.state === 'awaiting_acceptance' && issue.stageGate != null && issue.stageGate.stage === issue.stage,
-    api: { advanceStage, stagesFor },
+    api: { advanceStage, stagesFor, stagesFile: stagesFileView, saveStages: saveStagesFile },
   }
 }

@@ -4,7 +4,16 @@
 结论的时效性以小节标题里的日期为准，最新一条在最上面。**未验证项不要当成已完成。**
 
 
-**最新一条（优先看）：审计修复第二批 + follow-up 硬化（2026-12-19，分支 `fix/audit-integration`，commit `c76ac65`，范围 `38294f6..c76ac65`）**
+**最新一条（优先看）：阶段流程可视化与配置（2026-12-19，分支 `feat/stages-editor`）**
+
+| 项目 | 结果 |
+|---|---|
+| 单测（本 worktree 实测） | `npm test` **777 tests / 770 pass / 7 skipped / 0 fail**；`node --test size-limit.test.js` 通过（`client.js` 6275 行，LEGACY 按最终行数上调并写明买了什么）；新增 `stages-ui.test.js`（6 个渲染树测试），`plugin-stages.test.js` +7（首阶段对齐/相等/缺失阻断、`stages`/`saveStages` 读写/修订/非法、flows stagesError），`loop-panel.test.js` +4（词条、表单转换、加载保存、原文修复） |
+| 发布白名单 | `npm pack --dry-run` **58 files**（`package.json` `files` 新增 `stage-store.js`）；`stage-store.js` 206 行；`stages.js` 452 行；`service.js` 489 行 |
+| 覆盖 | ① 首阶段 `stages[0].bot` 在 `pumpQueues` 开工前对齐（自动认领/显式指派都覆盖；等于当前负责人不动；无 stages 行为不变）；缺首阶段 bot 自动 `issue.blocked`（automated / needs human，原因含阶段与 bot，不建会话）；② `stageDefsView` 新增 `bot`/`reviewer`/`criteria`；`getIssue` 详情与 `StageSection` 显示当前执行 bot、本阶段标准、下一站（老宿主无 bot 键时 `next.bot=null` 不猜）；③ `queries.flows` 带 `stagesError`、关系页警告；④ 新 RPC `stages(workspace)` / `saveStages(workspace,text,revision)`；`stage-store.js` 的 `writeStagesFile`：锁 + sha256 revision + 备份 + temp rename/link + 读回校验，非法定义不落盘、过期 revision 拒绝、非法现有文件可带原文+revision 覆盖修复、写入后清 stage 读缓存并 `schedulePump()`；⑤ 设置页项目层 `StageEditor`：结构化卡片（id/label/bot/gate/reviewer/maxRounds/timeoutMs + criteria 行）、增删/上下移动、原文回退、旧宿主 `stagesNeedsRestart`；⑥ 关系页 `StateFlowBody` 开头渲染阶段管线 + `STAGE_FLOW` 迁移表（`StageFlowBody`），`flowStageMove_*` / `flowCond_*` 中英词条齐 |
+| 未验证 | 真实宿主 / 真实浏览器里的阶段编辑器交互与保存往返（只有离线渲染树与 stub 宿主 API 测试）；`node scripts/host-smoke.mjs` 未通过（当前宿主 `client module /plugins/events` 404 已知基线）；真实 LLM 多阶段闭环；跨进程并发写的真实竞态（只有锁/修订号逻辑与单进程测试） |
+
+**上一条：审计修复第二批 + follow-up 硬化（2026-12-19，分支 `fix/audit-integration`，commit `c76ac65`，范围 `38294f6..c76ac65`）**
 
 | 项目 | 结果 |
 |---|---|

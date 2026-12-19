@@ -141,8 +141,9 @@ function eventRow(entry, decision, roleOf) {
  * @param {(sessionId: string) => (string|null)} deps.roleOf role bound to a session.
  * @param {(issueId: string) => (object|null)} [deps.startStatus] failed-start state for one requirement.
  * @param {(workspace: string) => (Array|null)} [deps.stagesForWorkspace] a project's stage definitions (stages.js).
+ * @param {(workspace: string) => {stages: (Array|null), error: (string|null)}} [deps.stagesInfoForWorkspace] the same read with its parse error.
  */
-export function createQueries({ ctx, runtime, refreshProjects, listRegistryWorkspaces, describeWorkspace, roleOf, startStatus, stagesForWorkspace }) {
+export function createQueries({ ctx, runtime, refreshProjects, listRegistryWorkspaces, describeWorkspace, roleOf, startStatus, stagesForWorkspace, stagesInfoForWorkspace }) {
   const methods = {
     listIssues({ state, label, limit, workspace } = {}) {
       refreshProjects()
@@ -276,8 +277,14 @@ export function createQueries({ ctx, runtime, refreshProjects, listRegistryWorks
      */
     flows({ workspace } = {}) {
       const key = typeof workspace === 'string' ? workspace : ''
-      const stages = typeof stagesForWorkspace === 'function' ? stagesForWorkspace(key) : null
-      return buildFlows({ workspace: key, ...(stages === null ? {} : { stages }) })
+      const info = typeof stagesInfoForWorkspace === 'function'
+        ? stagesInfoForWorkspace(key)
+        : { stages: typeof stagesForWorkspace === 'function' ? stagesForWorkspace(key) : null, error: null }
+      const model = buildFlows({ workspace: key, ...(info.stages === null ? {} : { stages: info.stages }) })
+      // `buildFlows` only knows the model; a broken project file is a read
+      // diagnostic for the panel, not a flow override (the project runs without
+      // stages in that case).
+      return typeof info.error === 'string' && info.error !== '' ? { ...model, stagesError: info.error } : model
     },
     /** Live agents (one per running session), with the project and team each belongs to. */
     agents() {
