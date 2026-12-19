@@ -4,7 +4,18 @@
 结论的时效性以小节标题里的日期为准，最新一条在最上面。**未验证项不要当成已完成。**
 
 
-**最新一条（优先看）：MR 自动发现（2026-12-19，分支 `feat/mr-watch-docs`，基于 master `39f6192`）**
+**最新一条（优先看）：MR 自动发现加固（2026-12-19，master `4efd9b9`，分支 `feat/mr-watch-docs`）**
+
+| 项目 | 结果 |
+|---|---|
+| 单测（本 worktree 实测） | `npm test` **725 pass / 0 fail**（`mr-watch.test.js` 26 个 + `mr-watch-hardening.test.js` 15 个 + `plugin-mr-watch.test.js` 9 个 = 50 个；`mr-watch.js` 777 行、`mr-watch.test.js` 796 行，均 >600 软警告、<800 通过） |
+| 发布白名单 | `npm pack --dry-run` 56 个文件，含 `mr-watch.js` |
+| 加固覆盖 | 首扫评论基线（每 PR meta 键 `mrWatchPr_<sha256(provider|url)>` 记录 `{ids,state,sha,generation}`，首次只建基线、不发历史评论，accepted 首扫不重开不唤醒）；评论 ID 命名空间（gh/gt `comment:`/`review-comment:`/`review:`、glab `note:`，缺 id 用 `h-<sha256(author|body) 前 24 hex>` 兜底）；分页（三类 gh API / glab notes / 三类 gt 命令每类最多 20 页 × 100，<100 停，空类别一页）；任一评论类别/分页失败不推进基线、不发评论，已成功的 PR link 仍保留；PR 去重键加入 `generation`（state/sha 变化 +1 emit，同 sha open→closed→open 重新 emit）；GitHub 任意 http(s) host 解析 + `gh api --hostname <host>`；空 stdout 视为错误、`[]` 才是成功，未知 host probe 不锁死 provider；全部 remote 的 provider 集合（不同已知 provider 歧义跳过、同 provider 继续）；显式模式绕过 auto；dispose 等 `whenIdle()`、stop 后 in-flight 不 emit/不写误报诊断、kick in-flight 合并补跑；remote trace userinfo 脱敏；gh/gt PR 列表 limit 30 |
+| 真实 CLI | 真实 `gh` 仅实测过 list 语法：`gh pr list --head <不存在分支> --state all --limit 10 --json number,url,title,headRefName,headRefOid,state` 返回 `[]`（当时命令；现实现 `--limit 30`）；`gh auth status` 已登录。`glab auth status` 有已登录自建 host，但真实 glab/gt 的 MR 读取、评论与真实网络分页未在本仓库验证（全部离线 fake `cliExec` 测试）；`gt`（gitea-cli）本机未安装，未实测（PATH 上同名 `gt` 可能是无关工具，需确认安装来源与 PATH 顺序） |
+| 未验证 | 真实 glab / gt MR 读取、评论与真实网络分页、真实 GitHub Enterprise、真实 host 上的自动发现、真实 LLM 审查闭环、真实 GitHub webhook；`node scripts/host-smoke.mjs` 未通过（当前宿主基线在 `client module /plugins/events` 一步 404，已知失败，不声称通过） |
+| 文档 | [`docs/MR-LINK.md`](MR-LINK.md) §13 同步加固实现（命令、基线、命名空间、分页、多 remote、dispose、去重键与限制）；[`docs/SETTINGS.md`](SETTINGS.md)、`AGENTS.md` 同步 |
+
+**上一条（加固前）：MR 自动发现（2026-12-19，分支 `feat/mr-watch-docs`，基于 master `39f6192`）**
 
 | 项目 | 结果 |
 |---|---|
