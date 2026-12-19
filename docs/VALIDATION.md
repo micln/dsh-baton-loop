@@ -4,7 +4,17 @@
 结论的时效性以小节标题里的日期为准，最新一条在最上面。**未验证项不要当成已完成。**
 
 
-**最新一条（优先看）：审计修复第二批 + follow-up 硬化（2026-12-19，分支 `fix/audit-integration`，commit `c76ac65`，范围 `38294f6..c76ac65`）**
+**最新一条（优先看）：需求行安静化（2026-12-19，分支 `feat/quiet-task-list`）**
+
+| 项目 | 结果 |
+|---|---|
+| 单测 | `npm test` **764 tests / 757 pass / 7 skipped / 0 fail**；新增 `quiet-row.test.js`（4 个测试）：标题独占第一行、owner 槽在最左、ID 在第二行末尾、未指派控件同槽、隐藏/展开/高亮的 CSS 规则 |
+| 发布白名单 | `npm pack --dry-run` **57 files**（未新增发布文件；`client.js` 5878 行未动 LEGACY，`client.styles.js` 478 行） |
+| 预览核对（静态，非宿主） | 用真实 `client.styles.js` 与 `core.IssueRow` 渲染 420px 舒适 / 280px 紧凑预览：标题宽=行内宽（386 / 246px）；idle 列表行 ID 宽 0、opacity 0、`pointer-events:none`，未指派行指派控件 opacity 0；行悬停 ID opacity 1 且边框/底色透明，chip 悬停出现 ACCENT 边框 + SURFACE 底；窄栏无空行（每行 59px）；Tab 进入隐藏的 SELECT / ID chip 时 `:focus-within` 展开。`impeccable detect --json client.styles.js` 返回 `[]` |
+| 未验证 | 真实宿主里的面板渲染（静态预览不是宿主；`node scripts/host-smoke.mjs` 当前已知失败未跑通）；暗色主题、真实触屏 `(hover:none)` 只按 CSS 断言；280px 紧凑栏下行悬停显示 ID 可能让行高 +28px，待真机确认 |
+| 文档 | `README.md`、`README.zh.md`、`AGENTS.md`、`docs/PANEL-CLIENT.md` 同步 |
+
+**上一条（优先看）：审计修复第二批 + follow-up 硬化（2026-12-19，分支 `fix/audit-integration`，commit `c76ac65`，范围 `38294f6..c76ac65`）**
 
 | 项目 | 结果 |
 |---|---|

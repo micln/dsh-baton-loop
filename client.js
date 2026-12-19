@@ -2830,22 +2830,10 @@ window.__ModuleLoader__.load({
           }
         },
       },
-      h('div', { className: 'wb-row-head' },
-        h('div', { className: 'wb-row-main' },
-          h('div', { className: 'wb-row-title', title: issue.title }, issue.title),
-          h(IssueIdChip, { t, id: issue.id })),
-        h('div', { className: 'wb-row-side' },
-          quick === undefined
-            ? null
-            : h('span', { className: 'wb-quick' },
-              h('button', {
-                type: 'button',
-                className: 'wb-quick-btn',
-                title: quickLabel(t, quick),
-                'aria-label': quickLabel(t, quick),
-                onClick: event => { event.stopPropagation(); onQuick(quick, issue.id) },
-                onKeyDown: event => event.stopPropagation(),
-              }, h(Glyph, { name: quick === 'accept' || quick === 'release' ? 'check' : quick === 'open' ? 'branch' : 'bolt', size: 13 }))),
+      // The title owns the first line(s) at full width; people and state live on the quiet second line.
+      h('div', { className: 'wb-row-title', title: issue.title }, issue.title),
+      h('div', { className: 'wb-row-meta' },
+        h('span', { className: 'wb-row-owner' },
           canAssign
             ? h('label', {
               className: 'wb-assign-wrap',
@@ -2872,8 +2860,7 @@ window.__ModuleLoader__.load({
               role: ownerRole ?? { id: owner, name: owner, avatar: '' },
               issues,
               tools,
-            }))),
-      h('div', { className: 'wb-row-meta' },
+            })),
         h('span', {
           className: 'wb-pill',
           'data-tone': stateTone(issue.state),
@@ -2904,7 +2891,20 @@ window.__ModuleLoader__.load({
           ? null
           : h('span', { className: 'wb-label', title: issue.workspacePath ?? '' },
             h(Glyph, { name: 'folder', size: 10 }), projectTitle(t, issue)),
-        issue.labels.map(label => h('span', { key: label, className: 'wb-tag' }, `#${label}`))))
+        issue.labels.map(label => h('span', { key: label, className: 'wb-tag' }, `#${label}`)),
+        h('div', { className: 'wb-row-side' },
+          quick === undefined
+            ? null
+            : h('span', { className: 'wb-quick' },
+              h('button', {
+                type: 'button',
+                className: 'wb-quick-btn',
+                title: quickLabel(t, quick),
+                'aria-label': quickLabel(t, quick),
+                onClick: event => { event.stopPropagation(); onQuick(quick, issue.id) },
+                onKeyDown: event => event.stopPropagation(),
+              }, h(Glyph, { name: quick === 'accept' || quick === 'release' ? 'check' : quick === 'open' ? 'branch' : 'bolt', size: 13 }))),
+          h(IssueIdChip, { t, id: issue.id }))))
     }
 
     /**
@@ -5540,7 +5540,7 @@ window.__ModuleLoader__.load({
       /** Whether the detail header offers "end this requirement" for this state. */
       canCloseIssue,
       /** The click-to-copy requirement id chip and its pure face/tooltip helper. */
-      IssueIdChip,
+      IssueIdChip, IssueRow,
       idChipView,
       issueCode,
       /** Detail scroll edges: can it scroll, and is it already at an edge? */

@@ -93,14 +93,27 @@ window.__ModuleLoader__.load({
 .wb-row{display:block;box-sizing:border-box;width:100%;text-align:left;padding:10px;border:1px solid transparent;border-radius:10px;background:transparent;color:inherit;font:inherit;cursor:pointer;margin-bottom:2px}
 .wb-row:hover{background:${HOVER};border-color:${BORDER}}
 .wb-row[data-active=true]{background:${SELECTED};border-color:${BORDER};box-shadow:inset 2px 0 0 ${ACCENT}}
+.wb-row-title{min-width:0;font-weight:400;font-size:14px;line-height:20px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .wb-row-head{display:flex;align-items:flex-start;gap:9px;min-width:0}
-.wb-row-main{flex:1 1 auto;min-width:0;display:flex;align-items:baseline;gap:8px}
-.wb-row-title{flex:1 1 auto;min-width:0;font-weight:400;font-size:14px;line-height:20px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
-.wb-row-side{flex:none;display:flex;align-items:center;margin-left:auto;min-height:22px}
+.wb-row-owner{flex:none;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px}
+.wb-row-side{flex:none;display:flex;align-items:center;gap:4px;margin-left:auto;min-height:22px}
 .wb-idchip{flex:none;display:inline-flex;align-items:center;padding:0 6px;border:1px solid ${BORDER};border-radius:6px;background:${RAISED};color:${MUTED};font:inherit;font-size:12px;line-height:18px;font-variant-numeric:tabular-nums;white-space:nowrap;cursor:pointer}
 .wb-idchip:hover{background:${HOVER};border-color:${ACCENT};color:${TEXT}}
 .wb-idchip[data-copied=true]{border-color:${ACCENT};color:${ACCENT}}
 .wb-idchip:focus-visible{outline:2px solid ${ACCENT};outline-offset:2px}
+/* In the list the id is a quiet, hover-only affordance: the row hover (or
+   keyboard focus inside it) reveals it, and only pointing at the chip itself
+   highlights it as clickable. */
+.wb-row .wb-idchip{border-color:transparent;background:transparent}
+.wb-row .wb-idchip:hover{background:${SURFACE};border-color:${ACCENT};color:${TEXT}}
+.wb-row .wb-idchip[data-copied=true]{background:${SURFACE};border-color:${ACCENT};color:${ACCENT}}
+@media (hover:hover){
+.wb-row .wb-assign-wrap,.wb-row .wb-idchip{transition:opacity .12s ease}
+.wb-row:not(:hover):not(:focus-within) .wb-assign-wrap{opacity:0;pointer-events:none}
+/* Collapse the hidden chip so it never reserves an empty line in the wrapped meta row. */
+.wb-row:not(:hover):not(:focus-within) .wb-idchip{width:0;padding:0;border-width:0;overflow:hidden;opacity:0;pointer-events:none}
+.wb-row:not(:hover):not(:focus-within) .wb-idchip[data-copied=true]{width:auto;padding:0 6px;border-width:1px;opacity:1;pointer-events:auto}
+}
 .wb-row-meta{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:5px;font-size:var(--wb-meta);line-height:20px;color:${MUTED};min-width:0}
 .wb-meta-item{display:inline-flex;align-items:center;gap:4px;font-variant-numeric:tabular-nums;color:${MUTED};white-space:nowrap}
 .wb-meta-item svg{opacity:.7}
@@ -436,7 +449,7 @@ details.wb-loop>summary.wb-section-title{font-size:var(--wb-meta);line-height:va
 .wb-drawer .wb-hint{color:${MUTED}}
 @keyframes wb-slide{from{transform:translateX(20px);opacity:.5}to{transform:translateX(0);opacity:1}}
 .wb-btn:focus-visible,.wb-seg-item:focus-visible,.wb-tab:focus-visible,.wb-row:focus-visible,.wb-assign-wrap:focus-within{outline:2px solid rgba(88,166,255,.55);outline-offset:1px}
-@media (prefers-reduced-motion:reduce){.wb-drawer{animation:none}}
+@media (prefers-reduced-motion:reduce){.wb-drawer{animation:none}.wb-row .wb-assign-wrap,.wb-row .wb-idchip{transition:none}}
 @media (max-width:760px){.wb-head{padding:4px 14px}.wb-toolbar{padding-left:14px;padding-right:14px}.wb-detail-head,.wb-detail-scroll{padding-left:14px;padding-right:14px}}
 @container (max-width:380px){.wb-role-pills{display:none}}
 @container (max-width:340px){.wb-owner-name{display:none}}`
