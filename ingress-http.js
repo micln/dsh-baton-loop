@@ -8,6 +8,9 @@
 import { resolveSecret, signatureHeaderFor, signatureMatches } from './ingress.js'
 import { githubPayload } from './ci-link.js'
 
+/** Hard cap on one ingress request body; anonymous routes must not buffer unbounded input. */
+export const MAX_INGRESS_BODY_BYTES = 256 * 1024
+
 /**
  * @param {object} deps
  * @param {object} deps.ctx plugin context (`get('webServer')`, `effect`).
@@ -64,8 +67,29 @@ async function handleIngress(source, settings, request, response) {
 
 /** Body of {@link handleIngress}; split out so one try/catch covers it all. */
 async function ingest(source, settings, request, response) {
+  const declared = Number(request.headers['content-length'])
+  if (Number.isFinite(declared) && declared > MAX_INGRESS_BODY_BYTES) {
+    response.writeHead(413, { 'content-type': 'application/json' })
+    response.end(JSON.stringify({ error: `request body exceeds ${MAX_INGRESS_BODY_BYTES} bytes` }))
+    return
+  }
   const chunks = []
-  for await (const chunk of request) chunks.push(chunk)
+  let bytes = 0
+  let tooLarge = false
+  for await (const chunk of request) {
+    if (tooLarge) continue
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk))
+    bytes += buffer.length
+    if (bytes > MAX_INGRESS_BODY_BYTES) {
+      tooLarge = true
+      chunks.length = 0
+      response.writeHead(413, { 'content-type': 'application/json' })
+      response.end(JSON.stringify({ error: `request body exceeds ${MAX_INGRESS_BODY_BYTES} bytes` }))
+      continue
+    }
+    chunks.push(buffer)
+  }
+  if (tooLarge) return
   const body = Buffer.concat(chunks).toString('utf8')
   if (settings.secret !== undefined && !verifySignature(source, settings, body, request.headers)) {
     response.writeHead(401, { 'content-type': 'application/json' })

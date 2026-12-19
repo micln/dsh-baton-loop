@@ -267,7 +267,13 @@ export class Bus {
   /** Advance a subscription cursor and drop the claim it just finished. */
   ack(subscriptionId, seq) {
     this.store.put('cursors', subscriptionId, { seq })
-    this.store.del('claims', `${subscriptionId}-${seq}`)
+    const key = `${subscriptionId}-${seq}`
+    this.store.del('claims', key)
+    // A retry counter below MAX_ATTEMPTS is stale once the pair succeeds or is
+    // abandoned. A row at MAX_ATTEMPTS is a real dead letter and must survive
+    // fail() advancing the cursor through ack().
+    const row = this.store.get('dead', key)
+    if (row !== undefined && row.attempts < MAX_ATTEMPTS) this.store.del('dead', key)
   }
 
   /** Record one failed attempt; the third one moves the pair to the dead letter. */
@@ -288,7 +294,9 @@ export class Bus {
 
   /** Dead letters, oldest first. */
   deadLetters() {
-    return this.store.entries('dead').map(([key, row]) => ({ key, ...row }))
+    return this.store.entries('dead')
+      .filter(([, row]) => row.attempts >= MAX_ATTEMPTS)
+      .map(([key, row]) => ({ key, ...row }))
   }
 
   /** Drop a dead letter so the pair can be replayed by hand. */
