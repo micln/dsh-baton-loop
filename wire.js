@@ -133,7 +133,6 @@ export const WORKBENCH_SPEC = Object.freeze([
       arg('avatar', STRING, 'One emoji or character for compact places; empty uses the name\'s first character.'),
       arg('mcp', STRING, 'JSON array of MCP server names this bot may use; empty means every server.'),
       arg('skills', STRING, 'JSON array of skill names this bot may use; empty means every skill.'),
-      arg('description', STRING, 'One-line capability summary shown to other bots; empty derives it from the prompt first line.'),
     ],
     result: {
       type: 'object',
@@ -192,7 +191,6 @@ export const WORKBENCH_SPEC = Object.freeze([
       arg('avatar', STRING, 'One emoji or character for compact places; empty uses the name\'s first character.'),
       arg('mcp', STRING, 'JSON array of MCP server names this bot may use; empty means every server.'),
       arg('skills', STRING, 'JSON array of skill names this bot may use; empty means every skill.'),
-      arg('description', STRING, 'One-line capability summary shown to other bots; empty derives it from the prompt first line.'),
     ],
     result: {
       type: 'object',

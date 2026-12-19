@@ -162,13 +162,14 @@
 - **`baton_issue_get` 是新会话按需取上下文的入口。** 必须带 `worktree`/`leadSessionId`/`workspaceId|Title|Path`/`stageDefs`（有 stage 时，形状同 service.js 的 stageDefsView），评论用 `beforeCommentId`/`afterCommentId` 游标（不含游标本身；返回 `hasOlderComments`/`hasNewerComments`/`hasMoreComments`；无游标保持尾部 N 条兼容；两个游标同传或未知 id 报错）。实现拆到 `tools-issue.js`，新运行时文件必须进 `package.json.files`。
 - 测试：`wake-brief.test.js`、`issue-get.test.js`、`stage-brief-context.test.js`、`role-system-prompt.test.js`、`wake-prompt-once.test.js`（重复注入与意图冻结回归）、`port-contract.test.js`（systemPrompt section 契约）；全量 `npm test` **915 tests / 915 pass / 0 fail**。
 
-## 2026-12-19 Bot 能力说明与跨机器人名册
+## 2026-12-19 Bot 名册：提示词第一行即能力摘要
 
-- **名册与提示词共用 `workbench:bot-role` 一个 section**：文本 = `prompt` + 空行 + `botRosterText(listRoles(), roleId)`，`signature` 必须包含完整 `sectionText`（不只是 prompt），否则别的机器人改了说明而签名不变的会话永远刷新不了名册。section 是在每次 `applyRolePolicy` 里按当前 roles 重算的，**别缓存名册**。
+- **没有独立 `description` 字段**（曾加过，按用户意见合并回提示词第一行并删除：`role.description`、`normalizeDescription`、`DESCRIPTION_MAX`、`.wb-role-description` 输入、RPC 第 11 参、`staleDescriptionSignature`/`roleDescriptionChanged` 都不存在）。`roleSummary(role)` 取 `prompt` 第一个非空行（trim，超 80 字截断加 `…`）；`baton_bot_list` 的 `summary` 是派生值，不是存储字段；`baton_bot_save` 没有 `description` 参数。写提示词的约定：**第一行简介（擅长什么），换行后详细指令**。
+- **名册与提示词共用 `workbench:bot-role` 一个 section**：文本 = `prompt` + 空行 + `botRosterText(listRoles(), roleId)`，`signature` 必须包含完整 `sectionText`（不只是 prompt），否则别的机器人改了提示词/名字而签名不变的会话永远刷新不了名册。section 是在每次 `applyRolePolicy` 里按当前 roles 重算的，**别缓存名册**。
 - **跨机器人刷新不是即时的**：`saveRole` 只遍历 `runtime.roleApplies` 里绑定该角色的会话调用 `applyRolePolicy`；别的机器人的名册要到它们下一次 `applyRolePolicy`（wake/queue/liveness 都会调）才刷新。测试里要显式 `api.applyRolePolicy(sessionId)`。别在文档里说“改了立刻全站生效”。
 - **空提示词不再删 section**：名册非空时 section 仍要注册（`sectionText` 只在 prompt 与 roster 都空时才为空）。旧 `role-system-prompt.test.js` 里「空提示词 → sections 为空」的断言已改成「保留名册」。
 - **旧宿主没有名册**：`wake.js` 的 `rolePromptText()` 仍只读 `role.prompt`（首唤前缀）；只有支持 agent 作用域 system prompt 的宿主才拿得到名册。旧宿主里名册只能通过 `baton_bot_list` 看；别给 wake 消息再加第二处名册注入。
 - **`baton_bot_list.running` 要取全量**：`api.listIssues({ state: 'in_progress', limit: 100000 })`；`queries.listIssues` 默认 `limit ?? 20` 会截断，不传大 limit 计数会少。`running` 只数 `in_progress`，不含 `ready` 排队；`mcp`/`skills` 原样返回 `null | string[]`。
-- **`description` 是角色第 11 个 RPC 参数（末尾追加）**：`wire.js` 与 `client.js` 的 `WORKBENCH_SPEC` 必须同步（`wire-contract.test.js` 钉住 slice(-3) = `mcp`,`skills`,`description`）；`service.js` 的 `botSave`/`roleSave` 要透传。旧宿主降级顺序：11 参 →（`arguments-invalid` 含 `description` 且说明未改）10 参 →（仍被拒/报 mcp/skills 且 access 未改）8 参；用户改过的字段宁可 `roleDescriptionNeedsRestart` / `roleAccessNeedsRestart` 也不能丢。`roleDraftPolicy` 同时给 `description` 与 `originalDescription`，否则旧草稿会被当成“改过”。
-- **`baton_bot_list` 的 `description`/`mcp`/`skills` 是模型看的能力面**：`description` 空时名册回退 prompt 第一行（截 80 字加 `…`），存库时 `normalizeDescription` trim 并截 200 字（`DESCRIPTION_MAX`）。摘要函数 `roleSummary` / `botRosterText` 在 `roles.js` 导出，纯函数单测在 `bot-roster.test.js`。
-- **UI**：能力说明是单行 `input`（`wb-role-description`，在头像提示后、提示词 textarea 前），别改成 textarea——`tool-groups.test.js` 取 `collect(tree, node => node.type === 'textarea')[0]` 仍必须是 rows=4 的 prompt。`client.js` 行数额度同步到 7142（本改动 +53 行，无预留）。
+- **种子 prompt 第一行是摘要**：`steward`/`verifier` 的 prompt 第一行是能力摘要、第二行起是角色指令；`steward` prompt 点名先 `baton_bot_list`。`seedRoles` 只插入缺失角色、**不覆盖已有机器人的 prompt**，所以既有机器人的名册摘要就是它现有 prompt 的第一行（长则截 80）。`client.js` 的 `ROLE_SEEDS` 兜底同步。
+- **RPC 仍是 10 参**：`wire.js`/`client.js` 的 `WORKBENCH_SPEC` 第 9、10 参是 `mcp`,`skills`（`wire-contract.test.js` 钉住 `slice(-2)`）；旧宿主只认 8 参时沿用 `staleAccessSignature` / `roleAccessNeedsRestart` 降级。不要再加 `description` 参数。
+- **UI**：`RoleBody` 没有能力说明输入框；提示词 textarea 仍是第一个 textarea（rows=4），别在它前面加别的 textarea。`client.js` 行数回到 7089（与改动前一致），`size-limit.test.js` LEGACY 保持 7089。

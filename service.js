@@ -137,8 +137,8 @@ export async function loadWorkbenchService(api) {
     /** Bot methods share the existing role registry and session bindings. */
     bots() { return this.roles() }
 
-    botSave(id, name, prompt, allow, deny, model, load, avatar, mcp, skills, description) {
-      return { bot: this.roleSave(id, name, prompt, allow, deny, model, load, avatar, mcp, skills, description).role }
+    botSave(id, name, prompt, allow, deny, model, load, avatar, mcp, skills) {
+      return { bot: this.roleSave(id, name, prompt, allow, deny, model, load, avatar, mcp, skills).role }
     }
 
     botDelete(id) { return this.roleDelete(id) }
@@ -158,7 +158,7 @@ export async function loadWorkbenchService(api) {
      * Create or replace a role; tools arrive as comma separated names, and the
      * MCP/skills selections as a JSON array of names, or '' for "all".
      */
-    roleSave(id, name, prompt, allow, deny, model, load, avatar, mcp, skills, description) {
+    roleSave(id, name, prompt, allow, deny, model, load, avatar, mcp, skills) {
       const split = text => typeof text === 'string' ? text.split(',').map(part => part.trim()).filter(part => part !== '') : []
       const parseSelection = text => {
         if (typeof text !== 'string' || text.trim() === '') return null
@@ -168,7 +168,7 @@ export async function loadWorkbenchService(api) {
         return parsed
       }
       const budget = Number.isFinite(load) && load >= 1 ? Math.floor(load) : 3
-      const role = api.saveRole({ id, name, avatar, description, prompt, allow: split(allow), deny: split(deny), model, load: budget, mcp: parseSelection(mcp), skills: parseSelection(skills) })
+      const role = api.saveRole({ id, name, avatar, prompt, allow: split(allow), deny: split(deny), model, load: budget, mcp: parseSelection(mcp), skills: parseSelection(skills) })
       return { role }
     }
 

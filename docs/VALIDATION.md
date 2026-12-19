@@ -3,7 +3,15 @@
 从 `AGENTS.md` 拆出（2026-11-22，AGENTS.md 已顶到宿主 65536 字节注入预算）。内容与拆分前逐字一致；
 结论的时效性以小节标题里的日期为准，最新一条在最上面。**未验证项不要当成已完成。**
 
-**最新一条（优先看）：Bot 能力说明与跨机器人名册（2026-12-19，分支 `feat/bot-roster`）**
+**最新一条（优先看）：Bot 名册摘要并回提示词第一行（2026-12-19，分支 `feat/roster-prompt-only`）**
+
+| 项目 | 结果 |
+|---|---|
+| 单测 | 全量 `npm test` **922 tests / 914 pass / 8 skipped / 0 fail**（上一版 923/915/8，去掉 1 个 description 专属测试）；`bot-roster.test.js` 改断言 prompt 第一行派生 `summary`；`wire-contract.test.js` 回到 10 参（`slice(-2)`）；`wire-panel-state.test.js` 草稿形状恢复；`service.test.js` 去掉第 11 参断言；`size-limit.test.js` 通过（client.js 回到 7089）；`npm pack --dry-run` 65 files |
+| 行为 | 去掉 `role.description` 字段、面板能力说明输入、RPC 第 11 参、`staleDescriptionSignature`/`roleDescriptionChanged`；`roleSummary` 取 prompt 第一个非空行（80 字截断加 `…`），`botRosterText` 注入同一条 `workbench:bot-role` section 且签名含整段；`baton_bot_list` 返回派生 `summary` 以及 `mcp/skills/load/running`（`baton_bot_save` 无 description 参数）；种子 prompt 改为「第一行摘要 + 换行 + 完整指令」；RPC 仍 10 参，旧宿主 8 参降级沿用 `staleAccessSignature`/`roleAccessNeedsRestart` |
+| 未验证 | 真实 DSH 宿主浏览器与真实 LLM 读名册后的分工效果；`host-smoke` 仍是已知 `/plugins/events` 404 基线 |
+
+**历史条目：Bot 能力说明与跨机器人名册（2026-12-19，分支 `feat/bot-roster`；同日已按用户意见合并回提示词第一行，见上条）**
 
 | 项目 | 结果 |
 |---|---|

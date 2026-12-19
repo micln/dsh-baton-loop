@@ -11,7 +11,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 
 | 文件 | 内容 |
 |---|---|
-| [`docs/HANDOFF-2026-12-19-bot-roster.md`](docs/HANDOFF-2026-12-19-bot-roster.md) | Bot 能力说明 `description`、跨机器人名册注入 system prompt section、`baton_bot_list` 增 `mcp`/`skills`/`running`、RPC 第 11 参与旧宿主降级 |
+| [`docs/HANDOFF-2026-12-19-bot-roster.md`](docs/HANDOFF-2026-12-19-bot-roster.md) | Bot 名册：提示词第一行即能力摘要、跨机器人名册注入 system prompt section、`baton_bot_list` 的 `summary`/`mcp`/`skills`/`running`、种子提示词第一行约定 |
 | [`docs/HANDOFF-2026-12-19-context-prompt.md`](docs/HANDOFF-2026-12-19-context-prompt.md) | 唤醒简报与 Bot 提示词注入：issue_get 补字段/评论游标、stageBrief 瘦身、payload 摘要、agent 作用域 system prompt section 与旧宿主回退、重复注入竞态与意图冻结 |
 | [`docs/HANDOFF-2026-12-19-architecture-ports.md`](docs/HANDOFF-2026-12-19-architecture-ports.md) | 架构端口化：`host-dsh.js` 适配器 / 端口契约 / 边界棘轮 / 模块去 ctx；端口语义、行为变化、未做的 client 拆分与加宿主调用的流程 |
 | [`docs/HANDOFF-2026-12-19-bot-mcp-skills.md`](docs/HANDOFF-2026-12-19-bot-mcp-skills.md) | 工具目录空白修复（0.3 `getAll(scope)` + preset scope）；按机器人 MCP/skills 白名单的数据模型、生效机制、被遮蔽机制、旧宿主降级与未验证边界 |
@@ -80,7 +80,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 | `plugin-config.js` / `restart.js` | `DEFAULTS` + `normalizeConfig`；面板「重启 DSH」的垫片与 `restartHost` | 是（经 `plugin-*.test.js`） |
 | `emit-event.js` | 单事件写入路径：项目文件（intent→事件→issue/task）→本地总线，失败隔离到项目 | 同上 |
 | `projects.js` / `settings-api.js` | 项目归属与 `.baton/` 快照刷新、`projectAvailable` 闸门、`knob()`；设置两层与两个面板 RPC | 同上 |
-| `roles.js` / `queue.js` / `liveness.js` | 机器人（角色）与工具策略（含按机器人 MCP 过滤、skills 作用域遮蔽 `applyRoleSkills`；`description` 能力说明与 `botRosterText` 跨机器人名册；提示词+名册按 agent 作用域 system prompt section 注入、旧宿主回退首唤醒前缀）；自动认领与按并发启动；停滞续跑 | 同上 |
+| `roles.js` / `queue.js` / `liveness.js` | 机器人（角色）与工具策略（含按机器人 MCP 过滤、skills 作用域遮蔽 `applyRoleSkills`；提示词第一行摘要 `roleSummary` 与 `botRosterText` 跨机器人名册；提示词+名册按 agent 作用域 system prompt section 注入、旧宿主回退首唤醒前缀）；自动认领与按并发启动；停滞续跑 | 同上 |
 | `agent-sessions.js` / `wake.js` / `wake-message.js` | 会话创建/续接与预设挂载；一次唤醒的投递；唤醒文案 | 同上 |
 | `queries.js` / `commands-api.js` / `ingress-http.js` | 面板只读查询；写命令（指派/建单/评论…）；HTTP 入口 | 同上 |
 | `auto-review.js` / `notify.js` | 提交后自动派审（dispatch 侧生产者）；出站通知（dispatch 消费方，通用 JSON / 钉钉） | 是（`plugin-auto-review.test.js`、`notify.test.js`） |
@@ -96,7 +96,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 | `issue.js` | issue/task 状态机与事件处理辅助函数；共享历史不得回放覆盖状态文件；`acceptanceGaps` 有 command 断言要求同 criterionId + command trim 后相等 + `exitCode===0` | 是（`issue.test.js`） |
 | `flows.js` | 面板「关系」tab 的状态/事件模型定义：状态含义、13+3 条设计迁移、29 种事件、8 类触发器、5 类消费方。**不读事件日志、不统计历史**；迁移由 `flows.test.js` 逐条对 `foldIssue`/`foldTask` 验证。按项目自定义的接缝在 `buildFlows()`：项目有 `.baton/stages.json` 时带上 `stages`/`stageFlow` 并返回 `source: 'project'`。设计原文 [`docs/FLOWS.md`](docs/FLOWS.md) | 是（`flows.test.js`） |
 | `store.js` | storage-domain 表封装 + 同步影子（未落盘的写立刻可读）；`peek` 只读引用不拷贝，落盘成功后 `confirmWrite` 清 shadow 与 `latestWrites`，失败写/旧 generation 保护不变 | 是（plugin-*.test 用内存 stub；`store-write.test.js`） |
-| `tools.js` / `tools-progress.js` / `tools-ci.js` / `tools-stages.js` / `tools-issue.js` | 19 个 agent 工具（手写 ToolDefinition，不 import 宿主）；`baton_bot_list` 返回 `description`/`mcp`/`skills`/`load`/`running`；`baton_progress_update`、`baton_issue_link`、`baton_stage_advance` 在后三者 | 是 |
+| `tools.js` / `tools-progress.js` / `tools-ci.js` / `tools-stages.js` / `tools-issue.js` | 19 个 agent 工具（手写 ToolDefinition，不 import 宿主）；`baton_bot_list` 返回 `summary`（prompt 第一行派生）/`mcp`/`skills`/`load`/`running`；`baton_progress_update`、`baton_issue_link`、`baton_stage_advance` 在后三者 | 是 |
 | `stage-model.js` / `stages.js` / `stage-store.js` / `tools-stages.js` | 多阶段：定义校验与 `foldStage`（`foldIssue` 末尾调用，无阶段时原样返回）、阶段文案；运行时推进/gate/轮次与超时升级（挂在心跳 sweep 与 `beforeRecovery`）、首阶段 `bot` 开工前对齐（`startStage`，缺 bot 自动阻断）；`stage-store.js` 是面板编辑器的读写（锁 + sha256 revision + 备份 + 原子替换）；`baton_stage_advance` 与最后阶段提交校验（见 [`docs/STAGES.md`](docs/STAGES.md)） | 是（`stage-model.test.js`、`plugin-stages.test.js`、`stages-ui.test.js`） |
 | `mcp-http.js` / `tool-names.js` | `POST /mcp` Streamable HTTP MCP（JSON-RPC initialize/ping/tools list+call；Bearer token、Origin、1 MiB 限制、参数 JSON-Schema 校验；无状态无 SSE）；`buildTools(api)` 同源工具定义；旧 `wb_*`/`wb_role_*` → `baton_*`/`baton_bot_*` 归一化 | 是（`mcp-http.test.js`、`plugin-mcp.test.js`、`tool-names.test.js`） |
 | `progress.js` | 需求进度记录：截断、patch 校验、折叠、打回批注、唤醒节（见 [`docs/PROGRESS.md`](docs/PROGRESS.md)） | 是（`progress.test.js`） |
@@ -125,7 +125,7 @@ WB_DEBUG=1 dsh --profile <p> ...  # 启动轨迹写 /tmp/wb-workbench-debug.log
 
 完整记录（最新一条在最上面，含真实宿主冒烟、真实模型端到端、三态建需求、重启按钮）见 [`docs/VALIDATION.md`](docs/VALIDATION.md)。
 
-- **最新：2026-12-19 Bot 能力说明与跨机器人名册**：`role.description`（≤200 字，面板基本信息单行输入）；`botRosterText` 把其他机器人的 `id（名称）：说明` 拼进每个机器人的 `workbench:bot-role` system prompt section（无说明回退 prompt 第一行，按 id 排序、排除自己，签名含名册所以别的机器人改动在下一次 apply 刷新）；`baton_bot_list` 增 `description`/`mcp`/`skills`/`running`；`baton_bot_save`/`roleSave`/`botSave` 第 11 参 `description`，旧宿主 11→10→8 参降级且改过的说明不静默丢；steward/verifier 种子带说明，steward prompt 点名先 `baton_bot_list` 看能力与余量。全量 `npm test` **923 tests / 915 pass / 8 skipped / 0 fail**，`client.js` 额度 7142；详见 [`docs/HANDOFF-2026-12-19-bot-roster.md`](docs/HANDOFF-2026-12-19-bot-roster.md)。
+- **最新：2026-12-19 Bot 名册摘要并回提示词第一行**：去掉独立 `role.description`（面板输入/RPC 第 11 参/草稿字段/旧宿主降级一并移除）；`roleSummary` 取提示词第一个非空行（80 字截断），`botRosterText` 把其他机器人的 `id（名称）：摘要` 拼进 `workbench:bot-role` section（签名含整段，下一次 apply 刷新，排除自己）；`baton_bot_list` 返回派生 `summary` + `mcp`/`skills`/`load`/`running`；seed 提示词第一行是摘要、第二行起角色指令；RPC 仍 10 参（末尾 mcp/skills），旧宿主 8 参降级沿用原逻辑；`client.js` 行数回到 7089。全量 `npm test` **922 tests / 914 pass / 8 skipped / 0 fail**；详见 [`docs/HANDOFF-2026-12-19-bot-roster.md`](docs/HANDOFF-2026-12-19-bot-roster.md)。
 - **上一条：2026-12-19 上下文简报与提示词注入优化（已合并 master）**：`issue.started`/`issue.recovery` 简报加 `baton_issue_get` 指引；payload 摘要按类型生成、带截断标记与指引；`baton_issue_get` 增 worktree/leadSessionId/workspace*/stageDefs 与 `beforeCommentId`/`afterCommentId` 评论游标分页；`stageBrief` 多上游只给最近阶段全文、更早仅摘要；Bot 提示词改注入 agent 作用域 system prompt section（`workbench:bot-role`，order 450），旧宿主回退首唤醒前缀；修同一批 pump 两次唤醒重复注入（marker 在 followup 后立即写、intent 冻结 `rolePromptText`）。全量 `npm test` **915 pass / 0 fail**；详见 HANDOFF 文档。
 - **最新：2026-12-19 `baton_issue_submit` 仅 lead 会话可调用**：emit 前比对 `issue.leadSessionId`，子会话/MCP/无 lead 的需求一律拒绝（不写事件、不改状态）；子会话用 `baton_task_complete` 回报。全量 `npm test` **890 tests / 882 pass / 8 skipped / 0 fail**，详见 `docs/VALIDATION.md` 与 `docs/LIFECYCLE.md`。
 - **最新：2026-12-19 派发启动失败投影与坏 task 记录（工作树）**：`dispatch-loop.dispatch()` 对 `task.dispatched` 的 `createAgent`/挂预设失败（错误带 `wakeFailure:'session_start_failed'`，会话已回滚）发 `task.failed`（原因、`notify:true` 回派发者、stable dedupe）并 ack 原事件；`delivery uncertain` 等其它错误仍原重试。`liveness.reconcileStalledTasks` 遇 `session not found` 第一次就按 `stopTask` 发 `task.failed` + `issue.blocked`（`stopReason`/`issueReason`），不耗 `maxTaskAttempts`、重复 sweep 不重发；能 resume 的不算。新增 `dispatch-failure.test.js` 3 条；全量 `npm test` **889 tests / 889 pass / 0 fail**（2026-12-19 实测）；文档同步 README 双语 / LIFECYCLE / HARD-CONSTRAINTS / VALIDATION。
