@@ -38,7 +38,7 @@
 
 决定：**单独记录在 `progress.rejection`，只保留最近一次**，不追加进 `blocker`。
 
-- 不丢信息：`commands-api.reviewIssue` 新增可选 `note`，reject 时写进 `issue.reviewed` payload，`foldIssue` 用 `rejectionProgress` 存为 `rejection`。面板（`service.reviewIssue` 的 `body`）与 `wb_issue_review` 的 `body` 都会传；它们照旧先发一条评论，完整历史在评论流。
+- 不丢信息：`commands-api.reviewIssue` 新增可选 `note`，随 `issue.reviewed` 的 `note` 走：reject 时由 `foldIssue` 用 `rejectionProgress` 存为 `rejection`，accept 时存为需求的 `acceptedNote`（`issueView` / `wb_issue_get` 可读，面板显示「验收批注」）。面板（`service.reviewIssue` 的 `body`）与 `wb_issue_review` 的 `body` 都传 `note`；**不再**先发一条 `issue.commented`，避免在验收前唤醒会话或打回时双唤醒。
 - 不重复堆积：每次打回覆盖上一条 `rejection`；`blocker` 是 agent 自己的话，不被验收人改写，也不会每轮叠一段「打回：…」。验收通过不动 `progress`。
 
 ## 工具

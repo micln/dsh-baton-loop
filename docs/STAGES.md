@@ -76,6 +76,8 @@
 | `reviewer` | `issue.stage_gate` → `issue.review_requested` | 需求进 `awaiting_acceptance`，复用自动派审：新会话、绑审查机器人、`wake: fresh`，`dedupeKey = stage-review:<gate 事件 id>`，派审过期检查沿用 `reviewStillWanted`。审查员 `wb_issue_review` accept → 进下一阶段；reject → `issue.stage_rejected` 回本阶段、计一轮、按原会话唤醒并带批注 |
 | `human` | `issue.stage_gate` | 需求进 `awaiting_acceptance`，不派审查员。面板的「通过 / 打回」（`reviewIssue`）放行；会话（包括其他 agent）调用 `wb_issue_review` 会被拒绝 |
 
+**reviewer gate 的派审可恢复（2026-12-19）**：`issue.stage_gate` 先落盘，`issue.review_requested` 是由 `stages.sweep()` 幂等重试的派生动作。sweep 扫 `awaiting_acceptance` + `stageGate.gate='reviewer'` + `stageGate.stage===issue.stage` 的需求；若 `reviewRequest` 已指向该 `submittedEventId` 就跳过，否则从本地 log 读回 gate 事件重建 output/evidence，用原 `dedupeKey = stage-review:<gate 事件 id>` 补发请求。`requestReviewer`/补派失败只写 `runtime.status.lastStageReviewError`（带 issueId），不阻塞其它需求；静默时段 sweep 不跑，结束后再补。被预算/静默/深度闸门压掉的 `review_requested` 仍会投影为 `status:'requested'`，sweep 不会重复派审（人仍可终审）。`advanceStage` 的 best-effort 派审失败不再把已提交的 gate 抛成不可恢复错误。
+
 **human gate 为什么复用 `awaiting_acceptance` 而不加子状态**：它本来就表示「这条需求的执行会话做完了，等人/审查员判」，面板已有通过/打回按钮、并发槽释放、通知；加新状态要改 `ISSUE_TRANSITIONS`、`flows`、`wire`/`client` 的状态枚举，且违背「不改 client/wire」。区分靠 `stageGate`：`commands-api.reviewIssue` 先问 `stages.gated(issue)`，是阶段 gate 就交给 `stages.decide()`，不是就走原验收路径——所以 gate 放行**不是**验收：不写 `acceptedBy`、不跑需求级证据门禁、不退役会话。自己放行自己被拒（`leadSessionId` / 发起推进的会话）。
 
 阶段 gate 等待期间，执行会话不会被退役（`issue.stage_gate` 不在退役触发里），打回时在原会话继续。
