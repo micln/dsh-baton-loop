@@ -5007,7 +5007,7 @@ window.__ModuleLoader__.load({
       reliveCooldownMs: ['settingsReliveCooldown', 'settingsHelpReliveCooldown'],
       perIssueWakeBudget: ['settingsWakeBudget', 'settingsHelpWakeBudget'],
       worktreeMode: ['settingsWorktree', 'settingsHelpWorktree'],
-      autoReviewer: ['settingsAutoReviewer', 'settingsHelpAutoReviewer'],
+      autoReviewer: ['settingsAutoReviewer', 'settingsHelpAutoReviewer'], mrReviewer: ['settingsMrReviewer', 'settingsHelpMrReviewer'],
       humanFinalAcceptance: ['settingsHumanFinal', 'settingsHelpHumanFinal', 'settingsHumanFinalOn'],
       reviewerDifferentModel: ['settingsReviewerModel', 'settingsHelpReviewerModel', 'settingsReviewerModelOn'],
       requireCiPass: ['settingsRequireCi', 'settingsHelpRequireCi', 'settingsRequireCiOn'],
@@ -5022,7 +5022,7 @@ window.__ModuleLoader__.load({
     function settingsControlKind(field) {
       if (field?.key === 'autoAssignRole') return 'role'
       if (field?.key === 'wakePreset') return 'preset'
-      if (field?.key === 'autoReviewer') return 'reviewer'
+      if (field?.key === 'autoReviewer' || field?.key === 'mrReviewer') return 'reviewer'
       if (field?.kind === 'enum') return Array.isArray(field.options) && field.options.length > 0 ? 'enum' : 'text'
       return field?.kind === 'bool' ? 'check' : field?.kind === 'int' ? 'number' : 'text'
     }
