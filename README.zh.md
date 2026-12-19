@@ -169,7 +169,7 @@ HTTP 入口收到的 GitHub 事件（`pull_request`、`check_suite`、`check_run
 
 GitHub webhook 的 `issue_comment`（仅 PR 评论）、`pull_request_review_comment`、`pull_request_review` 与 `pull_request`（`opened` / `reopened` / `synchronize`）会关联回需求：MR 评论写成 `issue.commented` 并唤醒跟进会话（已验收需求重开），新 PR 提交则为 `mrReviewer` 机器人新开一个只读代码审查会话（默认关；在 profile、项目设置或设置页填机器人 id，独立于 `autoReviewer`）。generic 发送方可 POST `{ "kind": "mr_comment", … }` 或 `{ "kind": "pr", "action": "synchronize", … }` 载荷；`ingress.github.ignoreAuthors`（仅认 profile config）用于跳过指定评论作者。细节、载荷示例与限制见 [`docs/MR-LINK.md`](docs/MR-LINK.md)。
 
-不想配 webhook 时：在面板「设置」里选「自动发现关联 MR」（`mrWatch`），用本机已安装并已登录的 `gh` / `glab` / `gt` 读取 worktree 需求的 MR 信息与评论；对应 CLI 必须已登录（`gh auth login` / `glab auth login` / `gt auth login`）。它复用同一条 `external.received` → MR 联动链路，不依赖公网入口。`auto` 按 workspace 的 git remote 选 CLI，显式 `gh` / `glab` / `gt` 则直接使用对应 CLI。`mrWatch` 也可写在 profile 或项目设置（`mrWatch: auto`），但面板保存的值优先于 profile；`mrReviewer`（审查机器人开关）与 `mrWatch` 独立。默认每 60s 轮询（`mrWatchIntervalMs`，仅认 profile config，下限 5000ms）。细节见 [`docs/MR-LINK.md`](docs/MR-LINK.md) §13。
+不想配 webhook 时：在面板「设置」里选「自动发现关联 MR」（`mrWatch`），用本机已安装并已登录的 `gh` / `glab` / `gt` 读取 worktree 需求的 MR 信息与评论；对应 CLI 必须已登录（`gh auth login` / `glab auth login` / `gt auth login`）。它复用同一条 `external.received` → MR 联动链路，不依赖公网入口。`auto` 按 workspace 的 git remote 选 CLI，显式 `gh` / `glab` / `gt` 则直接使用对应 CLI。`mrWatch` 也可写在 profile 或项目设置（`mrWatch: auto`），但面板保存的值优先于 profile；`mrReviewer`（审查机器人开关）与 `mrWatch` 独立。默认每 60s 轮询（`mrWatchIntervalMs`，仅认 profile config，下限 5000ms）。首次成功读取某个 PR 的评论时只记录基线，之后才 emit 新出现的评论（给 accepted 需求启用自动发现不会重放历史评论或唤醒它）。细节见 [`docs/MR-LINK.md`](docs/MR-LINK.md) §13。
 
 ## 每条需求独立 worktree（可选）
 
