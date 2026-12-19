@@ -41,7 +41,9 @@ const LEGACY = {
   // chip (feat/session-jump-back), the baton_* tool rename + MCP surface
   // (feat/mcp-endpoint), and the worktree manual merge / PR-MR actions
   // (feat/worktree-merge-actions). Combined final count: 7088. No headroom.
-  'client.js': 7088,
+  // 7089 carries the detail-header project/time row (1d87701) together with the
+  // visible jump-back chip label (feat/jump-back-visible): +1 line each, none spare.
+  'client.js': 7089,
 }
 
 const dir = new URL('.', import.meta.url)
