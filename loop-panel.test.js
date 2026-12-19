@@ -47,6 +47,7 @@ test('every host settings field is rendered with a label, help line and a fittin
   }
   const kinds = Object.fromEntries(fields.map(field => [field.key, core.settingsControlKind(field)]))
   assert.equal(kinds.autoReviewer, 'reviewer', 'a bot dropdown with an "off" choice, not free text')
+  assert.equal(core.settingsControlKind({ key: 'mrReviewer', kind: 'text' }), 'reviewer', 'MR auto review uses the same bot dropdown with an "off" choice')
   assert.equal(kinds.worktreeMode, 'enum')
   for (const key of ['humanFinalAcceptance', 'reviewerDifferentModel', 'requireCiPass', 'devMode']) {
     assert.equal(kinds[key], 'check')
@@ -58,8 +59,8 @@ test('every host settings field is rendered with a label, help line and a fittin
   // An older host sends no options: the enum falls back to a text box.
   assert.equal(core.settingsControlKind({ key: 'worktreeMode', kind: 'enum', options: null }), 'text')
   // The form carries the new fields so a save names them explicitly.
-  const form = core.settingsFormValues({ autoReviewer: '', humanFinalAcceptance: true, requireCiPass: false, worktreeMode: 'off' }, {}, 'global')
-  assert.deepEqual([form.autoReviewer, form.humanFinalAcceptance, form.requireCiPass, form.worktreeMode], ['', 'true', 'false', 'off'])
+  const form = core.settingsFormValues({ autoReviewer: '', mrReviewer: 'bot-a', humanFinalAcceptance: true, requireCiPass: false, worktreeMode: 'off' }, {}, 'global')
+  assert.deepEqual([form.autoReviewer, form.mrReviewer, form.humanFinalAcceptance, form.requireCiPass, form.worktreeMode], ['', 'bot-a', 'true', 'false', 'off'])
 })
 
 test('"Needs me" only takes blocks a human must clear', () => {
