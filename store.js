@@ -188,6 +188,22 @@ export class Store {
     return value === undefined ? undefined : normalizeJsonValue(value)
   }
 
+  /**
+   * Read one live record without copying or normalizing its value. Validation
+   * paths use this to check existence/identity; callers must not mutate it.
+   */
+  peek(table, key) {
+    if (this.projectSnapshots.has(table)) {
+      const project = this.projectSnapshots.get(table).get(key)
+      if (project !== undefined || table !== 'tasks') return project
+    }
+    const stored = toPathKey(key)
+    const local = this.shadowOf(table).get(stored)
+    const value = local !== undefined ? (local === DELETED ? undefined : local) : this.table(table).get(stored)
+    if (this.projectSnapshots.has(table) && table === 'tasks' && value?.localOnly !== true) return undefined
+    return value
+  }
+
   /** Iterate one table's records as `[key, value]` pairs, shadow applied. */
   entries(table) {
     if (this.projectSnapshots.has(table) && table !== 'tasks') return [...this.projectSnapshots.get(table).entries()]

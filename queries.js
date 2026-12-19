@@ -61,9 +61,12 @@ function storedEventProject(reader, eventId) {
  * without a bus fall back to their `entries('log')` table view.
  */
 function logMetadata(bus, store) {
-  if (typeof bus?.logIndexEntries === 'function') {
+  const read = typeof bus?.validatedLogIndexEntries === 'function'
+    ? () => bus.validatedLogIndexEntries()
+    : typeof bus?.logIndexEntries === 'function' ? () => bus.logIndexEntries() : undefined
+  if (read !== undefined) {
     try {
-      return bus.logIndexEntries().map(entry => ({ key: entry.key, seq: entry.seq }))
+      return read().map(entry => ({ key: entry.key, seq: entry.seq }))
     } catch { /* fall through to the store view */ }
   }
   const entries = []

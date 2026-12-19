@@ -406,6 +406,33 @@ test('logIndexEntries follows shared version invalidation and hands out copies',
   assert.deepEqual(first.logIndexEntries().map(entry => entry.seq), [1, 2, 3], 'a foreign append invalidates the index')
 })
 
+test('validatedLogIndexEntries rebuilds once when a live row vanishes without a version bump', () => {
+  const raw = memoryStore()
+  const store = countingStore(raw)
+  const bus = new Bus(store, { maxDepth: 3, now: () => 1 })
+  const events = [1, 2, 3].map(index => bus.append({ ...base, dedupeKey: `valid-${index}` }).event)
+  assert.deepEqual(bus.validatedLogIndexEntries().map(entry => entry.seq), [1, 2, 3])
+  assert.equal(store.counts.log, 1)
+  raw.del('log', events[1].id)
+  assert.deepEqual(bus.validatedLogIndexEntries().map(entry => entry.seq), [1, 3])
+  assert.equal(store.counts.log, 2, 'one initial build plus one stale rebuild')
+  assert.deepEqual(bus.validatedLogIndexEntries().map(entry => entry.seq), [1, 3])
+  assert.equal(store.counts.log, 2, 'the rebuilt index validates warm without rescanning')
+})
+
+test('validatedLogIndexEntries detects a live row whose sequence moved under the same key', () => {
+  const raw = memoryStore()
+  const bus = new Bus(raw, { maxDepth: 3, now: () => 1 })
+  const events = [1, 2].map(index => bus.append({ ...base, dedupeKey: `moved-${index}` }).event)
+  assert.deepEqual(bus.validatedLogIndexEntries().map(entry => entry.seq), [1, 2])
+  const original = raw.get('log', events[1].id)
+  raw.put('log', events[1].id, { event: { ...original.event, seq: 5 } })
+  assert.deepEqual(bus.validatedLogIndexEntries().map(entry => ({ key: entry.key, seq: entry.seq })), [
+    { key: events[0].id, seq: 1 },
+    { key: events[1].id, seq: 5 },
+  ])
+})
+
 test('since returns copies that cannot corrupt the cached index or the stored log', () => {
   const store = memoryStore()
   const bus = new Bus(store, { maxDepth: 3, now: () => 1 })

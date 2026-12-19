@@ -306,12 +306,47 @@ export class Bus {
     return this.liveEvent(entry) !== undefined
   }
 
+  /** Live row for metadata validation; use the store's non-copying peek when available. */
+  validationEvent(key) {
+    const row = typeof this.store.peek === 'function' ? this.store.peek('log', key) : this.store.get('log', key)
+    return row?.event
+  }
+
   /**
    * Seq-ordered log metadata (record key + sequence), oldest first.
    * Payloads are not cached: callers read live rows on demand.
    */
   logIndexEntries() {
     return this.orderedLogIndex().entries.map(entry => ({ key: entry.key, seq: entry.seq }))
+  }
+
+  /**
+   * Seq-ordered log metadata checked against the live rows. A row deleted or
+   * moved without a meta/seq bump invalidates the index and rebuilds it once;
+   * if validation still fails, fall back to the store's log table view.
+   */
+  validatedLogIndexEntries() {
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const entries = this.orderedLogIndex().entries
+      let stale = false
+      for (const entry of entries) {
+        const live = this.validationEvent(entry.key)
+        if (live === undefined || live === null || live.seq !== entry.seq || live.id !== entry.key) {
+          stale = true
+          break
+        }
+      }
+      if (!stale) return entries.map(entry => ({ key: entry.key, seq: entry.seq }))
+      this.logIndex = undefined
+    }
+    const entries = []
+    for (const [key, row] of this.store.entries('log')) {
+      const event = row?.event
+      if (event === undefined || event === null) continue
+      entries.push({ key, seq: event.seq })
+    }
+    entries.sort((left, right) => left.seq - right.seq)
+    return entries
   }
 
   /** Events with a sequence number above `cursor`, oldest first. */

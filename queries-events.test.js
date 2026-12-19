@@ -12,13 +12,14 @@ import { Bus } from './bus.js'
  * cursor must reach events below the newest page — the whole reason the tab
  * exists is that "283 events" used to hide all but a count.
  */
-function queriesOf({ events = [], projects = {}, decisions = {}, registered, entriesOnly = false, counts } = {}) {
+function queriesOf({ events = [], projects = {}, decisions = {}, registered, entriesOnly = false, counts, onTables } = {}) {
   const tables = {
     log: Object.fromEntries(events.map(event => [event.id, { event }])),
     meta: Object.fromEntries(Object.entries(projects).map(([key, value]) => [toPathKey(key), { value }])),
     decisions: Object.fromEntries(Object.entries(decisions).map(([key, decision]) => [key, { decision }])),
     issues: {},
   }
+  onTables?.(tables)
   const entries = table => {
     if (counts !== undefined) counts.entries[table] = (counts.entries[table] ?? 0) + 1
     return Object.entries(tables[table] ?? {})
@@ -28,7 +29,15 @@ function queriesOf({ events = [], projects = {}, decisions = {}, registered, ent
     const rows = tables[table] ?? {}
     return rows[table === 'meta' ? toPathKey(key) : key]
   }
-  const store = entriesOnly ? { entries } : { entries, get }
+  const peek = (table, key) => {
+    if (counts !== undefined) {
+      counts.peeks ??= {}
+      counts.peeks[table] = (counts.peeks[table] ?? 0) + 1
+    }
+    const rows = tables[table] ?? {}
+    return rows[table === 'meta' ? toPathKey(key) : key]
+  }
+  const store = entriesOnly ? { entries } : { entries, get, peek }
   return createQueries({
     ctx: { get: () => undefined, agents: { list: () => [] } },
     runtime: { store, ...(entriesOnly ? {} : { bus: new Bus(store, { maxDepth: 3 }) }) },
@@ -337,6 +346,7 @@ test('listEvents point-reads projects and decisions instead of copying meta and 
   assert.equal(counts.gets.decisions, 7, 'decisions are fetched only for the page')
   assert.equal(counts.gets.log, 7, 'only the seven page events read their payloads')
   assert.equal(counts.gets.meta, 41, 'one point read per event for project attribution, plus the index version')
+  assert.equal(counts.peeks.log, 40, 'metadata validation peeks every live row without copying payloads')
 })
 
 test('listEvents still works against a minimal entries-only store double', () => {
@@ -377,6 +387,7 @@ test('a 5000-event listEvents stays point-query based across pages', () => {
   assert.equal(counts.entries.decisions ?? 0, 0)
   assert.equal(counts.entries.log, 1, 'the warm bus index is not rebuilt per page')
   assert.equal(counts.gets.log, 800, 'only the four pages of payloads are read')
+  assert.equal(counts.peeks.log, 20000, 'each page validates the cached metadata against live rows')
 })
 
 test('workspace-filtered pages cover every matching event once with stable totals and chips', () => {
@@ -440,5 +451,45 @@ test('a 3000-event listEvents reads only page payloads across repeated calls', (
   }
   assert.equal(counts.entries.log, 1, 'the lazy index reads the log table once')
   assert.equal(counts.gets.log, 500, 'ten pages read ten times fifty event payloads')
+  assert.equal(counts.peeks.log, 30000, 'ten pages peek all 3000 live rows without copying them')
   assert.equal(counts.gets.decisions, 500)
+})
+
+test('listEvents drops a live-deleted log row even after the bus index was warmed', () => {
+  const events = [eventAt(1), eventAt(2), eventAt(3)]
+  const projects = {
+    'eventProject:ev-1': { workspaceId: 'ws-a', path: '/code/alpha' },
+    'eventProject:ev-2': { workspaceId: 'ws-a', path: '/code/alpha' },
+    'eventProject:ev-3': { workspaceId: 'ws-b', path: '/code/beta' },
+  }
+  const decisions = {
+    'dispatch-2': { eventId: 'ev-2', seq: 2, level: 'L2', mode: 'reuse', reason: 'ok', decidedAt: 2 },
+  }
+  let tables
+  const queries = queriesOf({
+    events,
+    projects,
+    decisions,
+    registered: [{ id: 'ws-a', title: 'Alpha' }],
+    onTables: value => { tables = value },
+  })
+  const warmed = queries.listEvents({ limit: 10 })
+  assert.equal(warmed.total, 3)
+  assert.deepEqual(warmed.items.map(item => item.seq), [3, 2, 1])
+  assert.equal(warmed.hasMore, false)
+
+  delete tables.log['ev-3']
+  const after = queries.listEvents({ limit: 10 })
+  assert.equal(after.total, 2, 'the deleted row is no longer counted')
+  assert.deepEqual(after.items.map(item => item.seq), [2, 1])
+  assert.equal(after.hasMore, false)
+  assert.deepEqual(after.projects.map(item => [item.key, item.count]), [['ws-a', 2]])
+  assert.equal(after.items[0].decision.mode, 'reuse')
+
+  delete tables.log['ev-1']
+  const page = queries.listEvents({ limit: 1 })
+  assert.equal(page.total, 1)
+  assert.deepEqual(page.items.map(item => item.seq), [2])
+  assert.equal(page.hasMore, false)
+  assert.deepEqual(page.projects.map(item => [item.key, item.count]), [['ws-a', 1]])
 })
