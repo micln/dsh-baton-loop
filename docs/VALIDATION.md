@@ -11,7 +11,7 @@
 | 单测 | `npm test` **652 pass / 0 fail**（基线 605；新增 47：store-write 14、plugin-review-wake 9、ingress-http 6、stage-review-recovery 5、bus/queries-events 等 13） |
 | 覆盖 | 问题 1–9：`Store.flush` 失败生命周期、review 批注不先唤醒/不双唤醒、评论不触发 promotion、ingress 256 KiB 上限 + 413、`wakeCounts` 跳过字符串 suppression、`deadLetters` 只留真死信、`issueView` 透传 `start`、stage reviewer gate 幂等补派、`Bus.since` 索引与 `listEvents` 点查 |
 | 性能（worker 实测，5000 事件） | `since` 100 次（limit 50）约 1832ms → 30ms；`listEvents` 5 次约 240ms → 145ms |
-| 未验证 | 未重跑真实宿主冒烟 / 真实 LLM / 真实 webhook；未做全表 retention（log/dedupe/decisions 仍无上限，刻意保留，见 AGENTS） |
+| 未验证 | 真实宿主冒烟：当前 `dsh 0.3.0-rc.4` 下 `/plugins/events` 返回 404，基线 `97be4dd` 同样失败（环境/宿主版本问题，非本次回归，未取得通过结果）；真实 LLM / 真实 webhook 未测；未做全表 retention（log/dedupe/decisions 仍无上限，刻意保留，见 AGENTS） |
 | 文档 | AGENTS、HARD-CONSTRAINTS、WORKSPACE-DEV 坑库、双语 README、CI-LINK、STAGES、PROGRESS、LIFECYCLE、PANEL-CLIENT、REVIEW-NOTIFY 同步 |
 
 **上一条：面板接入四批能力（2026-11-30，分支 `feat/panel-loop`）**

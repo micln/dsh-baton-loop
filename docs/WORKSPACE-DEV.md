@@ -298,6 +298,7 @@ git tag vX.Y.Z && git push origin vX.Y.Z
 | 2026-12-19 | `dsh-workbench` 一次瞬时写失败后每次 `flush()` 都返回 false；修第一版时同键背靠背写入又让旧失败重试把新值覆盖回旧值 | 写失败要有生命周期（首次 flush 报 false 并留 `lastWriteError`，之后 flush 重试，成功清错）；每个 record 用单调 generation 判断最新写，旧 op 的失败/重试不得记录或覆盖新值；测试要覆盖背靠背同键写、retry await 期间的新写、del↔put 互相取代 | `store.js` `failedWrites`/`writeSeq`/`latestWrites`；`store-write.test.js` 14 条；`dsh-workbench` 652 测试全绿时合入 |
 | 2026-12-19 | `wakeCounts` 把被 budget/quiet_hours 压掉的唤醒算作已送达；单测全绿因为 fixture 用了 boolean，而生产记录是字符串 | 过滤枚举字段用真值/非空判断而不是 `=== true`；单测 fixture 从真实生产 record 抄形状（或在 dispatch 后读真实表），布尔假数据会掩盖类型漂移 | `service.js` `if (decision.suppressed) continue`；`index.js` 存 `suppressed: verdict.suppressed`（字符串）；`service.test.js` 新增 `'budget'` 回归，真实 dispatch 复现曾得 2 次而实际 1 次 |
 | 2026-12-19 | 带批注的验收（面板/agent 工具）会先唤醒并复活已退休的跟进会话；打回被评论和 verdict 各唤醒一次；agent 评论还能顺带把排队需求开工 | 验收/打回批注随 verdict 走（`acceptedNote` / `progress.rejection.note`），**不要**在 verdict 前发会唤醒的 comment；任何评论路径不得裸调 `pumpNow()`，必须 `suppressPromotions` + `pumpNow({promote:false})`（或统一走 `addComment`） | `service.js` / `tools.js` / `commands-api.js`；`plugin-review-wake.test.js` 6 条；`dsh-workbench` 2026-12-19 |
+| 2026-12-19 | 改完 host 半后跑 `node scripts/host-smoke.mjs`，在 `client module` 步骤失败：`/plugins/events returned HTTP 404` | 先在同仓库审计前基线（`97be4dd`）上交叉复跑：基线同样失败，说明是当前宿主版本/环境问题而非本次回归；记录为「未验证」，不要为此改产品代码。冒烟脚本的预期要与实际宿主版本对齐后再修 | 隔离 profile 实测两次（master 与 97be4dd）；dsh 0.3.0-rc.4 |
 
 ### 插件按钮缺失：排查教训（2026-10-31）
 
