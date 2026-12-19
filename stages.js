@@ -8,6 +8,9 @@
  * - gate `reviewer`: the requirement waits in `awaiting_acceptance` with a
  *   `stageGate`, and the auto-review path opens a fresh reviewer session
  *   (`issue.review_requested`, the same event, stale check and retirement).
+ *   The gate commits first; the review request is a derived action that
+ *   `advanceStage` tries once and `sweep()` retries idempotently (dedupe key
+ *   `stage-review:<gate event id>`) until a reviewer is recorded.
  * - gate `human`: the same waiting state, no reviewer; the panel's accept /
  *   reject (`reviewIssue`) releases it.
  *
@@ -142,7 +145,12 @@ export function createStages({ runtime, trace, emit, knob, getRole, bindRole, pr
     return { stage: to.id, handoff, brief }
   }
 
-  /** Ask for the reviewer: a fresh session bound to the reviewer bot. */
+  /**
+   * Ask for the reviewer: a fresh session bound to the reviewer bot. Returns
+   * `{ status: 'requested' | 'duplicate' | 'skipped', sessionId? }`; a failed
+   * emit rejects after unbinding the planned session, so the caller records it
+   * and a later sweep can retry the derived action.
+   */
   async function requestReviewer(issue, stage, roleId, gateEvent, output, evidence) {
     const sessionId = `session-wb-${randomUUID()}`
     bindRole(sessionId, roleId)
@@ -166,6 +174,50 @@ export function createStages({ runtime, trace, emit, knob, getRole, bindRole, pr
     if (result?.duplicate === true || result?.skipped === true || result?.failed !== undefined) {
       try { bindRole(sessionId, null) } catch { /* report the original outcome */ }
       if (result?.failed !== undefined) throw result.failed
+      return { status: result?.duplicate === true ? 'duplicate' : 'skipped' }
+    }
+    return { status: 'requested', sessionId }
+  }
+
+  function noteReviewError(issue, error) {
+    const message = `${issue.id}: ${error?.message ?? error}`
+    runtime.status.lastStageReviewError = message
+    trace(`stage:review-error ${message}`)
+  }
+
+  function clearReviewError(issue) {
+    if (typeof runtime.status.lastStageReviewError === 'string' && runtime.status.lastStageReviewError.startsWith(`${issue.id}:`)) {
+      delete runtime.status.lastStageReviewError
+    }
+  }
+
+  /**
+   * Retry a reviewer gate whose `issue.review_requested` never landed (emit
+   * failure, crash between the two writes). The gate event is the source of
+   * the brief and evidence; the fixed dedupe key makes a redelivery harmless
+   * (no second session, no second wake). Failures stay visible on
+   * `runtime.status.lastStageReviewError` and never stop the rest of the sweep.
+   */
+  async function recoverStageReview(issue) {
+    const gate = issue.stageGate
+    if (issue.state !== 'awaiting_acceptance' || gate?.gate !== 'reviewer' || gate.stage !== issue.stage) return
+    if (issue.reviewRequest?.status === 'requested' && issue.reviewRequest?.submittedEventId === gate.eventId) return
+    if (!projectAvailable(issue)) return
+    try {
+      const gateEvent = runtime.store.get('log', gate.eventId)?.event
+      if (gateEvent === undefined) throw new Error(`stage gate event ${gate.eventId} is not in the local log`)
+      const stage = stagesFor(issue)?.find(item => item.id === issue.stage)
+      if (stage === undefined) throw new Error(`stage "${issue.stage}" is no longer defined in .baton/stages.json`)
+      const reviewer = stage.reviewer ?? reviewerIdOf(knob(issue, 'autoReviewer'))
+      if (reviewer === null) throw new Error(`stage "${stage.id}" has gate "reviewer" but neither stage.reviewer nor autoReviewer names a bot`)
+      if (getRole(reviewer) === undefined) throw new Error(`reviewer bot "${reviewer}" does not exist`)
+      const payload = gateEvent.payload ?? {}
+      const output = typeof payload.output === 'string' ? payload.output : ''
+      const outcome = await requestReviewer(issue, stage, reviewer, gateEvent, output, parseEvidence(payload.evidence))
+      trace(`stage:review-recover ${issue.id} ${outcome.status}`)
+      clearReviewError(issue)
+    } catch (error) {
+      noteReviewError(issue, error)
     }
   }
 
@@ -207,7 +259,16 @@ export function createStages({ runtime, trace, emit, knob, getRole, bindRole, pr
         by, bySessionId,
       },
     })
-    if (stage.gate === 'reviewer') await requestReviewer(internal().getIssue(issueId), stage, reviewer, gated.event, text, rows)
+    if (stage.gate === 'reviewer') {
+      try {
+        await requestReviewer(internal().getIssue(issueId), stage, reviewer, gated.event, text, rows)
+        clearReviewError(issue)
+      } catch (error) {
+        // The gate is already committed: record the failure and let the pump's
+        // stage sweep retry the derived review request.
+        noteReviewError(issue, error)
+      }
+    }
     await internal().pumpNow()
     return { issueId, gate: stage.gate, stage: stage.id, state: internal().getIssue(issueId)?.state, waiting: stage.gate === 'human' ? 'a human releases the gate (accept / reject)' : `reviewer ${reviewer}` }
   }
@@ -271,7 +332,13 @@ export function createStages({ runtime, trace, emit, knob, getRole, bindRole, pr
     try {
       for (const [, row] of runtime.store.entries('issues')) {
         const issue = row.issue
-        if (issue?.state !== 'in_progress' || typeof issue.stage !== 'string' || !projectAvailable(issue)) continue
+        if (typeof issue?.stage !== 'string') continue
+        if (issue.state !== 'awaiting_acceptance' && issue.state !== 'in_progress') continue
+        if (!projectAvailable(issue)) continue
+        if (issue.state === 'awaiting_acceptance') {
+          await recoverStageReview(issue)
+          continue
+        }
         const stage = stagesFor(issue)?.find(item => item.id === issue.stage)
         if (stage === undefined) continue
         if (Number.isInteger(stage.maxRounds) && roundsOf(issue) > stage.maxRounds) {
