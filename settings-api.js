@@ -146,7 +146,8 @@ async function presetOptions() {
           path: item.path ?? null,
           count: item.count ?? 0,
         })),
-        roles: listRoles().map(role => ({ id: role.id, name: role.name, avatar: role.avatar ?? '' })),
+        // Disabled bots are not offered as reviewers / auto-assign targets.
+        roles: listRoles().filter(role => role.disabled !== true).map(role => ({ id: role.id, name: role.name, avatar: role.avatar ?? '' })),
         presets: await presetOptions(),
         fields: panelFields().map(field => ({ key: field.key, scope: field.scope, kind: field.kind, min: field.min ?? null, max: field.max ?? null, options: field.options ? [...field.options] : null })),
       }

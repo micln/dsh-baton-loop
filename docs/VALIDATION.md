@@ -3,6 +3,14 @@
 从 `AGENTS.md` 拆出（2026-11-22，AGENTS.md 已顶到宿主 65536 字节注入预算）。内容与拆分前逐字一致；
 结论的时效性以小节标题里的日期为准，最新一条在最上面。**未验证项不要当成已完成。**
 
+**最新一条（优先看）：项目级机器人、禁用与研发小队预设（2026-12-19，分支 `feat/project-bots`）**
+
+| 项目 | 结果 |
+|---|---|
+| 单测 | 全量 `npm test` **931 tests / 923 pass / 8 skipped / 0 fail**（上一版 924/916/8，+7 新测试）；新增 `project-bots.test.js` 4 个（`bot-store` 真实临时目录往返/revision 拒绝/坏文件/重复 id、项目级保存读回删除与跨 scope 冲突、禁用对名册/`baton_bot_list`/`baton_issue_create`/`baton_issue_assign` 的影响与恢复、6 人 seed）；`tool-groups.test.js` +2 并改旧的新建按钮/只读 id 断言；`service.test.js` 增 13 参透传/10 参缺省；`wire-contract.test.js` 增 `staleScopeSignature`/`roleScopeChanged`/草稿 scope 持久化；`wire-panel-state.test.js` 的 `readRoleDraft` 断言加 `scope/workspace/disabled`；`plugin-roles-wake.test.js` fresh roster 改 6 个；`size-limit.test.js` 通过（client.js 7244）；`npm pack --dry-run` 66 files（新增 `bot-store.js`） |
+| 行为 | ① 「新建机器人」移到机器人列表列底部（sticky，`.wb-role-new`），`RoleBody` 操作条不再有；ID 变 hero 里紧凑的只读行（`.wb-role-idline`），不再占输入框。② 新草稿有归属下拉（系统全局 / 已注册项目），已有机器人只读显示全局或 `项目 · 名称`；列表每行有归属 pill 和「已禁用」pill / `data-disabled`；草稿持久化带 `scope`/`workspace`/`disabled`。③ 项目级机器人写 `<workspace>/.baton/bots.json`（`{version:1,bots:[…]}`，`bot-store.js` 锁/revision/备份/原子替换/回读；`package.json` files 已加）；`refreshProjects` 读 `project.bots`；`listRoles`/`getRole` 合为全局+项目一个注册表并带 `scope/workspaceId/workspaceTitle/workspacePath`；跨 scope/项目重复 id 拒绝。④ 禁用：`disabled` 字段，名册、`baton_bot_list`、settings 选项、autoAssign、指派/建单/派 task、queue 新会话、stage bot/reviewer、autoReview/MR reviewer 都处理；已在进行会话继续，`baton_bot_bind` 仍可绑。⑤ `botSave`/`roleSave` 追加 `disabled, scope, workspace` 三参（13 参），client 旧宿主降级先看 scope 改动再走 10→8 参，`baton_bot_save` 只加 `disabled`。⑥ 首次安装 seed 6 个全局研发小队：steward/pm/architect/developer/tester/verifier（避开 dev/reviewer 预设名） |
+| 未验证 | 真实宿主浏览器完整点击流（新建→选项目→保存→刷新→禁用→再指派），UI 只有 stub React 树测试；`host-smoke` 未跑（已知 `/plugins/events` 404 基线）；外部编辑 `.baton/bots.json` 的即时刷新（无文件 watch）；项目级只提供有注册表 `id` 的工作区（issue-only bucket / headless 兜底不提供）；项目级与全局共用一个注册表，不做项目隔离；桌面 profile、真实 LLM 分工未测 |
+
 **最新一条（优先看）：Bot 新建入口与自动 ID（2026-12-19，分支 `feat/bot-new-entry`）**
 
 | 项目 | 结果 |

@@ -189,7 +189,12 @@ export function apply(ctx, rawConfig, testBackend) {
   function autoAssignTarget(issue) {
     const value = settingsFor(issue).autoAssignRole ?? autoAssignValue()
     if (value === AUTO_ASSIGN_NONE) return null
-    return getRole(value) ?? listRoles()[0] ?? null
+    const configured = typeof value === 'string' && value !== '' ? getRole(value) : undefined
+    if (configured !== undefined && configured.disabled !== true) return configured
+    // A disabled bot may still be named by an old assignment or the settings
+    // dropdown; automatic claiming falls through to the first enabled bot
+    // (steward) instead of routing work to a bot the user turned off.
+    return listRoles().find(role => role.disabled !== true) ?? null
   }
 
   /** Fold one event into the issue/task snapshots. */
@@ -221,6 +226,9 @@ export function apply(ctx, rawConfig, testBackend) {
     // Settings value into it after boot, and a bot saved later must see the
     // current default instead of the value frozen at construction time.
     agentRuntime: host.agentRuntime, toolPolicy: host.toolPolicy, runtime, config, trace, schedulePump, defaultLoad: () => config.agentLoadDefault,
+    // Project bots live in <workspace>/.baton/bots.json: resolve a panel
+    // workspace key to its directory, and re-read after a project-file write.
+    refreshProjects, workspaceFor: settingsWorkspace,
   })
 
   const emitSerial = createEmitSerial({ runtime, config, localSessionOrigin, refreshProjects, projectAvailable, prepareProjectWrite, autoAssignTarget, schedulePump })

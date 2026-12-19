@@ -299,8 +299,10 @@ async function pumpQueues(attempted = new Set()) {
       // is opened; later stages are handed off by `issue.stage_advanced`.
       const first = stageFirst === undefined ? null : stageFirst(issue)
       if (first !== null) {
-        if (first.missing) {
-          const reason = `第一阶段「${first.label}」（${first.stage}）指定的机器人「${first.bot}」不存在，需人工处理`
+        if (first.missing || first.disabled === true) {
+          const reason = first.disabled === true
+            ? `第一阶段「${first.label}」（${first.stage}）指定的机器人「${first.bot}」已被禁用，需人工处理`
+            : `第一阶段「${first.label}」（${first.stage}）指定的机器人「${first.bot}」不存在，需人工处理`
           runtime.status.lastStagesError = `${issue.workspacePath}: ${reason}`
           trace(`stage:first-missing ${issue.id} ${first.bot}`)
           await blockIssue(issue.id, Date.now(), reason)
@@ -354,6 +356,9 @@ async function pumpQueues(attempted = new Set()) {
         continue
       }
       const role = getRole(issue.assignee)
+      // A disabled bot gets no new sessions: ready requirements assigned to it
+      // wait until it is enabled again (in-progress sessions continue).
+      if (role?.disabled === true) continue
       const limit = role?.load ?? config.agentLoad[issue.assignee] ?? knob(issue, 'agentLoadDefault')
       const running = issues.filter(other => other.assignee === issue.assignee && other.state === 'in_progress').length
           + (loads.get(issue.assignee) ?? 0)

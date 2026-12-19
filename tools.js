@@ -124,6 +124,11 @@ export function buildTools(api) {
       const actor = actorOf(exec)
       const issueId = newId('issue')
       const wanted = typeof args.assignee === 'string' ? args.assignee.trim() : ''
+      // A disabled bot is still a known id (so it wins over a preset name), but
+      // it must not receive new work either.
+      if (wanted !== '' && api.listRoles().some(role => role.id === wanted && role.disabled === true)) {
+        throw new Error(`bot is disabled: ${wanted}`)
+      }
       const event = await api.emit({
         source: 'tool',
         type: 'issue.created',
@@ -571,9 +576,9 @@ export function buildTools(api) {
 
   register(tool(
     'baton_bot_list',
-    'List the named bots this workbench knows: id, name, summary (the prompt\'s first line, what it is good at), prompt, model, '
-      + 'tool policy, MCP/skills whitelists, concurrency limit (load) and how many requirements it runs now (running). '
-      + 'Use it before assigning work, to pick by capability and spare capacity.',
+    'List the enabled named bots this workbench knows: id, name, summary (the prompt\'s first line, what it is good at), prompt, model, '
+      + 'tool policy, MCP/skills whitelists, concurrency limit (load), how many requirements it runs now (running), and scope (global or a project). '
+      + 'Disabled bots are not listed. Use it before assigning work, to pick by capability and spare capacity.',
     { type: 'object', additionalProperties: false, properties: {} },
     async () => {
       // The query caps its own page with `limit`; a huge one means "all", so
@@ -585,7 +590,9 @@ export function buildTools(api) {
         }
       }
       return {
-        bots: api.listRoles().map(role => ({
+        // Disabled bots are not offered for assignment: they stay in the panel
+        // list so the user can re-enable them, not in the dispatcher's roster.
+        bots: api.listRoles().filter(role => role.disabled !== true).map(role => ({
           id: role.id,
           name: role.name,
           avatar: role.avatar ?? '',
@@ -598,6 +605,8 @@ export function buildTools(api) {
           skills: role.skills ?? null,
           load: role.load,
           running: running.get(role.id) ?? 0,
+          scope: role.scope ?? 'global',
+          workspaceTitle: role.workspaceTitle ?? null,
         })),
       }
     },
@@ -621,6 +630,7 @@ export function buildTools(api) {
         mcp: { type: 'array', items: { type: 'string' }, description: 'MCP server names this bot may use; empty allows none, omit for every server.' },
         skills: { type: 'array', items: { type: 'string' }, description: 'Skill names this bot may use; empty allows none, omit for every skill.' },
         load: { type: 'number', description: 'How many requirements this agent may run at once; 0 follows the Settings default for new bots.' },
+        disabled: { type: 'boolean', description: 'true disables the bot (hidden from rosters and assignment); omit or false keeps it enabled.' },
       },
       required: ['id'],
     },
@@ -636,9 +646,10 @@ export function buildTools(api) {
         mcp: args.mcp,
         skills: args.skills,
         load: args.load,
+        disabled: args.disabled === true,
       })
       await api.pumpNow()
-      return { botId: role.id, name: role.name, avatar: role.avatar, allow: role.allow, deny: role.deny, mcp: role.mcp, skills: role.skills, load: role.load }
+      return { botId: role.id, name: role.name, avatar: role.avatar, allow: role.allow, deny: role.deny, mcp: role.mcp, skills: role.skills, load: role.load, disabled: role.disabled === true, scope: role.scope ?? 'global', workspaceTitle: role.workspaceTitle ?? null }
     },
     { presentCall: args => ({ card: 'generic', title: 'Save bot', kind: 'write', rawInput: args.id }) },
   ))

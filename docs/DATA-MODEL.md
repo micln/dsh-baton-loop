@@ -6,8 +6,8 @@
 
 项目存储设计见 `docs/superpowers/specs/2026-11-21-baton-project-storage-design.md`；集成仍在进行，以下是目标和维护边界，不是已完成验证的承诺。
 
-- `<workspace>/.baton/issues/<id>.json`、`<workspace>/.baton/tasks/<id>.json` 是版本化业务状态事实源；`<workspace>/.baton/events/<id>.json` 是历史，不得回放成状态或唤醒。共享事件标识不能依赖本机 seq。`.baton/settings.json` 是项目设置覆盖层。
-- 全局机器人和全局设置保留在本机 `baton` storage domain；完整宿主会话、游标、租约、去重、决策及其他运行态不随项目共享。浏览器偏好和草稿在本机 localStorage。
+- `<workspace>/.baton/issues/<id>.json`、`<workspace>/.baton/tasks/<id>.json` 是版本化业务状态事实源；`<workspace>/.baton/events/<id>.json` 是历史，不得回放成状态或唤醒。共享事件标识不能依赖本机 seq。`.baton/settings.json` 是项目设置覆盖层。`.baton/bots.json`（`{version:1,bots:[…]}`）是**项目级机器人**定义（2026-12-19 起）：随项目共享，`bot-store.js` 用同 settings 的单文件锁 + sha256 revision + 备份 + 临时文件原子替换 + 回读；全局机器人在本机 `baton` storage domain 的 `rules` 表。
+- 全局机器人和全局设置保留在本机 `baton` storage domain；项目级机器人保存在项目自己的 `.baton/bots.json`；完整宿主会话、游标、租约、去重、决策及其他运行态不随项目共享。浏览器偏好和草稿在本机 localStorage。
 - 运行中重读外部新增、修改和删除；按状态规则处理，不补造事件。删除停止跟踪及安排新工作，不终止已有会话。无效 JSON 或冲突标记应报告并保留最后有效快照；不能确认有效状态时停止执行。Git 冲突由用户处理。
 - 同级临时文件、锁、备份、原子替换与回读只作用于相应单文件，不是跨文件事务；锁只协调合作写入者，外部编辑器或 Git 可能在检查与 rename 之间竞态。手工编辑和 Git 操作期间暂停项目写入；失败要报告可能的局部提交，供人工检查恢复。项目设置 RPC 使用包含项目文件 revision 和全局设置摘要的 revision 检测陈旧表单，发生冲突应重新读取；它不能排除不遵守协议的外部写入者竞态。
 - 项目文件更新可能在 `.baton/` 内留下包含旧敏感内容的备份，也可能出现锁和临时文件。迁移后的历史事件可能在 payload 或 subject 中保留旧机器路径；通过 Git 共享前审查项目文件的隐私内容，按需忽略备份、锁及临时文件，不要删除恢复所需数据。

@@ -9,6 +9,7 @@
 import { normalizeToolNames } from './tool-names.js'
 
 import { mcpServerOfTool, isMcpToolName } from './tool-catalog.js'
+import { readProjectBots, writeProjectBots } from './bot-store.js'
 
 /** One role's MCP/skills selection as stored: an array whitelist, or null = all. */
 export function normalizeSelection(value) {
@@ -36,7 +37,7 @@ export function roleSummary(role) {
  */
 export function botRosterText(roles, selfId = null) {
   const rows = (Array.isArray(roles) ? roles : [])
-    .filter(role => role !== null && typeof role === 'object' && typeof role.id === 'string' && role.id !== '' && role.id !== selfId)
+    .filter(role => role !== null && typeof role === 'object' && typeof role.id === 'string' && role.id !== '' && role.id !== selfId && role.disabled !== true)
     .sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))
     .map(role => {
       const name = typeof role.name === 'string' && role.name !== '' ? role.name : role.id
@@ -58,6 +59,7 @@ function normalizeRole(role) {
     deny: normalizeToolNames(role.deny),
     mcp: normalizeSelection(role.mcp),
     skills: normalizeSelection(role.skills),
+    disabled: role.disabled === true,
   }
 }
 
@@ -72,7 +74,7 @@ function normalizeRole(role) {
  * @param {number | (() => number)} deps.defaultLoad concurrency budget for a role that sets none.
  *   An accessor so a settings change applies to bots saved afterwards.
  */
-export function createRoles({ agentRuntime, toolPolicy, runtime, config, trace, schedulePump, defaultLoad }) {
+export function createRoles({ agentRuntime, toolPolicy, runtime, config, trace, schedulePump, defaultLoad, refreshProjects, workspaceFor }) {
   const fleetLoad = () => {
     const value = typeof defaultLoad === 'function' ? defaultLoad() : defaultLoad
     return Number.isFinite(value) && value >= 1 ? Math.floor(value) : 3
@@ -89,16 +91,55 @@ const BIND_PREFIX = 'roleOf_'
 /** Unique name of the bot prompt's agent-scoped system prompt section. */
 const BOT_PROMPT_SECTION = 'workbench:bot-role'
 
-/** Roles live in the `rules` table under a `role:` prefix (no new table, no migration). */
-function listRoles() {
+/**
+ * Roles live in two places: global bots in the `rules` table under a `role_`
+ * prefix (no new table, no migration), project bots in `<workspace>/.baton/
+ * bots.json` (read by `refreshProjects`, cached on `project.bots`). Both are one
+ * registry: ids are generated and unique, `listRoles` tags each entry with its
+ * `scope` and project identity, and `getRole` looks in both.
+ */
+function globalRoles() {
   return runtime.store.entries('rules')
     .filter(([, row]) => row.role !== undefined)
-    .map(([, row]) => normalizeRole(row.role))
+    .map(([, row]) => ({ ...normalizeRole(row.role), scope: 'global' }))
+}
+
+function projectRoleOf(role, project) {
+  return {
+    ...normalizeRole(role),
+    scope: 'project',
+    workspaceId: project?.workspace?.id ?? null,
+    workspaceTitle: project?.workspace?.title ?? null,
+    workspacePath: project?.workspace?.path ?? project?.sourcePath ?? null,
+  }
+}
+
+function listRoles() {
+  const roles = globalRoles()
+  for (const project of runtime.projects?.values?.() ?? []) {
+    for (const role of project.bots?.bots ?? []) roles.push(projectRoleOf(role, project))
+  }
+  return roles
 }
 
 function getRole(id) {
   const role = runtime.store.get('rules', `${ROLE_PREFIX}${id}`)?.role
-  return role === undefined ? undefined : normalizeRole(role)
+  if (role !== undefined) return { ...normalizeRole(role), scope: 'global' }
+  for (const project of runtime.projects?.values?.() ?? []) {
+    const found = (project.bots?.bots ?? []).find(item => item?.id === id)
+    if (found !== undefined) return projectRoleOf(found, project)
+  }
+  return undefined
+}
+
+/** Whether another project already uses this bot id. */
+function projectHasId(id, exceptPath) {
+  for (const project of runtime.projects?.values?.() ?? []) {
+    const path = project?.workspace?.path
+    if (exceptPath !== null && path === exceptPath) continue
+    if ((project.bots?.bots ?? []).some(role => role?.id === id)) return true
+  }
+  return false
 }
 
 /**
@@ -135,9 +176,35 @@ function saveRole(input) {
     // field and keep their previous unrestricted behaviour.
     mcp: normalizeSelection(input.mcp),
     skills: normalizeSelection(input.skills),
+    disabled: input?.disabled === true,
     updatedAt: Date.now(),
   }
-  runtime.store.put('rules', `${ROLE_PREFIX}${id}`, { role })
+  const scope = input?.scope === 'project' ? 'project' : 'global'
+  let saved = role
+  if (scope === 'project') {
+    if (typeof workspaceFor !== 'function') throw new Error('this host cannot resolve workspaces for project bots')
+    const workspace = workspaceFor(input?.workspace)
+    if (workspace === null || workspace === undefined || typeof workspace.path !== 'string' || workspace.path === '') {
+      throw new Error('a project bot needs a workspace')
+    }
+    if (runtime.store.get('rules', `${ROLE_PREFIX}${id}`)?.role !== undefined) {
+      throw new Error(`a global bot already uses the id: ${id}`)
+    }
+    if (projectHasId(id, workspace.path)) throw new Error(`a bot in another project uses the id: ${id}`)
+    const current = readProjectBots(workspace.path)
+    if (current.error !== undefined) throw new Error(current.error)
+    const next = current.bots.some(bot => bot.id === id)
+      ? current.bots.map(bot => (bot.id === id ? role : bot))
+      : [...current.bots, role]
+    writeProjectBots(workspace.path, next, current.revision)
+    refreshProjects?.()
+    const project = runtime.projects?.get?.(workspace.path)
+    saved = project === undefined ? { ...role, scope: 'project', workspaceId: workspace.id ?? null, workspaceTitle: workspace.title ?? null, workspacePath: workspace.path } : projectRoleOf(role, project)
+  } else {
+    if (projectHasId(id, null)) throw new Error(`a project bot already uses the id: ${id}`)
+    runtime.store.put('rules', `${ROLE_PREFIX}${id}`, { role })
+    saved = { ...role, scope: 'global' }
+  }
   const failures = []
   const affected = []
   for (const [sessionId] of runtime.roleApplies) {
@@ -148,7 +215,7 @@ function saveRole(input) {
   if (failures.length) throw new Error(`role saved but policy update failed for ${failures.join(', ')}; inspect sessions`)
   for (const sessionId of affected) void applyRoleSkills(sessionId)
   schedulePump()
-  return role
+  return saved
 }
 
 /**
@@ -172,6 +239,34 @@ function seedRoles() {
       load: 3,
     },
     {
+      id: 'pm',
+      name: '产品经理',
+      avatar: '🧩',
+      prompt: '需求拆解与验收标准：把模糊想法写成可执行的需求和可验证的验收标准\n你是产品经理：负责把模糊需求拆成清晰范围与可验证的验收标准。先读需求与本项目现状，写清目标、边界、不做项和逐条可检验的验收断言（能用命令验证的给出 command），再交回派单者；不直接改代码。',
+      load: 2,
+    },
+    {
+      id: 'architect',
+      name: '架构师',
+      avatar: '🏗',
+      prompt: '方案设计与技术选型：拆模块、定接口与数据结构，写清取舍和风险\n你是架构师：负责在动手前给方案。阅读相关代码与约束，拆清模块边界、接口、数据结构、迁移与回滚，指出取舍、风险与未决问题；方案要能让开发直接照着做，不直接改业务代码。',
+      load: 2,
+    },
+    {
+      id: 'developer',
+      name: '开发工程师',
+      avatar: '🛠',
+      prompt: '写代码与补测试：按需求和验收标准改代码、跑测试并提交证据\n你是开发工程师：负责实现需求。先读需求、验收标准和相关代码，小步修改并运行对应测试；按验收断言逐条给出证据（命令、退出码、摘要）。遇到范围或方案不明先问，不擅自扩大改动。',
+      load: 2,
+    },
+    {
+      id: 'tester',
+      name: '测试工程师',
+      avatar: '🧪',
+      prompt: '测试与回归验证：设计并执行测试、复现缺陷，逐条核对验收标准\n你是测试工程师：负责验证行为而不是重写实现。围绕需求与验收标准设计并执行测试（含边界与回归），复现缺陷时写清最小步骤与期望/实际；逐条报告证据，不能确认就说不确定。',
+      load: 2,
+    },
+    {
       id: 'verifier',
       name: '审查员',
       avatar: '🔍',
@@ -181,7 +276,7 @@ function seedRoles() {
       load: 2,
     },
   ]
-  const existing = new Map(listRoles().map(role => [role.id, role]))
+  const existing = new Map(globalRoles().map(role => [role.id, role]))
   for (const seed of seeds) {
     const found = existing.get(seed.id)
     if (found === undefined) {
@@ -199,7 +294,20 @@ function seedRoles() {
 }
 
 function deleteRole(id) {
-  runtime.store.del('rules', `${ROLE_PREFIX}${id}`)
+  if (runtime.store.get('rules', `${ROLE_PREFIX}${id}`)?.role !== undefined) {
+    runtime.store.del('rules', `${ROLE_PREFIX}${id}`)
+  } else {
+    for (const project of runtime.projects?.values?.() ?? []) {
+      const path = project?.workspace?.path
+      if (typeof path !== 'string') continue
+      if (!(project.bots?.bots ?? []).some(role => role?.id === id)) continue
+      const current = readProjectBots(path)
+      if (current.error !== undefined) throw new Error(current.error)
+      writeProjectBots(path, current.bots.filter(bot => bot.id !== id), current.revision)
+      refreshProjects?.()
+      break
+    }
+  }
   const affected = [...runtime.roleApplies.keys()].filter(sessionId => roleOf(sessionId) === id)
   for (const [key, row] of runtime.store.entries('meta')) {
     if (row.value?.role === id) runtime.store.del('meta', key)
