@@ -7,7 +7,7 @@
 
 - `issue.criteria` = `[{id,text,command?}]`，`issue.evidence` = 提交时的证据；解析与门禁在 `issue.js` 的 `parseCriteria` / `parseEvidence` / `acceptanceGaps`。
 - `wb_issue_submit` 在 emit **之前**校验：带 command 的断言必须有 `exitCode === 0` 的证据，人工断言必须有 `verdict`；不通过就抛错、不写事件。`reviewIssue(accept)` 用同一份 `acceptanceGaps` 复核；开启 `requireCiPass` 时两处再加 `ciGaps`（最新 CI 须为成功，见 [`CI-LINK.md`](CI-LINK.md)）；`override` 只走面板 RPC，**不要**给 agent 工具加。
-- 自验收拦截在 `commands-api.reviewIssue`：`bySessionId` 等于 `issue.leadSessionId` 或 `issue.submittedBy` 时拒绝 accept。`acceptedIndependently` / `acceptanceOverride` 由 `issue.reviewed` 折叠。
+- 自验收拦截在 `commands-api.reviewIssue`：`bySessionId` 等于 `issue.leadSessionId` 或 `issue.submittedBy` 时拒绝 accept。`acceptedIndependently` / `acceptanceOverride` 由 `issue.reviewed` 折叠。验收的 `note` 随 `issue.reviewed` 走：accept 存 `acceptedNote`（`issueView`、`wb_issue_get` 可读），reject 存 `progress.rejection.note`；**不再**先写一条 `issue.commented`，所以带批注的 accept 不会唤醒/复活跟进会话，reject 只唤醒一次。
 - `issue.updated` 带 `criteria` 会清空 `evidence`；`awaiting_acceptance` 阶段禁止改断言。
 - 断言编辑走独立 RPC `setCriteria`，**不要**复用 `updateIssue`：`issueView` 把 body 截到 2000 字符，复用会把长正文写短。
 - 自动派审 / 机器初审 / 阻塞分级（`needs`）：见 [`REVIEW-NOTIFY.md`](REVIEW-NOTIFY.md)。`humanFinalAcceptance` 为 true 时审查员通过只写 `issue.machine_reviewed`，状态留在 `awaiting_acceptance`。
@@ -63,8 +63,8 @@
   （`createAgent`，预设 = owner）→ 发 `issue.started`（带 `wake: {mode:'reuse', sessionId}`）→ `in_progress`、`phase='dev'`。
 - **启动失败按冷却重试，用尽才 blocked**：`startIssue()` 抛错时 `pumpQueues` 让需求留在 `ready`，写 `meta/start:<id> = {attempts, at, error, nextStartAt, assignee}`：同一个 pump 里的后续 pass 由共享的 `attempted` 集合拦住，之后按 `startCooldownMs`（默认 30s，逐次翻倍）到 `startCooldownMaxMs`（默认 300s）封顶；第 `startRetryLimit`（默认 3）次失败写 `gaveUp:true`，再发 `issue.blocked`（`automated:true`，原因含最后一次错误），不再无限建/删会话。换 owner、成功启动、人工 `unblockIssue`（`blockedAt == null && updatedAt >= at`）都会清掉这条 meta 重新给预算。三个旋钮只在 profile `config`（见「设置」）。`plugin-start-retry.test.js` 钉死单次尝试、退避、blocked 与重新给预算。
 - **提交/验收**：`issue.submitted` → `awaiting_acceptance`（`phase` 清空）；`issue.reviewed` accept → `accepted`
-  （记 `acceptedBy/acceptedAt`），reject → 回 `in_progress`。**accept 不唤醒任何人**：提交时跟进会话已经退休，再唤醒只会把已结束的会话 resume 回来跑一轮空转；reject 仍然唤醒跟进会话继续改（`commands-api.js` 只为 reject 带 `wake`，`policy.js` 对 accept 兜底返回 `mode: none`）。
-- **验收后又有新工作 → 回 `in_progress`**：这是 `accepted` 不是终点的唯一表达，别再让它停在「已验收」上。人类在详情页评论（`addComment` 的 actor 是 human、调用方没显式给 `state`、当前 `accepted`/`done`）时，事件直接带 `state:'in_progress'`；再次派子任务（`dispatchTask`）对同样的状态把 `state:'in_progress'` 写进 `task.dispatched`，由 `foldIssue` 校验迁移合法。两条路径都会清掉 `acceptedBy/acceptedAt`（旧 verdict 作废，事件历史仍在）。**agent 自己的评论不重开**：跟进人验收后的收尾说明（「MR 已合并」）不该把刚做的验收推翻；`wb_issue_review` 的批注写在 verdict 之前，最终状态仍由 verdict 决定。起因 issue-2c4f93b9：验收后人类要求再开一个部署 MR，看板一直显示已验收，而跟进会话正在干活、随后又在等人回答问题。
+  （记 `acceptedBy/acceptedAt/acceptedNote`），reject → 回 `in_progress`。**accept 不唤醒任何人**：提交时跟进会话已经退休，再唤醒只会把已结束的会话 resume 回来跑一轮空转；reject 仍然唤醒跟进会话继续改（`commands-api.js` 只为 reject 带 `wake`，`policy.js` 对 accept 兜底返回 `mode: none`）。**带批注的 review 也不得先发 comment**：note 只随 verdict 走，否则人类评论会先按 L2 把已退休的 lead 复活（甚至 accept 时复活一次再退役），reject 则被评论和 verdict 各唤醒一次。
+- **验收后又有新工作 → 回 `in_progress`**：这是 `accepted` 不是终点的唯一表达，别再让它停在「已验收」上。人类在详情页评论（`addComment` 的 actor 是 human、调用方没显式给 `state`、当前 `accepted`/`done`）时，事件直接带 `state:'in_progress'`；再次派子任务（`dispatchTask`）对同样的状态把 `state:'in_progress'` 写进 `task.dispatched`，由 `foldIssue` 校验迁移合法。两条路径都会清掉 `acceptedBy/acceptedAt`（旧 verdict 作废，事件历史仍在）。**agent 自己的评论不重开**：跟进人验收后的收尾说明（「MR 已合并」）不该把刚做的验收推翻；`wb_issue_review` 的批注随 verdict 走，最终状态仍由 verdict 决定。起因 issue-2c4f93b9：验收后人类要求再开一个部署 MR，看板一直显示已验收，而跟进会话正在干活、随后又在等人回答问题。
 - **唤醒目标**：issue 事件优先打 `leadSessionId`（跟进人），没有才退回 `mainSessionId`（建单人）。
 - **子任务回执**：`task.completed` / `task.failed` 走 L0 回到派发者，owner 不用轮询。
 - **阶段**：`wb_issue_comment({ phase })` 在 `in_progress` 里切 `dev` / `test`，状态不变。

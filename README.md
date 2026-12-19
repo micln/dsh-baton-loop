@@ -27,7 +27,7 @@ DSH already knows how to run an agent in a session. It does not know *what* shou
 | `wb_task_complete` | Close a task; completion returns to the session that dispatched it. |
 | `wb_bus_emit` / `wb_bus_tail` | Emit an arbitrary event onto the bus / read the newest events. |
 | Issue board | A full page in the shell (`main` panel) reached from a sidebar row: issue list, comment stream, comment box and wake decisions. |
-| HTTP ingress | `POST /workbench/ingress/generic` and `POST /workbench/ingress/github` (optional HMAC; GitHub signs with `x-hub-signature-256`). |
+| HTTP ingress | `POST /workbench/ingress/generic` and `POST /workbench/ingress/github` (optional HMAC; GitHub signs with `x-hub-signature-256`; request body capped at 256 KiB, larger gets 413). |
 
 The panel and the HTTP ingress need a host with a web server (the `web` and `desktop` profiles). In a headless profile the bus, the tools, and the storage still work — the plugin is built to install anywhere and degrade quietly.
 
@@ -79,7 +79,7 @@ The sidebar row sits with the other global pages. The title, tabs and actions sh
 - **The "Needs me" filter is a cross-state to-do list.** It collects everything waiting on you — issues to accept, blocked issues that need a human (a block the agent marked `needs: 'agent'` stays out), in-progress issues whose follow-up session is gone, idle, or was never bound, and any issue whose session is blocked on a question or an approval. Rows in that list also say *session ended*, *session idle*, *no worker session* or *waiting on you*, so a requirement that stopped moving is visible without opening it. The waiting state comes from the shell's own pending-interaction registry, so it follows the same source the chat page answers from.
 - **Right: the selected issue.** A header with state, owner, bound session and wake count; the body rendered as Markdown; one activity timeline that merges comments (human comments are blue, agent comments green) with wake decisions in time order; and a compact one-line comment box pinned to the bottom, so a long body never pushes it away. The comment box stays white and quiet: focus it and the hint and send button unfold; type more and the box grows to a cap. Enter sends, Shift+Enter adds a line.
 - **Session ids are links, not raw ids.** Wherever the detail refers to a session — the bound worker, a decision target, an agent comment — it shows that session's title and opens it in the main view on click. Agent activity also names the bot that wrote it ("steward"), and your own comments read "you" instead of a duplicated "human human".
-- **The acceptance card is the one thing that must stand out.** It is a soft amber card marked "Needs you" and replaces the comment box while acceptance is pending. Accept is available without a note; entering a note also reveals Reject. Enter rejects with the note, and Shift+Enter adds a line.
+- **The acceptance card is the one thing that must stand out.** It is a soft amber card marked "Needs you" and replaces the comment box while acceptance is pending. Accept is available without a note; entering a note also reveals Reject. Enter rejects with the note, and Shift+Enter adds a line. An acceptance note is stored on the requirement as `acceptedNote` and shown as the acceptance note in the detail; it travels with the verdict, so it adds no extra comment and wakes no session.
 - **Search, keyboard and density.** The toolbar starts with a search box (title, body, project, owner, labels) and a compact/comfortable density toggle at the right end. `/` focuses search, `j`/`k` move through the visible list, `Enter` reopens the current issue, and `Esc` inside the search box clears and blurs it. Shortcuts stay out of inputs, selects and contenteditable fields.
 - **"Needs me" rows can be finished in place.** In that filter only, an issue awaiting acceptance shows *Accept* and a blocked issue shows *Unblock*; one click calls `remote.reviewIssue` / `remote.unblockIssue` without opening the detail. A session blocked on an answer shows *Open the session* and jumps straight to the conversation — the answer itself stays in the chat composer, where it belongs. Other filters do not show these buttons.
 - **Loop facts sit in the detail.** The header shows the stage (position, round / limit, time in the stage), the worktree branch (click copies the path; no open-folder button) and the latest CI result (passed / failed / running / no result yet, linking to the check). A row whose CI failed carries a red *CI failed* pill. Below the body: the stage track with each upstream stage's output folded; a **Progress** block (tried / stuck on / next / notes and the last send-back note) that is read-only — agents write it with `wb_progress_update`; and **CI and pull requests** (the failing check first, in the danger tone, every PR with open / merged / closed). A blocked detail says whether the block needs you or the agent can clear it.
@@ -128,6 +128,8 @@ A requirement can carry **acceptance criteria** — what has to be true and how 
 A submission is refused, naming the missing or failing criteria, when a command criterion has no zero exit code or a manual one has no verdict; acceptance is refused for the same gaps. A requirement with no criteria keeps the old evidence-free path, so existing data and workflows are unaffected.
 
 **Acceptance is independent.** The session that did the work (or submitted it) cannot accept its own requirement; another agent, or a human from the panel, has to. A human who has read the gap can still accept anyway from the panel: that records `acceptanceOverride` on the requirement instead of pretending the evidence was complete.
+
+**A review note rides on the verdict.** An acceptance note is stored as `acceptedNote` (shown in the detail); a rejection note stays in the progress record's rejection note. The note travels with `issue.reviewed`, so no extra `issue.commented` event is written and the follower is not woken twice.
 
 Evidence is a **structured self-report**: the workbench records which command supposedly ran and with what exit code, but it cannot prove the command really ran. Treat it as a reviewer's checklist, not a trusted execution trace; the recorded command is what makes a re-run possible.
 
@@ -243,7 +245,7 @@ workbench:
   startCooldownMaxMs: 300000 # ceiling for that backoff
   quietHours: '23:00-08:00'
   ingress:
-    generic: { secret: 'env:WB_INGRESS_SECRET', maxBodyBytes: 1048576 }
+    generic: { secret: 'env:WB_INGRESS_SECRET' }   # body cap is a fixed 256 KiB; larger gets 413
     github: { secret: 'env:WB_GITHUB_SECRET' }
   notify:
     outbound:              # each { url, secret?, events?, format? }; no events = task.completed only

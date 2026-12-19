@@ -4,6 +4,8 @@
 
 ## 1. 自动派审
 
+**验收批注（2026-12-19）**：审查员或人带 `body`/`note` 的 verdict 只写 `issue.reviewed`/`issue.machine_reviewed` 这一条事件，不再先写一条 `issue.commented`：accept 存 `acceptedNote`（机器初审也存 `machineReview.note`），reject 存 `progress.rejection.note`。因此带批注的 accept 不唤醒已退休的跟进会话，reject 只唤醒一次；`service.reviewIssue` / `wb_issue_review` 都走这一条路径。
+
 ### 设置（`settings.js` 两层，`knob()` 读取，项目层优先）
 
 | 字段 | 默认 | 含义 |

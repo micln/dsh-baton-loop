@@ -43,3 +43,14 @@
 
 25. **Remote 方法返回的对象里不许有未 await 的 Promise**（网关只解顶层，其余序列化成 `{}`）：`closeIssue` 曾因此让「结束需求」后列表行不消失（面板在 `.baton/issues/<id>.json` 落盘前重扫）；照 `unblockIssue` 写，`service.test.js` 钉死。
 26. **启动失败不能每轮重建会话。** `pumpQueues()` 曾无条件 `await startIssue()`：一次 pump 的多个 pass（`PUMP_PASSES`）加每 30s 心跳都重试，预设写错时每一轮都「建会话→挂预设失败→回滚 dispose」，工作区与日志被刷满，而用户只看到一行全局错误（2026-11-22 issue-9c19bd3c 记录）。规则：失败写 `meta/start:<id>`（attempts/nextStartAt），重试有指数退避，预算用尽自动 blocked 并写明原因；`attempted` 集合必须在 `pump()` 里创建并传给每个 pass，别用默认参数（每个调用点会各拿一个空 Set）。`plugin-start-retry.test.js` 钉死。
+
+## 2026-12-19 审计修复补充（问题 1–9）
+
+- **`Store.flush()` 失败要有生命周期（问题 1）。** 写失败先记录在 `failedWrites`：第一次覆盖它的 flush 返回 false 并把错误留在 `lastWriteError`，之后 flush 重试；成功则清错。每个 `(table, stored key)` 用 `writeSeq`/`latestWrites` 标 generation——同键更新的写一入队就使旧 op 的失败/重试失效，否则背靠背 `put(old); put(new)` 时旧失败重试会把新值覆盖回 old（实测复现过）。`store-write.test.js` 钉死。
+- **验收/打回批注随 verdict 走（问题 2）。** `service.reviewIssue` / `wb_issue_review` 不得在 verdict 前先写 `issue.commented`：人类评论会按 L2 唤醒已退休的 lead（accept 复活一次再退役；reject 双唤醒、双花预算）。accept 的 note 存 `acceptedNote`（`issueView`/`wb_issue_get`/`client` callout 可读），reject 存 `progress.rejection.note`；`issue.reviewed` 的 note 两种 verdict 都带。`plugin-review-wake.test.js` 钉死。
+- **评论/评审不触发 promotion（问题 3）。** `wb_issue_comment` 走 `api.addComment`（`suppressPromotions++` + `pumpNow({promote:false})`），不要直接 emit 后裸 `pumpNow()`；后者会跑 `pumpAssignments/pumpQueues/reconcileStalledIssues/stages.sweep`，实测评论能把排队的 ready 需求直接开工。`reviewIssue` 的普通/machine verdict 同样在 suppressPromotions 下 `pumpNow({promote:false})`；stage-gate 分支仍允许 promotion（阶段交接要靠它）。
+- **`wakeCounts` 的 `suppressed` 是字符串（问题 5）。** dispatch 记录里 `suppressed: 'budget' | 'quiet_hours' | 'depth' | 'concurrency'`（无抑制时字段缺省），不是 boolean；过滤用真值判断（`if (decision.suppressed) continue`），测试 fixture 必须用生产 record 形状，否则单测永远抓不到。
+- **`deadLetters()` 只列真死信（问题 6）。** `fail()` 每次尝试都写 `dead` 表；`deadLetters()` 只返回 `attempts >= MAX_ATTEMPTS`，`ack()` 删掉 `attempts < MAX_ATTEMPTS` 的陈旧计数、保留真死信（第 3 次 `fail()` 内部调 `ack()` 时不能删掉自己）。否则重试成功的事件永远挂在死信列表，`reviveDeadLetter` 还能把已 ack 的 cursor 拉回去。
+- **ingress 请求体硬上限 256 KiB（问题 4）。** `ingress-http.js` 的 `MAX_INGRESS_BODY_BYTES`：`content-length` 超限直接 413 不读流；流式累计按**字节**超限立即清空缓存并 413、不 emit；宿主 webserver 不会替你限流（直接把 IncomingMessage 交给 handler）。
+- **reviewer stage gate 派审可恢复（问题 8）。** `issue.stage_gate` 先落盘，`issue.review_requested` 是 `stages.sweep()` 可幂等补派的派生动作（固定 `dedupeKey = stage-review:<gateEventId>`，从本地 log 读回 gate 的 output/evidence）；失败只写 `runtime.status.lastStageReviewError`，不抛成不可恢复错误；`reviewRequest.status === 'requested'` 且 `submittedEventId` 匹配时不再补派（quiet/预算压掉的也算已请求）。
+- **`Bus.since` 走内存索引（问题 9）。** `logIndex` 懒加载 + 按 seq 升序 + 以 `meta/seq` 版本校验（另一 Bus 追加会失效重建）；每次命中切片用 `store.get('log', key)` 逐条校验（外部改写/删除能发现）；返回 `structuredClone` 副本。`hasAfter(cursor)` 只验证首个命中；`queries.listEvents` 对 `eventProject:`/`dispatch-<seq>` 做点查，不再全量拷贝 meta/decisions。**log/dedupe/decisions 仍无 retention**，删除会破坏 cursor/dedupe/面板历史，需单独数据模型设计，别在热路径里顺手删。

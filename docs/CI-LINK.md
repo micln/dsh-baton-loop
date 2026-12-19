@@ -7,6 +7,7 @@
 ## 1. 两段式（不破坏「入口永不唤醒」）
 
 1. **入口只归一化**：`POST /workbench/ingress/github` 收到 `x-github-event` 为 `pull_request` / `check_suite` / `check_run` / `workflow_run` / `status` 的请求时，把正文瘦身成下文的扁平载荷（GitHub 原始正文常超过总线 16 KiB 内联上限），照旧 append 为 `external.received`。其它 GitHub 事件与 `/generic` 的正文照旧原样存。签名校验、幂等键（`x-github-delivery` / `x-request-id`）不变。入口不读需求、不唤醒。
+   请求体有硬上限 **256 KiB**（`ingress-http.js` 的 `MAX_INGRESS_BODY_BYTES`）：`content-length` 已超限时直接 413 不读流，流式实际字节超限时立即清空缓存并 413，均不 emit；按字节数（不是字符数）计，超限请求不再无上限占用内存。该上限是常量，不是配置项。
 2. **dispatch 侧生产者**：`createCiLink().onEvent` 在 dispatch 里读到 `external.received`，找到所属需求后写一条需求事件：
    - PR → `issue.linked`（`payload.pr = { url, number?, state, branch?, sha? }`）
    - 一次 CI 结果 → `issue.ci`（`payload.run = { name, conclusion, sha?, url? }`，`payload.alert` 见 §5）
