@@ -120,6 +120,8 @@ node migrate-lean.mjs --project <项目绝对路径> --source <域目录> [--sou
 
 `baton_issue_create({ criteria: [{ text, command }] })` 建标准；面板新建抽屉里一行一条，写成 `说明 :: 命令`；详情页可以就地编辑同一份清单。改断言会清空旧证据：旧措辞的证据不能拿来支持新断言。等待验收期间断言冻结，写错了先打回。
 
+只有需求的 **lead 会话**（`leadSessionId`）能调用 `baton_issue_submit`；被派发的子会话用 `baton_task_complete` 把结果回报给派发者。被拒绝的提交不写事件、不改状态，避免子会话在 lead 还在复核或合并时就把需求翻成「待人验收」。
+
 `baton_issue_submit` 必须为每条断言给一条证据：
 
 ```json

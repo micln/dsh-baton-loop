@@ -17,7 +17,7 @@
 | `pool` 需求池 | 已创建但还没有负责人；自动认领会来认领，创建时选「不分配」则一直停在这里 | 初始；旧名 `open` |
 | `ready` 待开始 | 已指派给某个机器人，按该机器人的并发容量排队 | |
 | `in_progress` 进行中 | 专属会话正在做；`dev` / `test` 是它内部的阶段，不是独立状态 | 可切阶段 |
-| `awaiting_acceptance` 待人验收 | 跟进人已提交，等待人验收；跟进会话已经结束 | |
+| `awaiting_acceptance` 待人验收 | 跟进人（lead 会话）已提交，等待人验收；跟进会话已经结束（只有 `leadSessionId` 能提交） | |
 | `accepted` 已验收 | 人已通过验收。**不是终点**：人的新评论、MR 评论或新派单会重新打开 | 可重开 |
 | `blocked` 受阻 | 暂停推进，等待人工处理；记录解除后回到哪一步（`resumeState`） | |
 | `closed` 已关闭 | 已结束，释放并发槽 | 终态 |
@@ -138,7 +138,7 @@ flowchart LR
 | `issue.created` | 建立需求卡，初始进需求池 | 面板 / 工具 / 入口 | 状态 / 唤醒 | 需求跟进会话（创建者不唤醒） | 新建 → `pool` |
 | `issue.assigned` | 指派负责人，需求进待开始 | 面板 / 工具 / 队列 | 状态 / 唤醒 | 需求跟进会话 | `pool` → `ready` |
 | `issue.started` | 队列为需求创建专属会话并开工（可选 `worktree`、`stage`） | 队列 | 状态 / 唤醒 | 生产者指定的会话 | `ready` → `in_progress`；有阶段时进入第一个阶段 |
-| `issue.submitted` | 跟进人提交验收，跟进会话随后结束 | 工具 | 状态 / 唤醒 / 退役 / 通知 | 需求跟进会话（提交者不唤醒） | `in_progress` → `awaiting_acceptance` |
+| `issue.submitted` | 需求 lead 会话提交验收，跟进会话随后结束（只有 `leadSessionId` 能调用提交工具） | 工具 | 状态 / 唤醒 / 退役 / 通知 | 需求跟进会话（提交者不唤醒） | `in_progress` → `awaiting_acceptance` |
 | `issue.reviewed` | 人对已提交需求给出验收结论 | 面板 / 工具 | 状态 / 唤醒 / 退役 / 通知（审查员结论） | 生产者指定的会话（通过不唤醒） | 通过 → `accepted`；打回 → `in_progress`，批注记入 `progress.rejection`（审查员结论另记 `machineReview`） |
 | `issue.blocked` | 需求被暂停（人工或自动停止）；`needs` = `human`（默认）/ `agent` | 工具 / 队列 / 巡检 | 状态 / 唤醒 / 通知（`needs: agent` 不发） | 需求跟进会话（自动停不唤醒） | `pool`/`ready`/`in_progress` → `blocked` |
 | `issue.unblocked` | 解除阻塞，回到阻塞前的位置 | 面板 / 工具 | 状态 / 唤醒 | 需求跟进会话 | `blocked` → `ready` 或 `in_progress` |

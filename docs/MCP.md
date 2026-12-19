@@ -86,8 +86,7 @@ MCP 调用者**不是 DSH 会话**，以 `actorId = 'mcp'` 记账：
   `mainSessionId`）；`task_dispatch` 缺省 `sessionId` 也不会指向它。MCP 调用不能当作被唤醒的
   worker——要 DSH 会话接手，用 `assignee`（机器人/预设，由队列启动 DSH 会话）或显式传真实的
   `mainSessionId`。
-- 自审规则仍生效：`issue_submit` 写下的 `submittedBy` 是 `'mcp'`，同一 MCP 调用者再 `issue_review`
-  接受自己的提交会被拒绝（按 `bySessionId === submittedBy` 判）；可从面板人工通过，或让另一方验收。
+- `issue_submit` 只有需求的 `leadSessionId` 能调用；MCP 调用者是 `mcp`，不是 DSH 会话，因此用它提交会被拒绝（不写事件、不改状态）。`issue_review` 仍可用：它不是 `leadSessionId`/`submittedBy` 时按独立验收处理；自审拦截逻辑不变。
 - 写事件仍走 `emit` → 总线 → dispatch：唤醒、预算、阶段门禁、CI 门禁与 DSH 工具调用完全一致。
   评论不触发起工/复活（`suppressPromotions`），创建时带 `assignee` 会追加 `issue.assigned` 让队列接手。
 

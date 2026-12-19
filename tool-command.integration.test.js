@@ -33,7 +33,19 @@ async function boot(t) {
   assert.equal(app.runtime.status.ready, true, app.runtime.status.bootError)
   const exec = { agent: { id: 'agent', session: { id: 'session', header: { cwd: root } } } }
   const run = (name, args) => tools.get(name).execute(args, exec)
-  return { app, run }
+  // The test host has no live agents; give the requirement the exec session as
+  // its lead so the submit tool's lead-only guard can be exercised.
+  const attachLead = async issueId => {
+    await app.emit({
+      source: 'tool',
+      type: 'issue.started',
+      partition: `issue:${issueId}`,
+      subject: { kind: 'issue', id: issueId },
+      payload: { issueId, sessionId: 'session', assignee: 'steward', phase: 'dev' },
+    })
+    await app.api.pumpNow()
+  }
+  return { app, run, attachLead }
 }
 
 test('repeated tool unblock commands apply again with the same arguments', async t => {
@@ -67,9 +79,9 @@ test('the same tool block command applies again after unblocking', async t => {
 })
 
 test('the same tool submit command applies again after rejection', async t => {
-  const { app, run } = await boot(t)
+  const { app, run, attachLead } = await boot(t)
   const { issueId } = await run('baton_issue_create', { title: 'resubmit' })
-  await run('baton_issue_comment', { issueId, body: 'working', state: 'in_progress' })
+  await attachLead(issueId)
   assert.equal(app.api.getIssue(issueId).state, 'in_progress')
   const args = { issueId, summary: 'finished' }
   const first = await run('baton_issue_submit', args)
@@ -82,17 +94,18 @@ test('the same tool submit command applies again after rejection', async t => {
 })
 
 test('tool command events still obey invalid transition guards', async t => {
-  const { app, run } = await boot(t)
+  const { app, run, attachLead } = await boot(t)
   const { issueId } = await run('baton_issue_create', { title: 'guard' })
-  await run('baton_issue_submit', { issueId, summary: 'too soon' })
+  await assert.rejects(run('baton_issue_submit', { issueId, summary: 'too soon' }), /has no lead session/)
   assert.equal(app.api.getIssue(issueId).state, 'pool')
+  await attachLead(issueId)
   await run('baton_issue_block', { issueId, reason: 'waiting' })
   await run('baton_issue_submit', { issueId, summary: 'still blocked' })
   assert.equal(app.api.getIssue(issueId).state, 'blocked')
   await run('baton_issue_unblock', { issueId })
-  assert.equal(app.api.getIssue(issueId).state, 'ready')
+  assert.equal(app.api.getIssue(issueId).state, 'in_progress')
   await run('baton_issue_unblock', { issueId })
-  assert.equal(app.api.getIssue(issueId).state, 'ready')
+  assert.equal(app.api.getIssue(issueId).state, 'in_progress')
   await assert.rejects(run('baton_issue_block', { issueId: 'missing', reason: 'invalid' }), /project unavailable or invalid|issue not found/)
 })
 

@@ -69,6 +69,7 @@
 
 - `baton_issue_create` 新增可选 `criteria`：数组，项 `{ text, command? }`。
   经 `parseCriteria` 后放进 `issue.created` 的 payload；描述里写明「每条验收标准有 command 就可自动判定」。
+- `baton_issue_submit` 只接受需求的 `leadSessionId` 调用：其他会话（子任务、MCP）在 emit 前被拒，不写事件、不改状态；子会话用 `baton_task_complete` 回报。
 - `baton_issue_submit` 新增可选 `evidence`（见上 shape），并且**提交前校验**：
   ```js
   const gaps = acceptanceGaps(issue.criteria ?? [], parseEvidence(args.evidence))

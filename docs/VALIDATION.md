@@ -3,6 +3,16 @@
 从 `AGENTS.md` 拆出（2026-11-22，AGENTS.md 已顶到宿主 65536 字节注入预算）。内容与拆分前逐字一致；
 结论的时效性以小节标题里的日期为准，最新一条在最上面。**未验证项不要当成已完成。**
 
+**最新一条（优先看）：提交验收只允许需求 lead 会话（2026-12-19，分支 `fix/submit-lead-only`）**
+
+| 项目 | 结果 |
+|---|---|
+| 单测 | 全量 `npm test` **890 tests / 882 pass / 8 skipped / 0 fail**（基线 889/881/8 + 新增 1）；`node --test size-limit.test.js` 通过；`npm pack --dry-run` 64 files（无新增发布文件） |
+| 行为 | `baton_issue_submit` 在 emit 前比较调用会话与 `issue.leadSessionId`：不匹配（子会话、MCP）抛错，不写事件、不改状态；无 lead 会话的需求拒绝提交；不存在的 issue 明确报 `no such issue`。子会话用 `baton_task_complete` 回报，不再替 lead 提交。 |
+| 测试 | `plugin-acceptance.test.js` 新增 delegated 提交被拒用例；`plugin-projects-journey.test.js` 的提交改由 lead 会话调用；`tool-command.integration.test.js` 给测试需求挂 lead 会话后再测 submit 的重放/状态守卫 |
+| 文档 | AGENTS.md（硬约束 14 + 验证状态）、README 双语、`docs/LIFECYCLE.md`、`docs/FLOWS.md`、`docs/P0-SPEC.md`、`docs/MCP.md`、`docs/HARD-CONSTRAINTS.md` |
+| 未验证 | 真实 DSH 宿主上子会话调用 `baton_issue_submit` 被拒后的模型行为（离线 stub 覆盖）；历史数据不做迁移（`submittedBy` 仍保留原始记录） |
+
 **最新一条（优先看）：派发启动失败投影与坏 task 记录（2026-12-19，工作树）**
 
 | 项目 | 结果 |

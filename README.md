@@ -120,6 +120,8 @@ A requirement can carry **acceptance criteria** — what has to be true and how 
 
 `baton_issue_create({ criteria: [{ text, command }] })` sets them; the panel's new-issue drawer takes one per line as `text :: command`, and the detail pane edits the same list. Adding, renaming or removing criteria clears the previous evidence: proof for the old wording cannot support the new one. Criteria are frozen while the requirement waits for a verdict — reject first if they were wrong.
 
+Only the requirement's **lead session** (`leadSessionId`) may call `baton_issue_submit`; a delegated session reports its result to its dispatcher with `baton_task_complete` instead. A refused submit writes no event and changes no state, so a delegate cannot flip the requirement to awaiting acceptance while the lead is still verifying or merging.
+
 `baton_issue_submit` must carry one evidence row per criterion:
 
 ```json
