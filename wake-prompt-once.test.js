@@ -21,8 +21,8 @@ test('a bound session hears its bot prompt on the first wake only', async () => 
     agents: new Map([[MAIN, main], ['session-target', target]]),
     config: { rulesSeed: [RULE] },
   })
-  await callTool(tools, 'wb_bot_save', { id: 'dev', name: 'Dev', prompt: '你是开发机器人' }, main)
-  await callTool(tools, 'wb_bot_bind', { sessionId: 'session-target', botId: 'dev' }, main)
+  await callTool(tools, 'baton_bot_save', { id: 'dev', name: 'Dev', prompt: '你是开发机器人' }, main)
+  await callTool(tools, 'baton_bot_bind', { sessionId: 'session-target', botId: 'dev' }, main)
 
   await emitEvent(api, 1)
   await api.pumpNow()
@@ -45,13 +45,13 @@ test('rebinding a session to another bot injects the new prompt once', async () 
     agents: new Map([[MAIN, main], ['session-target', target]]),
     config: { rulesSeed: [RULE] },
   })
-  await callTool(tools, 'wb_bot_save', { id: 'dev', name: 'Dev', prompt: '开发机器人' }, main)
-  await callTool(tools, 'wb_bot_save', { id: 'ops', name: 'Ops', prompt: '运维机器人' }, main)
-  await callTool(tools, 'wb_bot_bind', { sessionId: 'session-target', botId: 'dev' }, main)
+  await callTool(tools, 'baton_bot_save', { id: 'dev', name: 'Dev', prompt: '开发机器人' }, main)
+  await callTool(tools, 'baton_bot_save', { id: 'ops', name: 'Ops', prompt: '运维机器人' }, main)
+  await callTool(tools, 'baton_bot_bind', { sessionId: 'session-target', botId: 'dev' }, main)
 
   await emitEvent(api, 1)
   await api.pumpNow()
-  await callTool(tools, 'wb_bot_bind', { sessionId: 'session-target', botId: 'ops' }, main)
+  await callTool(tools, 'baton_bot_bind', { sessionId: 'session-target', botId: 'ops' }, main)
   await emitEvent(api, 2)
   await api.pumpNow()
   await emitEvent(api, 3)
@@ -68,13 +68,13 @@ test('rebinding a session to another bot injects the new prompt once', async () 
 test('a fresh dispatch by bot id injects once and later reuse wakes stay short', async () => {
   const main = fakeAgent(MAIN)
   const { tools, api, agents } = await boot({ agents: new Map([[MAIN, main]]) })
-  await callTool(tools, 'wb_bot_save', { id: 'dev', name: 'Dev', prompt: '你是开发机器人' }, main)
+  await callTool(tools, 'baton_bot_save', { id: 'dev', name: 'Dev', prompt: '你是开发机器人' }, main)
 
-  const first = await callTool(tools, 'wb_task_dispatch', { prompt: '修这个 bug', mode: 'fresh', preset: 'dev' }, main)
+  const first = await callTool(tools, 'baton_task_dispatch', { prompt: '修这个 bug', mode: 'fresh', preset: 'dev' }, main)
   const session = agents.get(first.sessionId)
   assert.match(session.received[0].content[0].text, /^你是开发机器人\n\n/)
 
-  await callTool(tools, 'wb_task_dispatch', { prompt: '继续', mode: 'reuse', sessionId: first.sessionId }, main)
+  await callTool(tools, 'baton_task_dispatch', { prompt: '继续', mode: 'reuse', sessionId: first.sessionId }, main)
   assert.equal(session.received.length, 2)
   assert.doesNotMatch(session.received[1].content[0].text, /你是开发机器人/, 'the new session is already introduced')
 })
@@ -86,8 +86,8 @@ test('an unbound session and a bot without a prompt never gain a prompt', async 
     agents: new Map([[MAIN, main], ['session-target', target]]),
     config: { rulesSeed: [RULE] },
   })
-  await callTool(tools, 'wb_bot_save', { id: 'quiet', name: 'Quiet' }, main)
-  await callTool(tools, 'wb_bot_bind', { sessionId: 'session-target', botId: 'quiet' }, main)
+  await callTool(tools, 'baton_bot_save', { id: 'quiet', name: 'Quiet' }, main)
+  await callTool(tools, 'baton_bot_bind', { sessionId: 'session-target', botId: 'quiet' }, main)
 
   await emitEvent(api, 1)
   await api.pumpNow()
@@ -119,9 +119,9 @@ test('a crash replay rebuilds the recorded prompt decision, not the current bind
     // survives without a delivered mark, exactly like a crash after followup.
     sessionFlush: () => Promise.resolve((flushes += 1) > 1),
   })
-  await callTool(tools, 'wb_bot_save', { id: 'dev', name: 'Dev', prompt: '开发机器人' }, main)
-  await callTool(tools, 'wb_bot_save', { id: 'ops', name: 'Ops', prompt: '运维机器人' }, main)
-  await callTool(tools, 'wb_bot_bind', { sessionId: 'session-target', botId: 'dev' }, main)
+  await callTool(tools, 'baton_bot_save', { id: 'dev', name: 'Dev', prompt: '开发机器人' }, main)
+  await callTool(tools, 'baton_bot_save', { id: 'ops', name: 'Ops', prompt: '运维机器人' }, main)
+  await callTool(tools, 'baton_bot_bind', { sessionId: 'session-target', botId: 'dev' }, main)
 
   await emitEvent(api, 1)
   await api.pumpNow()
@@ -130,7 +130,7 @@ test('a crash replay rebuilds the recorded prompt decision, not the current bind
 
   // Rebind before the retry: a fresh decision would prepend `运维机器人`, which is
   // not what is already queued. The retry must reuse the intent's decision.
-  await callTool(tools, 'wb_bot_bind', { sessionId: 'session-target', botId: 'ops' }, main)
+  await callTool(tools, 'baton_bot_bind', { sessionId: 'session-target', botId: 'ops' }, main)
   target.status = 'running'
   await new Promise(resolve => setTimeout(resolve, 40))
   await api.pumpNow()

@@ -13,7 +13,7 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto'
-import { lstatSync, realpathSync } from 'node:fs'
+import { lstatSync, readFileSync, realpathSync } from 'node:fs'
 import { sep } from 'node:path'
 import { hostname, userInfo } from 'node:os'
 import { acquireDomainOwner } from './domain-owner.js'
@@ -50,7 +50,8 @@ import { createStages } from './stages.js'
 import { createDispatchLoop } from './dispatch-loop.js'
 import { appendFileSync } from 'node:fs'
 import { loadWorkbenchService } from './service.js'
-import { registerTools } from './tools.js'
+import { buildTools, registerTools } from './tools.js'
+import { createMcpHttp } from './mcp-http.js'
 import { AUTO_ASSIGN_NONE } from './settings.js'
 
 /** Loader name. */
@@ -66,6 +67,11 @@ export const inject = ['agents', 'sessions', 'tools', 'storageDomain']
 
 const SUBSCRIPTION_PROJECTION = 'projection'
 const SUBSCRIPTION_DISPATCH = 'dispatch'
+
+/** Package version for the MCP serverInfo; never fatal. */
+const PACKAGE_VERSION = (() => {
+  try { return JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version ?? '0.0.0' } catch { return '0.0.0' }
+})()
 
 /** Temporary boot tracing, enabled only with WB_DEBUG=1. */
 function trace(message) {
@@ -287,7 +293,7 @@ export function apply(ctx, rawConfig, testBackend) {
   const { GLOBAL_SETTINGS_KEY, autoAssignValue, applyGlobalSettings, restartSweep } = settingsApi
 
   /**
-   * Host agent preset ids, for validating `wb_task_dispatch({ preset })`.
+   * Host agent preset ids, for validating `baton_task_dispatch({ preset })`.
    * `null` means the roster is unavailable — the host exposes no
    * `agentPresets.list()` (headless, cropped) or the call failed — and the
    * dispatch then keeps its old behaviour: a failed capability probe must never
@@ -552,7 +558,9 @@ export function apply(ctx, rawConfig, testBackend) {
       })
       setupIngress()
       trace('boot:ingress')
-      runtime.status.tools = registerTools(host.toolPolicy, api)
+      const definitions = buildTools(api)
+      runtime.status.tools = registerTools(host.toolPolicy, api, definitions)
+      createMcpHttp({ http: host.http, runtime, config, trace, definitions, version: PACKAGE_VERSION }).setupMcp()
       trace('boot:tools')
       await mountService()
       if (runtime.disposed) return

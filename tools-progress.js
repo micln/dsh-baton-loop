@@ -1,6 +1,6 @@
 /**
- * `wb_progress_update`: the agent's write into a requirement's progress record
- * (tried / blocker / next / notes). Reading goes through `wb_issue_get`, which
+ * `baton_progress_update`: the agent's write into a requirement's progress record
+ * (tried / blocker / next / notes). Reading goes through `baton_issue_get`, which
  * returns the record as `issue.progress`.
  *
  * Split out of tools.js to keep that file under the size limit; the shape is
@@ -26,11 +26,11 @@ function render(_args, value) {
 export function progressTool(api, actorOf) {
   const field = (what, limit) => ({ type: 'string', description: `${what} Longer than ${limit} characters is truncated; an empty string clears it; omit to keep it.` })
   return {
-    name: 'wb_progress_update',
+    name: 'baton_progress_update',
     description: 'Record the progress of a requirement you work on: what you tried, where you are stuck, what comes next. '
       + 'Call it at key points (after an attempt, when blocked, before ending a turn). It is bookkeeping only: it wakes nobody '
       + 'and never changes the requirement state. The record is shown to whoever resumes the work (recovery, rejection, unblock) '
-      + 'and is returned by wb_issue_get as issue.progress.',
+      + 'and is returned by baton_issue_get as issue.progress.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -51,7 +51,7 @@ export function progressTool(api, actorOf) {
       return api.updateProgress({
         issueId,
         fields: { tried: args.tried, blocker: args.blocker, next: args.next, notes: args.notes },
-        bySessionId: actor.sessionId ?? undefined,
+        bySessionId: actor.bySessionId,
       })
     },
     isConcurrencySafe: () => true,

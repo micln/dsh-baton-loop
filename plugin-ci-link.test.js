@@ -10,7 +10,7 @@ import { githubPayload } from './ci-link.js'
  * CI / PR linking end to end through the plugin: external.received →
  * issue.linked / issue.ci on the right requirement, the CI gate on submit and
  * accept (off by default, panel override passes), one wake per failing commit,
- * the manual wb_issue_link tool, and a signed GitHub delivery through the real
+ * the manual baton_issue_link tool, and a signed GitHub delivery through the real
  * HTTP ingress handler.
  */
 
@@ -123,7 +123,7 @@ test('a CI failure wakes the follower once with the check and its link; success 
 test('a failure while awaiting acceptance wakes the follower; on an accepted requirement it does not', async () => {
   const plugin = await started()
   const { api, tools, issueId, lead } = plugin
-  await callTool(tools, 'wb_issue_submit', { issueId, summary: 'done', evidence: EVIDENCE }, fakeAgent(lead))
+  await callTool(tools, 'baton_issue_submit', { issueId, summary: 'done', evidence: EVIDENCE }, fakeAgent(lead))
   await api.pumpNow()
   assert.equal(api.getIssue(issueId).state, 'awaiting_acceptance')
   await github(api, 'check_run', checkRun(`baton/${issueId}`, 'failure', { name: 'test' }))
@@ -139,14 +139,14 @@ test('a failure while awaiting acceptance wakes the follower; on an accepted req
 test('requireCiPass off (default): submit and accept behave exactly as before', async () => {
   const { api, tools, issueId, lead } = await started()
   await github(api, 'check_run', checkRun(`baton/${issueId}`, 'failure'))
-  await callTool(tools, 'wb_issue_submit', { issueId, summary: 'done', evidence: EVIDENCE }, fakeAgent(lead))
+  await callTool(tools, 'baton_issue_submit', { issueId, summary: 'done', evidence: EVIDENCE }, fakeAgent(lead))
   const accepted = await api.reviewIssue({ issueId, verdict: 'accept', by: 'human' })
   assert.equal(accepted.state, 'accepted')
 })
 
 test('requireCiPass: submit and accept need a green CI; a panel override still passes', async () => {
   const { api, tools, issueId, lead } = await started({ requireCiPass: true })
-  const submit = () => callTool(tools, 'wb_issue_submit', { issueId, summary: 'done', evidence: EVIDENCE }, fakeAgent(lead))
+  const submit = () => callTool(tools, 'baton_issue_submit', { issueId, summary: 'done', evidence: EVIDENCE }, fakeAgent(lead))
   await assert.rejects(submit(), /cannot submit: 未收到 CI 结果/)
   assert.equal(ofType(api, 'issue.submitted').length, 0, 'a refused submit writes nothing')
   await github(api, 'check_run', checkRun(`baton/${issueId}`, 'pending', { status: 'in_progress' }))
@@ -169,23 +169,23 @@ test('requireCiPass read from the project layer (.baton/settings.json) gates tha
   const { api, tools, issueId, lead } = await started()
   assert.equal(api.config.requireCiPass, false, 'the global layer stays off')
   assert.deepEqual(api.ciGapsFor(issueId), ['未收到 CI 结果'])
-  await assert.rejects(callTool(tools, 'wb_issue_submit', { issueId, summary: 'done', evidence: EVIDENCE }, fakeAgent(lead)), /未收到 CI 结果/)
+  await assert.rejects(callTool(tools, 'baton_issue_submit', { issueId, summary: 'done', evidence: EVIDENCE }, fakeAgent(lead)), /未收到 CI 结果/)
 })
 
-test('wb_issue_link records a PR by hand, wakes nobody, and links later CI by its branch', async () => {
+test('baton_issue_link records a PR by hand, wakes nobody, and links later CI by its branch', async () => {
   const plugin = await started()
   const { api, tools, issueId, lead } = plugin
   const before = plugin.agents.get(lead).received.length
-  const result = await callTool(tools, 'wb_issue_link', { issueId, kind: 'pr', url: 'https://codeup.example/mr/5', branch: 'feature/login' }, fakeAgent(lead))
+  const result = await callTool(tools, 'baton_issue_link', { issueId, kind: 'pr', url: 'https://codeup.example/mr/5', branch: 'feature/login' }, fakeAgent(lead))
   assert.deepEqual(result.links.prs.map(pr => [pr.url, pr.branch, pr.state]), [['https://codeup.example/mr/5', 'feature/login', 'open']])
   const [linked] = ofType(api, 'issue.linked')
   assert.deepEqual([linked.source, linked.payload.via, linked.payload.bySessionId], ['tool', 'tool', lead])
   assert.equal(plugin.agents.get(lead).received.length, before, 'a link wakes nobody')
   await github(api, 'check_run', checkRun('feature/login', 'failure'))
   assert.equal(ofType(api, 'issue.ci')[0].payload.issueId, issueId)
-  await assert.rejects(callTool(tools, 'wb_issue_link', { issueId, kind: 'pr', url: 'not a url' }, fakeAgent(lead)), /http\(s\) URL/)
-  await assert.rejects(callTool(tools, 'wb_issue_link', { issueId, kind: 'issue', url: 'https://x' }, fakeAgent(lead)), /kind must be "pr"/)
-  await assert.rejects(callTool(tools, 'wb_issue_link', { issueId: 'issue-missing', kind: 'pr', url: 'https://x' }, fakeAgent(lead)), /no such issue/)
+  await assert.rejects(callTool(tools, 'baton_issue_link', { issueId, kind: 'pr', url: 'not a url' }, fakeAgent(lead)), /http\(s\) URL/)
+  await assert.rejects(callTool(tools, 'baton_issue_link', { issueId, kind: 'issue', url: 'https://x' }, fakeAgent(lead)), /kind must be "pr"/)
+  await assert.rejects(callTool(tools, 'baton_issue_link', { issueId: 'issue-missing', kind: 'pr', url: 'https://x' }, fakeAgent(lead)), /no such issue/)
 })
 
 test('end to end: a GitHub check_run signed with the real HMAC goes through the ingress handler', async () => {

@@ -97,9 +97,9 @@ test('a committed reviewer gate with no review request is recovered once by pump
   assert.equal(api.getIssue(issueId).reviewRequest.sessionId, reviewer)
 })
 
-test('the normal wb_stage_advance reviewer gate still creates one review event and one reviewer session', async () => {
+test('the normal baton_stage_advance reviewer gate still creates one review event and one reviewer session', async () => {
   const { api, tools, agents, issueId, lead, created } = await started({ stages: REVIEW_STAGES })
-  const result = await callTool(tools, 'wb_stage_advance', {
+  const result = await callTool(tools, 'baton_stage_advance', {
     issueId, output: 'REVIEW v1', evidence: [{ criterionId: 'review.1', verdict: 'pass' }],
   }, fakeAgent(lead))
   assert.equal(result.gate, 'reviewer')
@@ -176,7 +176,7 @@ test('a review request suppressed by quiet hours is projected once and never re-
     stages: REVIEW_STAGES,
     config: { quietHours: [`${pad(hour)}:00-${pad((hour + 2) % 24)}:00`] },
   })
-  const result = await callTool(tools, 'wb_stage_advance', {
+  const result = await callTool(tools, 'baton_stage_advance', {
     issueId, output: 'REVIEW v1', evidence: [{ criterionId: 'review.1', verdict: 'pass' }],
   }, fakeAgent(lead))
   assert.equal(result.gate, 'reviewer')

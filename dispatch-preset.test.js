@@ -1,5 +1,5 @@
 /**
- * `wb_task_dispatch({ preset })` carries two meanings: a host agent preset id
+ * `baton_task_dispatch({ preset })` carries two meanings: a host agent preset id
  * (`standard`, `mini`) and a bot id (`dev`, `steward`). A bot supplies the prompt
  * and the tool policy; the session's tool surface still comes from a preset, so a
  * fresh dispatch by bot id opens the session on the default preset and binds the
@@ -18,9 +18,9 @@ test('a fresh dispatch by bot id keeps the default preset and binds the bot', as
     agents: new Map([[MAIN, main]]),
     createHook: options => created.push(options),
   })
-  await callTool(tools, 'wb_bot_save', { id: 'dev', name: 'Dev', prompt: '你是开发机器人', allow: ['bash'] }, main)
+  await callTool(tools, 'baton_bot_save', { id: 'dev', name: 'Dev', prompt: '你是开发机器人', allow: ['bash'] }, main)
 
-  const result = await callTool(tools, 'wb_task_dispatch', { prompt: '修这个 bug', mode: 'fresh', preset: 'dev' }, main)
+  const result = await callTool(tools, 'baton_task_dispatch', { prompt: '修这个 bug', mode: 'fresh', preset: 'dev' }, main)
 
   assert.equal(result.mode, 'fresh')
   assert.ok(result.sessionId.startsWith('session-wb-'))
@@ -43,13 +43,13 @@ test('an unknown preset is rejected before any session, task or event is written
     agents: new Map([[MAIN, main]]),
     createHook: options => created.push(options),
   })
-  await callTool(tools, 'wb_bot_save', { id: 'dev', name: 'Dev', allow: ['bash'] }, main)
+  await callTool(tools, 'baton_bot_save', { id: 'dev', name: 'Dev', allow: ['bash'] }, main)
   const store = api.getStore()
   const events = store.entries('log').length
   const tasks = store.entries('tasks').length
 
   await assert.rejects(
-    callTool(tools, 'wb_task_dispatch', { prompt: 'x', mode: 'fresh', preset: 'no-such' }, main),
+    callTool(tools, 'baton_task_dispatch', { prompt: 'x', mode: 'fresh', preset: 'no-such' }, main),
     error => {
       assert.match(error.message, /is neither a host agent preset nor a bot id/)
       assert.match(error.message, /Available presets: standard, mini/)
@@ -70,7 +70,7 @@ test('a host preset still opens the session on that preset, unbound', async () =
     createHook: options => created.push(options),
   })
 
-  const result = await callTool(tools, 'wb_task_dispatch', { prompt: 'look at the diff', mode: 'fresh', preset: 'mini' }, main)
+  const result = await callTool(tools, 'baton_task_dispatch', { prompt: 'look at the diff', mode: 'fresh', preset: 'mini' }, main)
 
   assert.equal(created.length, 1)
   assert.equal(created[0].meta.agentPreset, 'mini')
@@ -87,9 +87,9 @@ test('a bot wins a name collision with a host preset, like an issue start does',
     config: { wakePreset: 'mini' },
     createHook: options => created.push(options),
   })
-  await callTool(tools, 'wb_bot_save', { id: 'standard', name: 'Standard bot', prompt: '按 standard 机器人做事' }, main)
+  await callTool(tools, 'baton_bot_save', { id: 'standard', name: 'Standard bot', prompt: '按 standard 机器人做事' }, main)
 
-  const result = await callTool(tools, 'wb_task_dispatch', { prompt: 'go', mode: 'fresh', preset: 'standard' }, main)
+  const result = await callTool(tools, 'baton_task_dispatch', { prompt: 'go', mode: 'fresh', preset: 'standard' }, main)
 
   // A preset would have opened the session on `standard`; the bot opens it on the
   // configured default instead and carries its own prompt.
@@ -101,10 +101,10 @@ test('reuse ignores preset: no binding, no policy change on a session it did not
   const main = fakeAgent(MAIN)
   const target = fakeAgent('session-target')
   const { tools, api, restrictions } = await boot({ agents: new Map([[MAIN, main], ['session-target', target]]) })
-  await callTool(tools, 'wb_bot_save', { id: 'dev', name: 'Dev', prompt: '你是开发机器人', allow: ['bash'] }, main)
+  await callTool(tools, 'baton_bot_save', { id: 'dev', name: 'Dev', prompt: '你是开发机器人', allow: ['bash'] }, main)
   const before = restrictions.length
 
-  const result = await callTool(tools, 'wb_task_dispatch', { prompt: 'continue', mode: 'reuse', sessionId: 'session-target', preset: 'dev' }, main)
+  const result = await callTool(tools, 'baton_task_dispatch', { prompt: 'continue', mode: 'reuse', sessionId: 'session-target', preset: 'dev' }, main)
 
   assert.equal(result.sessionId, 'session-target')
   assert.equal(api.roleOf('session-target'), null)

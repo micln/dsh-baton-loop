@@ -31,11 +31,11 @@ test('the saved bot load, not the settings default, bounds the queue', async () 
   const author = fakeAgent('session-author')
   plugin.agents.set('session-author', author)
 
-  const bot = await callTool(plugin.tools, 'wb_bot_save', { id: 'builder', name: 'builder', load: 3 }, author)
+  const bot = await callTool(plugin.tools, 'baton_bot_save', { id: 'builder', name: 'builder', load: 3 }, author)
   assert.equal(bot.load, 3)
 
   for (const title of ['a', 'b', 'c']) {
-    const issue = await callTool(plugin.tools, 'wb_issue_create', { title }, author)
+    const issue = await callTool(plugin.tools, 'baton_issue_create', { title }, author)
     await plugin.api.assignIssue({ issueId: issue.issueId, assignee: 'builder', by: 'human' })
     await plugin.api.pumpNow()
     assert.equal(plugin.api.getIssue(issue.issueId).state, 'in_progress')

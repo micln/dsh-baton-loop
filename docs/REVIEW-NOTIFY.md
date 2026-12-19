@@ -4,7 +4,7 @@
 
 ## 1. 自动派审
 
-**验收批注（2026-12-19）**：审查员或人带 `body`/`note` 的 verdict 只写 `issue.reviewed`/`issue.machine_reviewed` 这一条事件，不再先写一条 `issue.commented`：accept 存 `acceptedNote`（机器初审也存 `machineReview.note`），reject 存 `progress.rejection.note`。因此带批注的 accept 不唤醒已退休的跟进会话，reject 只唤醒一次；`service.reviewIssue` / `wb_issue_review` 都走这一条路径。
+**验收批注（2026-12-19）**：审查员或人带 `body`/`note` 的 verdict 只写 `issue.reviewed`/`issue.machine_reviewed` 这一条事件，不再先写一条 `issue.commented`：accept 存 `acceptedNote`（机器初审也存 `machineReview.note`），reject 存 `progress.rejection.note`。因此带批注的 accept 不唤醒已退休的跟进会话，reject 只唤醒一次；`service.reviewIssue` / `baton_issue_review` 都走这一条路径。
 
 ### 设置（`settings.js` 两层，`knob()` 读取，项目层优先）
 
@@ -16,14 +16,14 @@
 
 三个字段都是 `scope: 'both'`，2026-11-30 起在设置页可见（`autoReviewer` 是带「关闭」的机器人下拉，另两个是勾选框，见 [`SETTINGS.md`](SETTINGS.md)）；也可以写 `<workspace>/.baton/settings.json` 或 profile `config`。保存请求里没带的键由 `keepUnlistedSettings()` 保留。
 
-**与 MR 审查的关系**：`mrReviewer`（MR 新提交时开 fresh 只读代码审查会话，结论走 `wb_issue_comment`）是独立设置，与这里的 `autoReviewer` 互不影响；`reviewerDifferentModel` 只约束自动派审，MR 审查不做同模型拦截。细节见 [`MR-LINK.md`](MR-LINK.md)。
+**与 MR 审查的关系**：`mrReviewer`（MR 新提交时开 fresh 只读代码审查会话，结论走 `baton_issue_comment`）是独立设置，与这里的 `autoReviewer` 互不影响；`reviewerDifferentModel` 只约束自动派审，MR 审查不做同模型拦截。细节见 [`MR-LINK.md`](MR-LINK.md)。
 
 ### 流程
 
 1. `issue.submitted` 被 dispatch 消费时（在闸门之前），`autoReview.onEvent` 检查：开关开着、需求当前仍是 `awaiting_acceptance`、`reviewRequest.submittedEventId` 不是这次提交。
 2. 机器人不存在 → 写 `issue.review_skipped`（`reason: 'reviewer-missing'`）。开了 `reviewerDifferentModel` 且模型相同/取不到 → `issue.review_skipped`（`same-model` / `reviewer-model-unknown` / `follower-model-unknown`）。
 3. 否则预先生成 `session-wb-<uuid>`，`bindRole(sessionId, botId)`，必要时写模型钉 `meta/sessionModel_<sessionId>`，然后写 `issue.review_requested`：`payload.wake = { mode: 'fresh' }`、`payload.sessionId`、`payload.summary` = 审查简报（需求、提交说明、逐条验收标准与对应证据）、`submittedEventId`。
-4. 这条事件按普通 dispatch 走：L-target fresh → `wake()` 用预定的 session id 建会话、挂 `wakePreset`、首唤醒注入机器人提示词、套工具策略。唤醒文案（`wake-message.js`）在简报后追加：「逐条复核：有 command 的断言就自己重跑一遍……核完调用 `wb_issue_review`」。
+4. 这条事件按普通 dispatch 走：L-target fresh → `wake()` 用预定的 session id 建会话、挂 `wakePreset`、首唤醒注入机器人提示词、套工具策略。唤醒文案（`wake-message.js`）在简报后追加：「逐条复核：有 command 的断言就自己重跑一遍……核完调用 `baton_issue_review`」。
 5. `issue.review_requested` / `issue.review_skipped` 都由 `foldIssue` 折叠成 `issue.reviewRequest = { status: 'requested'|'skipped', roleId, sessionId, submittedEventId, reason?, at }`（只在 `awaiting_acceptance` 时生效）。
 
 ### 审查员的结论（`commands-api.reviewIssue`）
@@ -38,7 +38,7 @@
 
 - 「不能自己验收自己」不变：自验收检查在路由之前；审查会话是新会话，不等于 `leadSessionId` / `submittedBy`。
 - `issue.machine_reviewed` 在 `policy.js` 的 `NO_WAKE_CASES` 里：机器初审不唤醒任何人（跟进会话已经退役）。
-- 审查员 accept 时 `wb_issue_review` 的 `body` 不再写成评论（评论会经 L2 唤醒已退役的跟进会话），而是落在 `machineReview.note` 和事件的 `note`；reject 照旧先写评论。
+- 审查员 accept 时 `baton_issue_review` 的 `body` 不再写成评论（评论会经 L2 唤醒已退役的跟进会话），而是落在 `machineReview.note` 和事件的 `note`；reject 照旧先写评论。
 - 与进度记录（[`PROGRESS.md`](PROGRESS.md)）共存：事件上只有一个 `note`（截断到 `PROGRESS_REJECTION_LIMIT`）。打回时它同时折叠进 `progress.rejection`（人或审查员都一样）；审查员的结论（`machine: true` 或 `issue.machine_reviewed`）再额外记进 `machineReview.note`。审查员通过不写 `progress.rejection`。
 - 审查员唤醒文案与 worktree 段落共存：需求有 worktree 时文案里会出现路径，审查员被要求在那个目录里只读复核、不提交。
 - 人在面板终审照旧调用 `reviewIssue`；`machineReview` 保留为历史。新提交会清空 `machineReview`。
@@ -117,7 +117,7 @@ notify:
 
 ## 3. 阻塞分级
 
-- `wb_issue_block({ needs: 'human' | 'agent' })`，默认 `human`。折叠为 `issue.blockedNeeds`（缺省 `'human'`），解除阻塞时清空。
+- `baton_issue_block({ needs: 'human' | 'agent' })`，默认 `human`。折叠为 `issue.blockedNeeds`（缺省 `'human'`），解除阻塞时清空。
 - `needs: 'agent'`：agent 自己能解决的阻塞（例如在等子任务），不发通知；唤醒行为与以前完全一样（人工阻塞仍唤醒 owner）。
 - 自动阻塞（续跑/预算/启动重试/任务失败）没有 `needs`，按 `human` 处理并通知。
 - 面板（2026-11-30）：验收卡显示 `machineReview` 的结论与批注（通过时标「机器初审已通过，待你终审」），`reviewRequest` 进行中 / 跳过也有一行；受阻详情显示 `blockedNeeds`，「需要我」只收 `human`（缺省按 human）。读的是已有 `getIssue` / `listIssues`，没加 RPC。
@@ -131,6 +131,6 @@ notify:
 ## 5. 未验证
 
 - 真实钉钉 webhook（加签、markdown 渲染、限流）。
-- 真实 LLM 审查会话的一轮完整闭环（派审 → 审查员重跑命令 → `wb_issue_review`）；只用 stub agent 验证。
+- 真实 LLM 审查会话的一轮完整闭环（派审 → 审查员重跑命令 → `baton_issue_review`）；只用 stub agent 验证。
 - 真实宿主上 `agent.model.current()` / `sessionQuery.readSession()` 的取值路径；只按宿主源码实现并在 stub 上测。
 - 面板展示已接入并在隔离真实宿主 + 浏览器里核对过（见 [`PANEL-CLIENT.md`](PANEL-CLIENT.md)「循环信息」）；真实审查员会话产生的 `machineReview` 未在面板上看过（核对用的是 ingress 注入的事件）。

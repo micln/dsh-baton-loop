@@ -1,5 +1,5 @@
 /**
- * `wb_issue_link`: the agent records the pull request it opened for a
+ * `baton_issue_link`: the agent records the pull request it opened for a
  * requirement. CI results for that PR's branch or head commit then link to the
  * requirement even when the branch is not `baton/<issueId>` (docs/CI-LINK.md).
  *
@@ -23,7 +23,7 @@ function render(_args, value) {
  */
 export function linkTool(api, actorOf) {
   return {
-    name: 'wb_issue_link',
+    name: 'baton_issue_link',
     description: 'Link a pull request to a requirement after you open it, so CI results and the merge of that PR are '
       + 'tracked on the requirement (links.prs, ci). Bookkeeping only: wakes nobody, never changes the state. '
       + 'Branches named baton/<issueId> are linked automatically; call this for any other branch.',
@@ -53,7 +53,7 @@ export function linkTool(api, actorOf) {
         branch: typeof args.branch === 'string' && args.branch.trim() !== '' ? args.branch.trim() : undefined,
         number: args.number,
         state: args.state,
-        bySessionId: actor.sessionId ?? undefined,
+        bySessionId: actor.bySessionId,
       })
     },
     isConcurrencySafe: () => true,

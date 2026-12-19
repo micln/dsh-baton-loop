@@ -60,12 +60,12 @@ test('a wake never waits for the turn it started, so a tool inside that turn can
 test('the plugin boots, opens its domain, and registers nineteen tools', async () => {
   const { tools } = await boot()
   assert.deepEqual([...tools.keys()].sort(), [
-    'wb_bot_bind', 'wb_bot_list', 'wb_bot_save',
-    'wb_bus_emit', 'wb_bus_tail',
-    'wb_issue_assign', 'wb_issue_block', 'wb_issue_comment', 'wb_issue_create',
-    'wb_issue_get', 'wb_issue_link', 'wb_issue_list', 'wb_issue_review', 'wb_issue_submit',
-    'wb_issue_unblock', 'wb_progress_update', 'wb_stage_advance',
-    'wb_task_complete', 'wb_task_dispatch',
+    'baton_bot_bind', 'baton_bot_list', 'baton_bot_save',
+    'baton_bus_emit', 'baton_bus_tail',
+    'baton_issue_assign', 'baton_issue_block', 'baton_issue_comment', 'baton_issue_create',
+    'baton_issue_get', 'baton_issue_link', 'baton_issue_list', 'baton_issue_review', 'baton_issue_submit',
+    'baton_issue_unblock', 'baton_progress_update', 'baton_stage_advance',
+    'baton_task_complete', 'baton_task_dispatch',
   ])
 })
 
@@ -74,22 +74,22 @@ test('a role saves its tool policy, binds a session, and restricts that session 
   let seen
   const other = fakeAgent('session-other', filter => { seen = filter; return () => {} })
   const { tools } = await boot({ agents: new Map([[MAIN, main], ['session-other', other]]) })
-  const saved = await callTool(tools, 'wb_bot_save', { id: 'dev', name: '开发智能体', avatar: '🛠', prompt: 'You ship code.', allow: ['bash', 'edit'] }, main)
+  const saved = await callTool(tools, 'baton_bot_save', { id: 'dev', name: '开发智能体', avatar: '🛠', prompt: 'You ship code.', allow: ['bash', 'edit'] }, main)
   assert.deepEqual(saved.allow, ['bash', 'edit'])
   assert.equal(saved.avatar, '🛠')
 
-  const bound = await callTool(tools, 'wb_bot_bind', { sessionId: 'session-other', botId: 'dev' }, main)
+  const bound = await callTool(tools, 'baton_bot_bind', { sessionId: 'session-other', botId: 'dev' }, main)
   assert.equal(bound.botId, 'dev')
   assert.deepEqual(seen, { allow: ['bash', 'edit'] })
 
-  const listed = await callTool(tools, 'wb_bot_list', {}, main)
+  const listed = await callTool(tools, 'baton_bot_list', {}, main)
   assert.equal(listed.bots.find(role => role.id === 'dev').avatar, '🛠')
 })
 
 test('a fresh store ships a usable roster so assignment is never empty', async () => {
   const main = fakeAgent(MAIN)
   const { tools } = await boot({ agents: new Map([[MAIN, main]]) })
-  const listed = await callTool(tools, 'wb_bot_list', {}, main)
+  const listed = await callTool(tools, 'baton_bot_list', {}, main)
   // Steward stays first: the automatic assigner claims the first bot, and that
   // must keep being the dispatcher rather than the reviewer.
   assert.deepEqual(listed.bots.map(role => role.id), ['steward', 'verifier'])
@@ -105,22 +105,22 @@ test('a fresh store ships a usable roster so assignment is never empty', async (
 test('the seeded steward carries a dispatcher-sized budget and the queue honours it', async () => {
   const main = fakeAgent(MAIN)
   const { tools } = await boot({ agents: new Map([[MAIN, main]]) })
-  const listed = await callTool(tools, 'wb_bot_list', {}, main)
+  const listed = await callTool(tools, 'baton_bot_list', {}, main)
   const steward = listed.bots.find(role => role.id === 'steward')
   assert.equal(steward.load, 3)
-  const saved = await callTool(tools, 'wb_bot_save', { id: 'steward', name: '大总管', prompt: 'x', load: 5 }, main)
+  const saved = await callTool(tools, 'baton_bot_save', { id: 'steward', name: '大总管', prompt: 'x', load: 5 }, main)
   assert.equal(saved.load, 5)
-  const after = await callTool(tools, 'wb_bot_list', {}, main)
+  const after = await callTool(tools, 'baton_bot_list', {}, main)
   assert.equal(after.bots.find(role => role.id === 'steward').load, 5)
 })
 
 test('an avatar is trimmed and never rejects a role save', async () => {
   const main = fakeAgent(MAIN)
   const { tools } = await boot({ agents: new Map([[MAIN, main]]) })
-  const saved = await callTool(tools, 'wb_bot_save', { id: 'dev', avatar: '  🛠 \n', prompt: 'x' }, main)
+  const saved = await callTool(tools, 'baton_bot_save', { id: 'dev', avatar: '  🛠 \n', prompt: 'x' }, main)
   assert.equal(saved.avatar, '🛠')
   // A cleared avatar is a legitimate value: the panel then falls back to the name.
-  const cleared = await callTool(tools, 'wb_bot_save', { id: 'dev', avatar: '', prompt: 'x' }, main)
+  const cleared = await callTool(tools, 'baton_bot_save', { id: 'dev', avatar: '', prompt: 'x' }, main)
   assert.equal(cleared.avatar, '')
 })
 
@@ -128,7 +128,7 @@ test('a role rejects allow and deny in the same declaration', async () => {
   const main = fakeAgent(MAIN)
   const { tools } = await boot({ agents: new Map([[MAIN, main]]) })
   await assert.rejects(
-    () => callTool(tools, 'wb_bot_save', { id: 'mixed', allow: ['bash'], deny: ['edit'] }, main),
+    () => callTool(tools, 'baton_bot_save', { id: 'mixed', allow: ['bash'], deny: ['edit'] }, main),
     /either allow or deny/,
   )
 })
@@ -136,7 +136,7 @@ test('a role rejects allow and deny in the same declaration', async () => {
 test('creating an issue writes one event and one projection, and wakes nobody', async () => {
   const agent = fakeAgent(MAIN)
   const { tools, api } = await boot({ agents: new Map([[MAIN, agent]]) })
-  const result = await callTool(tools, 'wb_issue_create', { title: 'Ship it', body: 'detail', labels: ['v1'] }, agent)
+  const result = await callTool(tools, 'baton_issue_create', { title: 'Ship it', body: 'detail', labels: ['v1'] }, agent)
   assert.match(result.issueId, /^issue-/)
   assert.equal(result.state, 'pool')
   const issue = api.getIssue(result.issueId)
@@ -152,8 +152,8 @@ test('a comment from another session wakes the issue follower session once', asy
   const main = fakeAgent(MAIN)
   const other = fakeAgent('session-other')
   const { tools, api } = await boot({ agents: new Map([[MAIN, main], ['session-other', other]]) })
-  const created = await callTool(tools, 'wb_issue_create', { title: 'T' }, main)
-  await callTool(tools, 'wb_issue_comment', { issueId: created.issueId, body: 'ping' }, other)
+  const created = await callTool(tools, 'baton_issue_create', { title: 'T' }, main)
+  await callTool(tools, 'baton_issue_comment', { issueId: created.issueId, body: 'ping' }, other)
   assert.equal(main.received.length, 1, 'exactly one wake message')
   assert.match(main.received[0].content[0].text, /^\[wb:e\d{12}\] issue\.commented/)
   assert.match(main.received[0].content[0].text, /唤醒原因：issue follower session/)
@@ -164,13 +164,13 @@ test('a comment from another session wakes the issue follower session once', asy
 test('a review written by the owning session does not wake itself', async () => {
   const main = fakeAgent(MAIN)
   const { tools, api } = await boot({ agents: new Map([[MAIN, main]]) })
-  const created = await callTool(tools, 'wb_issue_create', { title: 'T' }, main)
-  await callTool(tools, 'wb_issue_comment', { issueId: created.issueId, body: 'working', state: 'in_progress' }, main)
+  const created = await callTool(tools, 'baton_issue_create', { title: 'T' }, main)
+  await callTool(tools, 'baton_issue_comment', { issueId: created.issueId, body: 'working', state: 'in_progress' }, main)
   const before = main.received.length
   // A rejection with a note emits only the review event; it is written for the
   // caller, so it must carry `bySessionId` or the tool wakes the session it
   // just ran in.
-  await callTool(tools, 'wb_issue_review', { issueId: created.issueId, verdict: 'reject', body: 'needs work' }, main)
+  await callTool(tools, 'baton_issue_review', { issueId: created.issueId, verdict: 'reject', body: 'needs work' }, main)
   assert.equal(main.received.length, before, 'a review written by the issue session must not wake itself')
   const rows = api.listEvents({ limit: 100 }).items
   const reviewed = rows.find(row => row.type === 'issue.reviewed')
@@ -184,10 +184,10 @@ test('a review from another session still wakes the owning session', async () =>
   const main = fakeAgent(MAIN)
   const other = fakeAgent('session-other')
   const { tools } = await boot({ agents: new Map([[MAIN, main], ['session-other', other]]) })
-  const created = await callTool(tools, 'wb_issue_create', { title: 'T' }, main)
-  await callTool(tools, 'wb_issue_comment', { issueId: created.issueId, body: 'working', state: 'in_progress' }, main)
+  const created = await callTool(tools, 'baton_issue_create', { title: 'T' }, main)
+  await callTool(tools, 'baton_issue_comment', { issueId: created.issueId, body: 'working', state: 'in_progress' }, main)
   const before = main.received.length
-  await callTool(tools, 'wb_issue_review', { issueId: created.issueId, verdict: 'reject', body: 'needs work' }, other)
+  await callTool(tools, 'baton_issue_review', { issueId: created.issueId, verdict: 'reject', body: 'needs work' }, other)
   assert.ok(main.received.length > before, 'the follower session must learn about the rejection')
   assert.equal(other.received.length, 0, 'the reviewer is never woken by its own write')
 })
@@ -249,7 +249,7 @@ test('a task dispatched to a fresh session creates it and delivers the prompt', 
     agents: new Map([[MAIN, main]]),
     createHook: options => created.push(options),
   })
-  const result = await callTool(tools, 'wb_task_dispatch', { prompt: 'review the diff', mode: 'fresh', preset: 'standard' }, main)
+  const result = await callTool(tools, 'baton_task_dispatch', { prompt: 'review the diff', mode: 'fresh', preset: 'standard' }, main)
   assert.equal(result.mode, 'fresh')
   assert.equal(created.length, 1)
   assert.equal(created[0].meta.agentPreset, 'standard')
@@ -260,9 +260,9 @@ test('a task dispatched to a fresh session creates it and delivers the prompt', 
 test('task completion returns to the dispatcher and moves the task to done', async () => {
   const main = fakeAgent(MAIN)
   const { tools, api } = await boot({ agents: new Map([[MAIN, main]]) })
-  const dispatched = await callTool(tools, 'wb_task_dispatch', { prompt: 'do it' }, main)
+  const dispatched = await callTool(tools, 'baton_task_dispatch', { prompt: 'do it' }, main)
   assert.equal(api.getTask(dispatched.taskId).state, 'queued')
-  const completed = await callTool(tools, 'wb_task_complete', { taskId: dispatched.taskId, summary: 'finished' }, main)
+  const completed = await callTool(tools, 'baton_task_complete', { taskId: dispatched.taskId, summary: 'finished' }, main)
   assert.equal(completed.state, 'done')
   assert.equal(api.getTask(dispatched.taskId).summary, 'finished')
 })
@@ -294,9 +294,9 @@ test('the per-issue wake budget stops further wakes', async () => {
     agents: new Map([[MAIN, main], ['session-other', other]]),
     config: { perIssueWakeBudget: 2 },
   })
-  const created = await callTool(tools, 'wb_issue_create', { title: 'busy issue' }, main)
+  const created = await callTool(tools, 'baton_issue_create', { title: 'busy issue' }, main)
   for (let index = 0; index < 4; index += 1) {
-    await callTool(tools, 'wb_issue_comment', { issueId: created.issueId, body: `c${index}` }, other)
+    await callTool(tools, 'baton_issue_comment', { issueId: created.issueId, body: `c${index}` }, other)
   }
   assert.equal(main.received.length, 2, 'two wakes, then the budget suppresses')
   const suppressed = api.listDecisions({ includeSuppressed: true }).filter(row => row.suppressed === 'budget')
@@ -339,7 +339,7 @@ test('a start wake tells the follower how to submit evidence for the criteria', 
     { id: 'e000000000005', type: 'issue.started', source: 'workbench', partition: 'issue:issue-1', payload: { issueId: 'issue-1' }, subject: { kind: 'issue', id: 'issue-1' } },
     { level: 'L1', mode: 'reuse', sessionId: 's', reason: 'issue owner session' },
   )
-  assert.match(text, /wb_issue_submit/)
+  assert.match(text, /baton_issue_submit/)
   assert.match(text, /evidence/)
   assert.match(text, /缺证据会被拒绝/)
 })

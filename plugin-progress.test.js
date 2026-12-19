@@ -5,7 +5,7 @@ import { test, boot, fixture, fakeAgent, callTool, MAIN } from './plugin-fixture
 
 /**
  * Progress record ("state spine"): the agent writes tried / blocker / next with
- * `wb_progress_update`, `wb_issue_get` reads it back, and resuming wakes carry it.
+ * `baton_progress_update`, `baton_issue_get` reads it back, and resuming wakes carry it.
  * A progress write is bookkeeping: it wakes nobody and never starts, advances or
  * revives a requirement.
  */
@@ -21,9 +21,9 @@ async function started(options = {}) {
   return { ...plugin, issue: assigned, lead }
 }
 
-test('the tool writes through the project state file and wb_issue_get reads it back', async () => {
+test('the tool writes through the project state file and baton_issue_get reads it back', async () => {
   const { api, tools, issue, lead } = await started()
-  const result = await callTool(tools, 'wb_progress_update', { issueId: issue.id, tried: 'ran npm test', next: 'fix the parser' }, lead)
+  const result = await callTool(tools, 'baton_progress_update', { issueId: issue.id, tried: 'ran npm test', next: 'fix the parser' }, lead)
   assert.equal(result.progress.tried, 'ran npm test')
   assert.equal(result.progress.bySessionId, lead.id)
 
@@ -33,22 +33,22 @@ test('the tool writes through the project state file and wb_issue_get reads it b
   const event = api.runtime.bus.since(0, 1000).find(item => item.type === 'issue.progress')
   assert.equal(event.payload.bySessionId, lead.id, 'the event names its writer')
 
-  const read = await callTool(tools, 'wb_issue_get', { issueId: issue.id }, lead)
+  const read = await callTool(tools, 'baton_issue_get', { issueId: issue.id }, lead)
   assert.equal(read.issue.progress.tried, 'ran npm test')
   assert.equal(read.issue.progress.blocker, null)
-  const fresh = await callTool(tools, 'wb_issue_get', { issueId: (await api.createIssue({ title: 'other' })).id }, lead)
+  const fresh = await callTool(tools, 'baton_issue_get', { issueId: (await api.createIssue({ title: 'other' })).id }, lead)
   assert.equal(fresh.issue.progress, null, 'no record reads as null')
 })
 
 test('the tool validates its arguments before anything is written', async () => {
   const { api, tools, issue, lead } = await started()
   const before = api.runtime.bus.since(0, 1000).length
-  await assert.rejects(callTool(tools, 'wb_progress_update', { issueId: issue.id }, lead), /nothing to record/)
-  await assert.rejects(callTool(tools, 'wb_progress_update', { issueId: issue.id, tried: 42 }, lead), /tried must be a string/)
-  await assert.rejects(callTool(tools, 'wb_progress_update', { issueId: '', tried: 'x' }, lead), /issueId/)
-  await assert.rejects(callTool(tools, 'wb_progress_update', { issueId: 'issue-missing', tried: 'x' }, lead), /no such issue/)
+  await assert.rejects(callTool(tools, 'baton_progress_update', { issueId: issue.id }, lead), /nothing to record/)
+  await assert.rejects(callTool(tools, 'baton_progress_update', { issueId: issue.id, tried: 42 }, lead), /tried must be a string/)
+  await assert.rejects(callTool(tools, 'baton_progress_update', { issueId: '', tried: 'x' }, lead), /issueId/)
+  await assert.rejects(callTool(tools, 'baton_progress_update', { issueId: 'issue-missing', tried: 'x' }, lead), /no such issue/)
   assert.equal(api.runtime.bus.since(0, 1000).length, before, 'a refused write leaves no event')
-  const long = await callTool(tools, 'wb_progress_update', { issueId: issue.id, blocker: 'b'.repeat(5000) }, lead)
+  const long = await callTool(tools, 'baton_progress_update', { issueId: issue.id, blocker: 'b'.repeat(5000) }, lead)
   assert.equal(long.progress.blocker.length, 2000)
   assert.match(long.progress.blocker, /…\[已截断\]$/)
 })
@@ -58,7 +58,7 @@ test('a progress update wakes nobody and changes no state', async () => {
   const other = fakeAgent('session-other')
   const leadBefore = lead.received.length
   const updatedAt = api.getIssue(issue.id).updatedAt
-  await callTool(tools, 'wb_progress_update', { issueId: issue.id, blocker: 'waiting on CI' }, other)
+  await callTool(tools, 'baton_progress_update', { issueId: issue.id, blocker: 'waiting on CI' }, other)
   await api.pumpNow()
   assert.equal(lead.received.length, leadBefore, 'the follower is not woken by someone else recording progress')
   const after = api.getIssue(issue.id)
@@ -98,8 +98,8 @@ test('a progress update never claims, starts or revives work', async () => {
   api.runtime.store.put('issues', 'p-1', { ...stored, issue: { ...stored.issue, autoAssign: true } })
   const relive = api.runtime.status.lastRelive
 
-  await callTool(tools, 'wb_progress_update', { issueId: 'p-2', tried: 'x' }, main)
-  await callTool(tools, 'wb_progress_update', { issueId: 'p-1', next: 'y' }, main)
+  await callTool(tools, 'baton_progress_update', { issueId: 'p-2', tried: 'x' }, main)
+  await callTool(tools, 'baton_progress_update', { issueId: 'p-1', next: 'y' }, main)
 
   assert.equal(api.runtime.status.lastRelive, relive, 'no revive attempt ran')
   assert.equal(api.getIssue('p-2').leadSessionId, lead, 'the dead session is not replaced')
@@ -109,8 +109,8 @@ test('a progress update never claims, starts or revives work', async () => {
 
 test('a rejection keeps its note and the resumed follower hears the last progress', async () => {
   const { api, tools, issue, lead, agents } = await started()
-  await callTool(tools, 'wb_progress_update', { issueId: issue.id, tried: 'patched the parser', next: 'add a test' }, lead)
-  await callTool(tools, 'wb_issue_submit', { issueId: issue.id, summary: 'done' }, lead)
+  await callTool(tools, 'baton_progress_update', { issueId: issue.id, tried: 'patched the parser', next: 'add a test' }, lead)
+  await callTool(tools, 'baton_issue_submit', { issueId: issue.id, summary: 'done' }, lead)
   await api.reviewIssue({ issueId: issue.id, verdict: 'reject', by: 'human', note: 'the edge case still fails' })
 
   const progress = api.getIssue(issue.id).progress
@@ -123,16 +123,16 @@ test('a rejection keeps its note and the resumed follower hears the last progres
   assert.match(rejection, /上次进度/)
   assert.match(rejection, /试过：patched the parser/)
   assert.match(rejection, /最近一次打回批注：the edge case still fails/)
-  assert.match(rejection, /wb_progress_update/)
+  assert.match(rejection, /baton_progress_update/)
   const intent = api.runtime.store.entries('meta').find(([, row]) => row?.value?.delivered === true && /最近一次打回批注/.test(row.value.progressNote ?? ''))
   assert.ok(intent, 'the section is frozen with the wake record for a byte-identical replay')
 })
 
 test('a review note rides on the verdict instead of posting a waking comment', async () => {
   const { api, tools, issue, lead } = await started()
-  await callTool(tools, 'wb_issue_submit', { issueId: issue.id, summary: 'done' }, lead)
+  await callTool(tools, 'baton_issue_submit', { issueId: issue.id, summary: 'done' }, lead)
   const reviewer = fakeAgent('session-reviewer')
-  await callTool(tools, 'wb_issue_review', { issueId: issue.id, verdict: 'reject', body: 'needs docs' }, reviewer)
+  await callTool(tools, 'baton_issue_review', { issueId: issue.id, verdict: 'reject', body: 'needs docs' }, reviewer)
   const after = api.getIssue(issue.id)
   assert.equal(after.progress.rejection.note, 'needs docs')
   assert.equal(after.comments.length, 0, 'the note is not duplicated into a second event')
@@ -142,15 +142,15 @@ test('a review note rides on the verdict instead of posting a waking comment', a
 
 test('unblocking wakes with the last progress only when there is a record', async () => {
   const { api, tools, issue, lead } = await started()
-  await callTool(tools, 'wb_issue_block', { issueId: issue.id, reason: 'need a key' }, lead)
+  await callTool(tools, 'baton_issue_block', { issueId: issue.id, reason: 'need a key' }, lead)
   let before = lead.received.length
   await api.unblockIssue(issue.id, 'key added', 'human')
   const plain = lead.received.slice(before).map(message => message.content[0].text).find(text => text.includes('issue.unblocked'))
   assert.ok(plain !== undefined)
   assert.doesNotMatch(plain, /上次进度/, 'no record, no section')
 
-  await callTool(tools, 'wb_progress_update', { issueId: issue.id, blocker: 'need a second key' }, lead)
-  await callTool(tools, 'wb_issue_block', { issueId: issue.id, reason: 'need another key' }, lead)
+  await callTool(tools, 'baton_progress_update', { issueId: issue.id, blocker: 'need a second key' }, lead)
+  await callTool(tools, 'baton_issue_block', { issueId: issue.id, reason: 'need another key' }, lead)
   before = lead.received.length
   await api.unblockIssue(issue.id, 'second key added', 'human')
   const withRecord = lead.received.slice(before).map(message => message.content[0].text).find(text => text.includes('issue.unblocked'))

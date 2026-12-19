@@ -18,18 +18,19 @@ DSH already knows how to run an agent in a session. It does not know *what* shou
 
 | Surface | What it does |
 |---|---|
-| `wb_issue_create` | Open an issue: title, body, labels, **acceptance criteria**, optional primary session, optional project, optional `assignee`. A non-empty (after trimming) assignee adds an `issue.assigned` event after creation, so the issue leaves the pool, queues for that bot/preset and wakes it; a blank or omitted assignee keeps the old pool behaviour. |
-| `wb_issue_comment` | Comment on an issue, optionally changing state, labels, or assignee. |
-| `wb_issue_get` / `wb_issue_list` | Read one issue with its comment tail, or list issues by project, state or label. |
-| `wb_issue_submit` / `wb_issue_review` / `wb_issue_block` | Submit for acceptance with evidence, accept or reject, report a block. |
-| `wb_progress_update` | Record an issue's progress: what was tried, what blocks it, what comes next (plus optional notes). Wakes nobody and changes no state; `wb_issue_get` reads it back. |
-| `wb_task_dispatch` | Dispatch a task to a reused session, or open a fresh one on an agent preset or as a bot (a bot id keeps the default preset and applies the bot's prompt and tool policy). |
-| `wb_task_complete` | Close a task; completion returns to the session that dispatched it. |
-| `wb_bus_emit` / `wb_bus_tail` | Emit an arbitrary event onto the bus / read the newest events. |
+| `baton_issue_create` | Open an issue: title, body, labels, **acceptance criteria**, optional primary session, optional project, optional `assignee`. A non-empty (after trimming) assignee adds an `issue.assigned` event after creation, so the issue leaves the pool, queues for that bot/preset and wakes it; a blank or omitted assignee keeps the old pool behaviour. |
+| `baton_issue_comment` | Comment on an issue, optionally changing state, labels, or assignee. |
+| `baton_issue_get` / `baton_issue_list` | Read one issue with its comment tail, or list issues by project, state or label. |
+| `baton_issue_submit` / `baton_issue_review` / `baton_issue_block` | Submit for acceptance with evidence, accept or reject, report a block. |
+| `baton_progress_update` | Record an issue's progress: what was tried, what blocks it, what comes next (plus optional notes). Wakes nobody and changes no state; `baton_issue_get` reads it back. |
+| `baton_task_dispatch` | Dispatch a task to a reused session, or open a fresh one on an agent preset or as a bot (a bot id keeps the default preset and applies the bot's prompt and tool policy). |
+| `baton_task_complete` | Close a task; completion returns to the session that dispatched it. |
+| `baton_bus_emit` / `baton_bus_tail` | Emit an arbitrary event onto the bus / read the newest events. |
 | Issue board | A full page in the shell (`main` panel) reached from a sidebar row: issue list, comment stream, comment box and wake decisions. |
 | HTTP ingress | `POST /workbench/ingress/generic` and `POST /workbench/ingress/github` (optional HMAC; GitHub signs with `x-hub-signature-256`; request body capped at 256 KiB, larger gets 413). |
+| MCP endpoint | `POST /mcp` (streamable HTTP MCP, Bearer token, off by default; MCP tool names are unprefixed — see [`docs/MCP.md`](docs/MCP.md)). |
 
-The panel and the HTTP ingress need a host with a web server (the `web` and `desktop` profiles). In a headless profile the bus, the tools, and the storage still work — the plugin is built to install anywhere and degrade quietly.
+The panel, HTTP ingress and MCP endpoint need a host with a web server (the `web` and `desktop` profiles). In a headless profile the bus, the tools, and the storage still work — the plugin is built to install anywhere and degrade quietly.
 
 The board is a shell page, not a floating drawer: it registers a `main` panel and a `sidebar.panellist` row under the same id, so clicking the row opens it in the centre column next to the shipped Plugins page. Add `?wbdebug=1` to the app URL to trace where the client half stopped.
 
@@ -43,8 +44,8 @@ The board keeps project switching at the right end of the same toolbar as the st
 filters: your three most recently used projects stay pinned as one-click chips, and
 hovering the project control opens the full list (`全部项目 · 7`, `dsh-suite · 3`,
 `未归属 · 2`) so a single click switches. Both the panel
-(`listIssues(limit, workspace)`, `workspaces()`) and `wb_issue_list({ workspace })` filter
-on it. `wb_issue_create({ workspace })` files an issue under another project on purpose.
+(`listIssues(limit, workspace)`, `workspaces()`) and `baton_issue_list({ workspace })` filter
+on it. `baton_issue_create({ workspace })` files an issue under another project on purpose.
 The selected project is remembered across reloads, so rows keep hiding the redundant
 label instead of silently falling back to "all projects".
 
@@ -83,7 +84,7 @@ The sidebar row sits with the other global pages. The title, tabs and actions sh
 - **The acceptance card is the one thing that must stand out.** It is a soft amber card marked "Needs you" and replaces the comment box while acceptance is pending. Accept is available without a note; entering a note also reveals Reject. Enter rejects with the note, and Shift+Enter adds a line. An acceptance note is stored on the requirement as `acceptedNote` and shown as the acceptance note in the detail; it travels with the verdict, so it adds no extra comment and wakes no session.
 - **Search, keyboard and density.** The toolbar starts with a search box (title, body, project, owner, labels) and a compact/comfortable density toggle at the right end. `/` focuses search, `j`/`k` move through the visible list, `Enter` reopens the current issue, and `Esc` inside the search box clears and blurs it. Shortcuts stay out of inputs, selects and contenteditable fields.
 - **"Needs me" rows can be finished in place.** In that filter only, an issue awaiting acceptance shows *Accept* and a blocked issue shows *Unblock*; one click calls `remote.reviewIssue` / `remote.unblockIssue` without opening the detail. A session blocked on an answer shows *Open the session* and jumps straight to the conversation — the answer itself stays in the chat composer, where it belongs. Other filters do not show these buttons.
-- **Loop facts sit in the detail.** The header shows the stage (position, round / limit, time in the stage), the worktree branch (click copies the path; no open-folder button) and the latest CI result (passed / failed / running / no result yet, linking to the check). A row whose CI failed carries a red *CI failed* pill. Below the body: the stage track with each upstream stage's output folded; a **Progress** block (tried / stuck on / next / notes and the last send-back note) that is read-only — agents write it with `wb_progress_update`; and **CI and pull requests** (the failing check first, in the danger tone, every PR with open / merged / closed). A blocked detail says whether the block needs you or the agent can clear it.
+- **Loop facts sit in the detail.** The header shows the stage (position, round / limit, time in the stage), the worktree branch (click copies the path; no open-folder button) and the latest CI result (passed / failed / running / no result yet, linking to the check). A row whose CI failed carries a red *CI failed* pill. Below the body: the stage track with each upstream stage's output folded; a **Progress** block (tried / stuck on / next / notes and the last send-back note) that is read-only — agents write it with `baton_progress_update`; and **CI and pull requests** (the failing check first, in the danger tone, every PR with open / merged / closed). A blocked detail says whether the block needs you or the agent can clear it.
 - **Stage gates and machine review on the acceptance card.** At a human stage gate the card reads *Stage gate: <stage>* and *Stage release, not acceptance*, and its buttons are *Release stage* / *Send back to this stage* (still `remote.reviewIssue`; the host routes it to the gate). The requirement's criteria are not shown there, because they are checked at the final acceptance. When `autoReviewer` reviewed a submission, the card shows the reviewer's verdict and note, and *Pre-review passed, your final call* when it passed.
 - **Drafts survive.** Comment text and acceptance notes are stored per issue in `dsh-baton-loop:drafts:v1` (at most 40 entries, 4000 characters each), so switching issues or reloading keeps them; sending or rejecting clears the field.
 - **Consecutive wakes collapse.** Adjacent L2/L3/L4 delivery decisions merge into one "auto-wakes × N · #first–#last" row that expands to the individual events; a single event is never collapsed, and suppressed decisions stay separate.
@@ -100,15 +101,15 @@ Create an issue (pool) → assign it to a bot (ready, queued by capacity) → th
 
 **Recovery after interruption.** The workbench periodically checks stalled in-progress issues and dispatched tasks, and tries to continue in the original session rather than creating another. Already queued messages are woken first. The original session and its preset must still be available; older records without a reliable session binding, or repeated failures, require human attention. When the retry limit is reached the issue is blocked with the reason `自动续跑已达 N 次，需人工处理` (`recovery gave up after N attempts`), so it stops holding a concurrency slot; unblocking it once the session is fixed hands out a fresh budget. Quiet hours suspend this recovery entirely: no wake is requested and no attempt is spent, so an issue is not blocked for wakes that never happened. Session messages and workbench records cannot be committed atomically, so execution exactly once cannot be guaranteed after an abrupt exit. Check the original session before intervening.
 
-**Progress records.** Every issue has one progress record (what was tried, what blocks it, what comes next, plus optional notes), stored in the issue's state file. Agents write it with `wb_progress_update` at key points and read it with `wb_issue_get`; writing progress wakes no session and never changes the issue's state. Recovery, rejection, unblock and task-recovery wakes include a "last progress" section when a record exists; a rejection's review note is kept separately as the latest rejection note (only the newest is kept). Each field has a length limit and is truncated beyond it. Details: [docs/PROGRESS.md](docs/PROGRESS.md).
+**Progress records.** Every issue has one progress record (what was tried, what blocks it, what comes next, plus optional notes), stored in the issue's state file. Agents write it with `baton_progress_update` at key points and read it with `baton_issue_get`; writing progress wakes no session and never changes the issue's state. Recovery, rejection, unblock and task-recovery wakes include a "last progress" section when a record exists; a rejection's review note is kept separately as the latest rejection note (only the newest is kept). Each field has a length limit and is truncated beyond it. Details: [docs/PROGRESS.md](docs/PROGRESS.md).
 
 See [the issue journey](../docs/workbench-user-journey.md) for details and the tool list.
 
 Two things that are not obvious from the layout:
 
-- **A comment is what wakes an agent — and it never starts one.** If the issue has a bound session, a comment wakes that session. A comment or review written from that same session (an agent calling `wb_issue_comment` / `wb_issue_review` on its own issue) is recorded but wakes nobody — the bus recognises the caller and suppresses the self-trigger. If it has none, the comment is recorded and the bus logs an *unrouted* decision — visible in the same activity timeline, so nothing silently disappears. Posting a comment also never promotes other requirements: it cannot claim a pooled issue, start a queued one, or revive a stalled session.
+- **A comment is what wakes an agent — and it never starts one.** If the issue has a bound session, a comment wakes that session. A comment or review written from that same session (an agent calling `baton_issue_comment` / `baton_issue_review` on its own issue) is recorded but wakes nobody — the bus recognises the caller and suppresses the self-trigger. If it has none, the comment is recorded and the bus logs an *unrouted* decision — visible in the same activity timeline, so nothing silently disappears. Posting a comment also never promotes other requirements: it cannot claim a pooled issue, start a queued one, or revive a stalled session.
 - **The requirement text is editable in place.** Click the body to rewrite it; `⌘/Ctrl+Enter` saves, `Esc` cancels, and links inside the text still open instead of starting an edit. The save is an `issue.updated` event: it shows up in the activity timeline, changes no workflow state, and wakes nobody. An empty body is a valid edit; the title is never touched from here.
-- **Issues are opened two ways: a human uses "＋ 新建需求" in the top bar, an agent calls `wb_issue_create`.** The panel opens a right-side drawer that asks for a title, a body and a **workspace** (required), plus an "agent to follow up" picker: the default *automatic assignment* hands the issue to an available agent, *no agent* leaves it in the pool until you assign it, and naming a bot queues it for work when capacity is available. On an empty panel the card explains the three steps and copies a ready-to-paste prompt, so a fresh install has an obvious next move.
+- **Issues are opened two ways: a human uses "＋ 新建需求" in the top bar, an agent calls `baton_issue_create`.** The panel opens a right-side drawer that asks for a title, a body and a **workspace** (required), plus an "agent to follow up" picker: the default *automatic assignment* hands the issue to an available agent, *no agent* leaves it in the pool until you assign it, and naming a bot queues it for work when capacity is available. On an empty panel the card explains the three steps and copies a ready-to-paste prompt, so a fresh install has an obvious next move.
 
 ### Acceptance criteria and evidence
 
@@ -117,9 +118,9 @@ A requirement can carry **acceptance criteria** — what has to be true and how 
 - a criterion **with a command** is judged by evidence that ran that same command (compared after trimming) with exit code 0;
 - one **without a command** is self-reported by the submitter and confirmed by the reviewer.
 
-`wb_issue_create({ criteria: [{ text, command }] })` sets them; the panel's new-issue drawer takes one per line as `text :: command`, and the detail pane edits the same list. Adding, renaming or removing criteria clears the previous evidence: proof for the old wording cannot support the new one. Criteria are frozen while the requirement waits for a verdict — reject first if they were wrong.
+`baton_issue_create({ criteria: [{ text, command }] })` sets them; the panel's new-issue drawer takes one per line as `text :: command`, and the detail pane edits the same list. Adding, renaming or removing criteria clears the previous evidence: proof for the old wording cannot support the new one. Criteria are frozen while the requirement waits for a verdict — reject first if they were wrong.
 
-`wb_issue_submit` must carry one evidence row per criterion:
+`baton_issue_submit` must carry one evidence row per criterion:
 
 ```json
 [{ "criterionId": "crit-1", "command": "npm test", "exitCode": 0, "digest": "sha256:…" },
@@ -136,7 +137,7 @@ Evidence is a **structured self-report**: the workbench records which command su
 
 ### Automatic review
 
-With `autoReviewer: verifier` (global, or per project in `.baton/settings.json`; off by default), every time a requirement reaches awaiting acceptance the workbench opens a **fresh session** for that bot. Its wake message carries the criteria and the submitted evidence and asks it to re-check each one, re-run the commands, then call `wb_issue_review`. One submission is reviewed once.
+With `autoReviewer: verifier` (global, or per project in `.baton/settings.json`; off by default), every time a requirement reaches awaiting acceptance the workbench opens a **fresh session** for that bot. Its wake message carries the criteria and the submitted evidence and asks it to re-check each one, re-run the commands, then call `baton_issue_review`. One submission is reviewed once.
 
 - `humanFinalAcceptance` (default `true`): the reviewer's accept is only recorded as a machine pre-review (`machineReview` on the requirement) and the requirement keeps waiting for a human; with `false` the reviewer's accept finishes it. A reviewer rejection reopens the work and wakes the follower, as before.
 - `reviewerDifferentModel` (default `false`): when on, a reviewer whose effective model equals the follower's — or when either side is unknown — is not sent; a diagnostic is recorded and (if subscribed) a human is notified. A bot with its own model runs the review session on that model.
@@ -146,7 +147,7 @@ With `autoReviewer: verifier` (global, or per project in `.baton/settings.json`;
 
 Each `notify.outbound` entry is `{ url, secret?, events?, format? }`. Without `events` only `task.completed` is sent (unchanged). Subscribable: `issue.blocked`, `issue.submitted`, `issue.machine_reviewed` (reviewer verdicts), `issue.review_skipped` (reviewer not sent), `issue.ci` (first CI failure of a commit), `issue.pr_merged`, `task.failed`, `task.completed`. `format: dingtalk` posts a DingTalk custom-robot markdown message (title, state, reason, project) and signs it (`timestamp` + `sign`) when a `secret` is set; `secret` accepts `env:NAME`. A failed POST is a diagnostic only: no retry, the bus keeps moving.
 
-`wb_issue_block` takes `needs: 'agent'` for a block the agent resolves itself (waiting for a subtask) — no notification; the default `human` notifies. Automatic stops (relive or wake budget spent, failed starts, failed subtasks) count as `human`. Details: [docs/REVIEW-NOTIFY.md](docs/REVIEW-NOTIFY.md).
+`baton_issue_block` takes `needs: 'agent'` for a block the agent resolves itself (waiting for a subtask) — no notification; the default `human` notifies. Automatic stops (relive or wake budget spent, failed starts, failed subtasks) count as `human`. Details: [docs/REVIEW-NOTIFY.md](docs/REVIEW-NOTIFY.md).
 
 ## Multi-stage requirements (optional, per project)
 
@@ -160,13 +161,13 @@ Without `.baton/stages.json` nothing changes. With it, a project splits every re
 ] }
 ```
 
-A requirement enters the first stage when it starts (the dev/test `phase` is then unused). The first stage's `bot` also applies **before** start: if the requirement's current owner differs, it is reassigned to that bot first; a missing first-stage bot blocks the requirement for a human. The agent finishes a stage with `wb_stage_advance({ issueId, output, evidence? })`: stage criteria are checked then, and the output is handed to every later stage. Gate `none` moves on at once; `reviewer` opens a fresh reviewer session (the auto-review path) whose accept moves on and whose reject keeps the stage and costs a round; `human` waits in awaiting acceptance until someone accepts or rejects it in the panel. A next stage with another `bot` goes back to the queue, which opens that bot's session with the stage brief and the upstream outputs; the previous session retires. The last stage finishes with `wb_issue_submit` (requirement criteria plus the last stage's criteria) and the normal acceptance follows. Going past `maxRounds` (gate rejections, automatic continuations) or staying longer than `timeoutMs` blocks the requirement for a human (notified as usual; quiet hours neither count nor escalate). An invalid file is reported and the project runs without stages.
+A requirement enters the first stage when it starts (the dev/test `phase` is then unused). The first stage's `bot` also applies **before** start: if the requirement's current owner differs, it is reassigned to that bot first; a missing first-stage bot blocks the requirement for a human. The agent finishes a stage with `baton_stage_advance({ issueId, output, evidence? })`: stage criteria are checked then, and the output is handed to every later stage. Gate `none` moves on at once; `reviewer` opens a fresh reviewer session (the auto-review path) whose accept moves on and whose reject keeps the stage and costs a round; `human` waits in awaiting acceptance until someone accepts or rejects it in the panel. A next stage with another `bot` goes back to the queue, which opens that bot's session with the stage brief and the upstream outputs; the previous session retires. The last stage finishes with `baton_issue_submit` (requirement criteria plus the last stage's criteria) and the normal acceptance follows. Going past `maxRounds` (gate rejections, automatic continuations) or staying longer than `timeoutMs` blocks the requirement for a human (notified as usual; quiet hours neither count nor escalate). An invalid file is reported and the project runs without stages.
 
 The panel edits the same file: **Settings → project layer → Stage pipeline** draws structured stage cards (id / label / bot / gate / reviewer / round limit / timeout and criteria rows) with add / remove / move buttons, shows parser errors inline, and falls back to the raw text box when the file is invalid. The requirement detail shows the current stage's bot, its criteria and the next hop; the Relations tab renders the project's stage pipeline and the designed stage moves. A host that predates these RPCs asks for a DSH restart instead of showing an empty editor. Details: [`docs/STAGES.md`](docs/STAGES.md).
 
 ## CI / PR linking and the CI gate (optional gate)
 
-GitHub (`pull_request`, `check_suite`, `check_run`, `workflow_run`, `status`) and generic CI deliveries (`{ "kind": "ci", "conclusion": "failure", "branch": "…", "sha": "…", "url": "…", "name": "…" }` or `{ "kind": "pr", "url": "…", "state": "merged" }`) arriving at the HTTP ingress are linked to a requirement by, in order: an explicit `issueId`, a branch named `baton/<issueId>`, a branch / commit / PR already linked to one requirement, or the requirement id written in the PR title, body or branch. Unmatched deliveries only leave a diagnostic. The requirement records `links.prs` and a per-commit `ci` roll-up (any failure fails, all success passes); the state never changes. The first failure of a commit while the requirement is in progress or awaiting acceptance wakes the follow-up session once, naming the failing check and its link; success never wakes. `wb_issue_link` lets an agent register the PR it opened. With `requireCiPass: true` (project or global, off by default, a checkbox in the Settings tab) submitting and accepting need a green latest CI result; the panel's override still passes. `issue.ci` (failures) and `issue.pr_merged` are subscribable notices. Webhook events to tick, payload shapes and gate wording: [`docs/CI-LINK.md`](docs/CI-LINK.md).
+GitHub (`pull_request`, `check_suite`, `check_run`, `workflow_run`, `status`) and generic CI deliveries (`{ "kind": "ci", "conclusion": "failure", "branch": "…", "sha": "…", "url": "…", "name": "…" }` or `{ "kind": "pr", "url": "…", "state": "merged" }`) arriving at the HTTP ingress are linked to a requirement by, in order: an explicit `issueId`, a branch named `baton/<issueId>`, a branch / commit / PR already linked to one requirement, or the requirement id written in the PR title, body or branch. Unmatched deliveries only leave a diagnostic. The requirement records `links.prs` and a per-commit `ci` roll-up (any failure fails, all success passes); the state never changes. The first failure of a commit while the requirement is in progress or awaiting acceptance wakes the follow-up session once, naming the failing check and its link; success never wakes. `baton_issue_link` lets an agent register the PR it opened. With `requireCiPass: true` (project or global, off by default, a checkbox in the Settings tab) submitting and accepting need a green latest CI result; the panel's override still passes. `issue.ci` (failures) and `issue.pr_merged` are subscribable notices. Webhook events to tick, payload shapes and gate wording: [`docs/CI-LINK.md`](docs/CI-LINK.md).
 
 ## MR linking (comments and new-commit review)
 
@@ -187,10 +188,10 @@ A bot can have an avatar (one emoji or character); otherwise its name's first ch
 - **Tool policy**: covers **non-MCP tools only** and narrows existing tools (`allow` / `deny`); adding tools needs a preset. The cards run MCP servers → Skills → Tool policy, and the save/delete bar stays pinned to the bottom of the editor while you scroll. The bot editor is a section-card settings surface: a profile hero with the avatar and name/id fields, each field's caption directly under its control, and a count badge plus bulk actions in the title row of the MCP servers / Skills / Tool policy cards. The grid groups the tools (Workbench / Files & shell / Agents & messages / Goals & schedules / Background jobs / MCP resources / Skills & plugins / Other), and each group header has its own tick-all / untick-all button. Built-in tools are mapped to fixed categories; tools you added yourself are auto-grouped by name prefix (the same token before the first `_` in at least two names, e.g. `jira_create` + `jira_search` → a `jira` group), and lone unknown tools stay selectable under Other.
 - **MCP servers**: tools provided by MCP servers (names starting with `mcp__`) are **not listed in the tool grid**; they are controlled solely by the server ticks here — one switch, no conflict with the tool policy: tools of a ticked server stay available, tools of an unticked server are blocked. Project-level auto-mounted MCP servers (such as `dsh-mcp-autoload`) live in their own session scope and are not controlled here.
 - **Skills**: an unticked skill is shadowed in that bot's session scope by a same-name non-invocable entry, so it is absent from the skill catalog and refused by the `skill` tool and `/skill`. Other bots' sessions are unaffected. Binding, editing the bot, and every wake re-apply the selection; a newly discovered skill is hidden on the next wake.
-- **Older bots**: a bot without these fields stays unrestricted (everything available). `mcp` / `skills` are whitelist arrays: `null`/absent means all, an empty array allows none. A legacy `allow` / `deny` list may still name MCP tools: those names are ignored now (the MCP server selection wins) and are dropped the next time the tool ticks are edited. `wb_bot_save` and the `botSave`/`roleSave` RPCs accept the same selection (the RPC takes JSON array strings; an empty string means all).
+- **Older bots**: a bot without these fields stays unrestricted (everything available). `mcp` / `skills` are whitelist arrays: `null`/absent means all, an empty array allows none. A legacy `allow` / `deny` list may still name MCP tools: those names are ignored now (the MCP server selection wins) and are dropped the next time the tool ticks are edited. `baton_bot_save` and the `botSave`/`roleSave` RPCs accept the same selection (the RPC takes JSON array strings; an empty string means all).
 - If applying the tool, MCP or skills policy fails, Baton does not wake the session. A failed host creation hook does not prove that independent external calls to that session are blocked. When an older host does not know the new MCP/skills arguments, the panel refuses to silently drop a changed selection and asks you to restart DSH before saving.
 
-The bot tools are `wb_bot_list`, `wb_bot_save`, and `wb_bot_bind`; binding takes `sessionId` and optional `botId`.
+The bot tools are `baton_bot_list`, `baton_bot_save`, and `baton_bot_bind`; binding takes `sessionId` and optional `botId`.
 
 A fresh install seeds two bots: `steward` (the dispatcher; automatic assignment takes the first bot) and `verifier` (the independent reviewer that re-checks acceptance criteria and re-runs commands when needed).
 
@@ -226,9 +227,9 @@ dsh --profile scratch --dump-config | grep workbench
 
 Agents use the tools; humans use the panel (or the tools, in a headless profile).
 
-1. An agent opens an issue: `wb_issue_create` with a title and body.
+1. An agent opens an issue: `baton_issue_create` with a title and body.
 2. A human comments in the panel. The comment is an `issue.commented` event. The consumer decides: an issue with a primary session wakes that session; an issue without one records an unrouted decision and wakes nobody.
-3. The woken agent reads the comment (`wb_issue_get`), dispatches work (`wb_task_dispatch`), and reports back (`wb_task_complete`).
+3. The woken agent reads the comment (`baton_issue_get`), dispatches work (`baton_task_dispatch`), and reports back (`baton_task_complete`).
 4. Every wake, every suppression, and every dead letter stays visible in the decision log.
 
 ### Waking on a timer
@@ -237,11 +238,31 @@ The bus has no scheduler of its own on purpose: DSH already schedules, and a sec
 timer would only race it. Two recipes cover both kinds of timed wake.
 
 1. **Inside DSH** — a schedule task delivers its prompt to a session; that turn calls
-   `wb_bus_emit` (optionally with `payload.wake` to name the destination) and the
+   `baton_bus_emit` (optionally with `payload.wake` to name the destination) and the
    event enters the bus like any other. The task's own session can be the judge:
    let it decide whether the event deserves a wake.
 2. **Outside DSH** — `launchd`/`cron` posts to `POST /workbench/ingress/generic`.
    The route only normalizes and appends; the decision still happens in the bus.
+
+### MCP (Claude Code and other clients)
+
+A profile with a web server can expose a stateless **streamable HTTP MCP** endpoint at `POST /mcp`:
+
+```yaml
+workbench:
+  mcp:
+    token: 'env:BATON_MCP_TOKEN'   # omitted or unresolved = disabled
+    cwd: /abs/path/to/project      # optional default project directory for requests without ?cwd=
+```
+
+In Claude Code:
+
+```sh
+claude mcp add --transport http baton 'http://127.0.0.1:<port>/mcp?cwd=%2Fabs%2Fpath' \
+  --header "Authorization: Bearer $BATON_MCP_TOKEN"
+```
+
+MCP tool names are unprefixed (`issue_create`, `issue_comment`, …) and come from the same definitions as the DSH `baton_*` tools. The caller is the external actor `mcp`: not human, not a DSH session, and never the default `mainSessionId`. To hand work to a DSH agent, use `assignee` or an explicit `mainSessionId`. See [`docs/MCP.md`](docs/MCP.md) for the protocol surface, auth and limits.
 
 ### Configuration
 
@@ -259,6 +280,9 @@ workbench:
   startCooldownMs: 30000   # wait after the first failed start; doubles per attempt
   startCooldownMaxMs: 300000 # ceiling for that backoff
   quietHours: '23:00-08:00'
+  mcp:
+    token: 'env:BATON_MCP_TOKEN'   # enables POST /mcp; omitted = off
+    cwd: ''                        # optional default project directory
   ingress:
     generic: { secret: 'env:WB_INGRESS_SECRET' }   # body cap is a fixed 256 KiB; larger gets 413
     github:

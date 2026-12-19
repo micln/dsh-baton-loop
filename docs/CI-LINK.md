@@ -2,7 +2,7 @@
 
 2026-11-30 新增（分支 `feat/ci-link`）。目的：让「测试/类型/lint 全绿」「PR 已合并」由 CI 机器判定，而不是只靠 agent 自报证据。
 
-代码：`ci-link.js`（归一化、关联、折叠、门禁、dispatch 侧生产者）、`tools-ci.js`（`wb_issue_link`）、`commands-api.js`（`linkIssue` / `ciGapsFor` / `reviewIssue` 门禁）、`ingress-http.js`（GitHub 载荷瘦身）、`policy.js`（`linked` / `ci_quiet` 不唤醒）、`notify.js`（`issue.ci` / `issue.pr_merged`）。测试：`ci-link.test.js`（纯函数）、`plugin-ci-link.test.js`（插件端到端，含真实 HMAC 签名的入口请求）。
+代码：`ci-link.js`（归一化、关联、折叠、门禁、dispatch 侧生产者）、`tools-ci.js`（`baton_issue_link`）、`commands-api.js`（`linkIssue` / `ciGapsFor` / `reviewIssue` 门禁）、`ingress-http.js`（GitHub 载荷瘦身）、`policy.js`（`linked` / `ci_quiet` 不唤醒）、`notify.js`（`issue.ci` / `issue.pr_merged`）。测试：`ci-link.test.js`（纯函数）、`plugin-ci-link.test.js`（插件端到端，含真实 HMAC 签名的入口请求）。
 
 ## 1. 两段式（不破坏「入口永不唤醒」）
 
@@ -52,7 +52,7 @@
 
 1. 载荷显式 `issueId`（generic）；不存在的 id 不关联。
 2. 分支名 `baton/<issueId>`（与可选 worktree 的分支约定一致，见 [`WORKTREE.md`](WORKTREE.md)）。GitHub 的分支来自 PR `head.ref`、check 的 `head_branch` 及其 `pull_requests[].head.ref`、status 的 `branches[]`。
-3. 已有关联：某个未关闭需求的 `links.prs[]` 里有相同分支 / 相同 head sha / 相同 PR url，或 `ci.sha` 等于这次的 sha。所以 `wb_issue_link` 登记过的分支，后续 CI 自动归到那条需求。2026-12-19 起 url 匹配对任意信号生效（不只 `kind: 'pr'`），因此只带 PR url 的 MR 评论也能匹配到已登记的 PR（见 [`MR-LINK.md`](MR-LINK.md)）。
+3. 已有关联：某个未关闭需求的 `links.prs[]` 里有相同分支 / 相同 head sha / 相同 PR url，或 `ci.sha` 等于这次的 sha。所以 `baton_issue_link` 登记过的分支，后续 CI 自动归到那条需求。2026-12-19 起 url 匹配对任意信号生效（不只 `kind: 'pr'`），因此只带 PR url 的 MR 评论也能匹配到已登记的 PR（见 [`MR-LINK.md`](MR-LINK.md)）。
 4. PR 标题、正文或分支名里出现需求 id：完整 id（`issue-<uuid>`，按整词匹配，`baton/issue-…-retry` 这种后缀单词也算）或面板显示的短 id `issue-<前 8 位 hex>`（必须唯一）。已关闭的需求不参与。
 
 同一步命中多条需求视为「有歧义」、都对不上视为「不关联」，两者都只写诊断。
@@ -77,15 +77,15 @@
 
 - 设置项 `requireCiPass`：布尔，**默认 `false`**，全局 + 项目两层（`.baton/settings.json` 或 profile `config`），设置页是勾选框（2026-11-30 起；保存请求没带它时 `keepUnlistedSettings` 保留已存值）。关闭时行为与以前完全一致。
 - 开启后 `ciGaps(issue, true)`（与 `acceptanceGaps` 并列）在两处生效：
-  - `wb_issue_submit`：emit 之前校验，不通过就抛错、不写事件。
+  - `baton_issue_submit`：emit 之前校验，不通过就抛错、不写事件。
   - `reviewIssue(accept)`（工具与面板共用）：同样的缺口。
 - 缺口文案：没有任何 check 结果（包括只登记了 PR head）→ `未收到 CI 结果`；汇总 pending → `CI 尚未完成（提交 xxxxxxx）`；failure → `CI 未通过（提交 xxxxxxx）：<check> 失败 <链接>`。
 - **面板人工 override 仍可放行**（`reviewIssue(..., override=true)`，记 `acceptanceOverride: true`）；agent 工具不暴露 override。
 - 门禁只拦验收，不改状态：提交后 CI 转红，需求停在待验收，人点「通过」会被拦下。
 
-## 8. 手动关联：`wb_issue_link`
+## 8. 手动关联：`baton_issue_link`
 
-`wb_issue_link({ issueId, kind: 'pr', url, branch?, number?, state? })`：agent 开完 PR 后登记（分支不是 `baton/<issueId>` 时尤其需要）。写 `issue.linked`（`source: 'tool'`，`bySessionId` = 调用会话，`via: 'tool'`），像进度记录一样以 `promote: false` 排空、不唤醒任何人。url 必须是 http(s)，`state` 缺省 `open`。
+`baton_issue_link({ issueId, kind: 'pr', url, branch?, number?, state? })`：agent 开完 PR 后登记（分支不是 `baton/<issueId>` 时尤其需要）。写 `issue.linked`（`source: 'tool'`，`bySessionId` = 调用会话，`via: 'tool'`），像进度记录一样以 `promote: false` 排空、不唤醒任何人。url 必须是 http(s)，`state` 缺省 `open`。
 
 ## 9. 通知
 

@@ -67,18 +67,18 @@
 
 ### tools.js（W1）
 
-- `wb_issue_create` 新增可选 `criteria`：数组，项 `{ text, command? }`。
+- `baton_issue_create` 新增可选 `criteria`：数组，项 `{ text, command? }`。
   经 `parseCriteria` 后放进 `issue.created` 的 payload；描述里写明「每条验收标准有 command 就可自动判定」。
-- `wb_issue_submit` 新增可选 `evidence`（见上 shape），并且**提交前校验**：
+- `baton_issue_submit` 新增可选 `evidence`（见上 shape），并且**提交前校验**：
   ```js
   const gaps = acceptanceGaps(issue.criteria ?? [], parseEvidence(args.evidence))
   if (gaps.length > 0) throw new Error(`cannot submit: ${gaps.join('; ')}`)
   ```
   校验失败：不 emit、不改状态、不留半截数据。校验通过：`issue.submitted` payload 加 `evidence`。
   `issue` 从 `api.getIssue(issueId)` 取；不存在时按现有 `requireString` + 后续错误路径处理。
-- `wb_issue_review`：**不暴露 override**（agent 不能跳过校验）；照旧传 `bySessionId`。
+- `baton_issue_review`：**不暴露 override**（agent 不能跳过校验）；照旧传 `bySessionId`。
 - `wake-message.js`：`issue.started` / `issue.recovery` 的文案追加一句：
-  「需求若有验收标准，提交时用 wb_issue_submit 的 evidence 逐条给证据（有 command 的写 command + exitCode=0，没有 command 的写 verdict）；缺证据会被拒绝。」
+  「需求若有验收标准，提交时用 baton_issue_submit 的 evidence 逐条给证据（有 command 的写 command + exitCode=0，没有 command 的写 verdict）；缺证据会被拒绝。」
 
 ### commands-api.js（W1）
 

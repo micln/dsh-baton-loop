@@ -103,7 +103,7 @@ export function reviewBrief(issue, submitted, { humanFinal }) {
       : '你的「通过」直接让需求进入已验收；「打回」会把需求送回跟进会话继续改。',
   ]
   const text = lines.join('\n')
-  return text.length > MAX_BRIEF ? `${text.slice(0, MAX_BRIEF)}\n…（已截断，完整内容用 wb_issue_get 查看）` : text
+  return text.length > MAX_BRIEF ? `${text.slice(0, MAX_BRIEF)}\n…（已截断，完整内容用 baton_issue_get 查看）` : text
 }
 
 /**

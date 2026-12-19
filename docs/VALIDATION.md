@@ -4,6 +4,16 @@
 结论的时效性以小节标题里的日期为准，最新一条在最上面。**未验证项不要当成已完成。**
 
 
+**最新一条（优先看）：MCP 端点 `/mcp` + 工具改名 `baton_*`（2026-12-19，分支 `feat/mcp-endpoint`**）
+
+| 项目 | 结果 |
+|---|---|
+| 单测（本 worktree 实测） | `npm test` **788 tests / 781 pass / 7 skipped / 0 fail**；新增 `mcp-http.test.js` 16 个、`plugin-mcp.test.js` 7 个、`tool-names.test.js` 5 个；`node --test size-limit.test.js` 通过（`client.js` 5877 行，未上调 LEGACY；`mcp-http.js` 314 行、`tool-names.js` 41 行） |
+| 发布白名单 | `npm pack --dry-run` **59 files**（新增 `mcp-http.js`、`tool-names.js`；`docs/` 不进包） |
+| 覆盖 | **命名**：19 个 DSH 工具 `wb_*` → `baton_*`（`tools.js` + 三个 tools-*.js）；角色 `allow`/`deny` 读取/保存时把旧 `wb_*` → `baton_*`、`wb_role_*` → `baton_bot_*`（`tool-names.test.js`；`plugin-mcp.test.js` 从旧存储 role 读回归一化名，`client.js` 别名同逻辑保留旧草稿兼容）。**MCP**：`/mcp` 无状态 Streamable HTTP JSON-RPC（initialize / notifications→202 / ping / tools/list / tools/call；未知方法 -32601；非法 JSON→400 -32700；非法信封/batch→400 -32600；参数按 JSON-Schema 子集校验→-32602；tool 抛错→result.isError）；Bearer token 常量时间比较、401 + `WWW-Authenticate`、Origin 校验 403、GET/DELETE 405、1 MiB 体限 413；`?cwd=` > `mcp.cwd` > `config.cwd`；`setupMcp` 无 token → `not-configured`、无 webServer → `unavailable`、`env:NAME` 启动时解析。**同源**：`buildTools(api)` 同时供 `registerTools` 与 MCP，MCP 工具名去 `baton_` 前缀（`issue_create` 等 19 个），inputSchema = `parameters`，输出走 `output.render`。**外部 actor**：`exec.external = { actorId: 'mcp', cwd }`，事件 `by/bySessionId='mcp'`、评论 `actor='mcp'`、`mainSessionId` 缺省为 null、不享受 human 唤醒预算豁免、评论不促发 claim（plugin 级真实 boot 覆盖）；`wb_issue_submit` → `wb_issue_review` 的 `submittedBy` 自审规则仍以 `bySessionId` 比较。**真实 HTTP 冒烟（离线本地）**：用 `node:http` + `fetch` 打真实 handler：initialize 200 `application/json`（协议回显）、notification 202 空体、tools/call 返回 `actor:{actorId:'mcp',cwd:'/my/project'}`、GET 405 `Allow: POST`、无 token 401 `WWW-Authenticate: Bearer` |
+| 真实宿主冒烟 | `node scripts/host-smoke.mjs`：profile / plugin add / dump-config / host start **PASS**，随后在已知基线失败步 `client module /plugins/events` HTTP 404 失败（与 master 基线一致，不是本次改动引入）。手动在该 smoke 临时 profile 的 workbench 配置里加 `mcp.token` 后重启真实 `dsh 0.3.0-rc.4` web profile 并请求：`POST /mcp` `initialize` → 200（`protocolVersion: 2025-06-18`、`serverInfo: baton-loop/0.1.0`）；`tools/list` → 200，19 个无前缀工具（`issue_create` 等）；`tools/call issue_create` → 200 `isError:false` 返回 `issueId`、`state: in_progress`（该 profile 自动认领开启）；无 token → 401；`GET /mcp` → 405。验证用临时目录已删除。 |
+| 未验证 | 真实 Claude Code 客户端端到端 MCP 握手/调用；真实 LLM turn；真实 webhook；`desktop` profile；整进程重启持久性；`strictStoragePath`；`host-smoke.mjs` 404 之后的步骤（live reload / disable / restore）本次未跑到 |
+| 文档 | 新增 [`docs/MCP.md`](MCP.md) 与 `docs/superpowers/specs/2026-12-19-mcp-endpoint-design.md`、`docs/superpowers/plans/2026-12-19-mcp-endpoint.md`；README 双语/MCP 节与配置、`AGENTS.md`、`docs/FLOWS.md`、`docs/BOTS.md`、`docs/HANDOFF-2026-11-21.md` 等旧名改 `baton_*`；旧 `wb_*` 仅在迁移/别名/测试保留 |
 **最新一条（优先看）：阶段流程可视化与配置（2026-12-19，分支 `feat/stages-editor`）**
 
 | 项目 | 结果 |
@@ -97,7 +107,7 @@
 |---|---|
 | 单测（lead 在集成分支 `c76ac65` 实测） | `npm test` **760 tests / 753 pass / 7 skipped / 0 fail**；`node --test size-limit.test.js` 通过；新增 `wake-concurrency.test.js`（4 个测试，新增 dispose 槽位等待 1s 内退出）与 `plugin-start-rollback.test.js`（5 个测试，新增稳定 code 与 emit-event code/cause）；更新 `wake-budget`（外部伪造 human 被预算拦，4 种外部 source，本地人类仍豁免）、`store-json`（`peek` 不深拷贝）、`bus`（`validatedLogIndexEntries` 外部删行/改 seq 重建）、`queries-events`（预热索引后外部删最新 log 行 total 立即正确）等 |
 | 发布白名单 | `npm pack --dry-run` **57 files**（`package.json` 的 `files` 新增 `dispatch-loop.js`）；`index.js` 577 行、`dispatch-loop.js` 499 行 |
-| 覆盖 | **① 唤醒预算人工豁免**：`wake-budget.test.js` 钉死本地人类评论/打回不受已耗尽预算拦截且不占额度、agent/`external:*` 仍被拦、`unblock` 清零；仅 `HUMAN_WAKE_SOURCES = comment/workbench/panel/tool/dispatch` 的本地可信 source 可豁免，外部 ingress（`github`/`generic`/未知 source）即使 payload 声称 human 也被预算拦；`policy.test.js` 钉死 `gate` 仅对 human 跳过 budget，depth/quiet/concurrency/mode 仍生效。**② 并发唤醒**：pump/dispatch 拆到 `dispatch-loop.js`（499 行，`index.js` 577 行）；`wake-concurrency.test.js` 钉死 `maxConcurrentWakes` 为 2/3 时 settle 重叠且不超过窗口上限、为 1 时串行、失败 wake 释放槽位且不耗预算、dispose 时卡死 settle flush 也能 1s 内退出（`cancelWaiters()`/`settleInflight()`）；`bus.test.js` 钉死乱序 ack 不越过缺口推进 cursor、迟到 ack 不回退；`pumpNow` 正常排空时等在途 settle 与 flush。**③ Store/Bus 内存**：`store-write.test.js` 钉死成功写后 `confirmWrite` 清 shadow 与 `latestWrites`，失败写/旧 generation 保留；性能（worker 实测，3000 次写）shadow log 3000→0、latestWrites 12001→0；`store-json.test.js` 钉死 `Store.peek` 返回只读实时引用、错误调用方不得 mutate，`get` 仍拷贝；`bus.test.js` 钉死 `logIndex` 只存 `{key,seq}`、`logIndexEntries()` 与版本失效、`validatedLogIndexEntries()` 外部删行/改 seq 后重建；`reviveDeadLetter` 已删。**④ queries**：`queries-events.test.js` 钉死按索引元数据倒序分页、total/projects/workspace 过滤语义不变、只读入页事件的 log payload/decision、预热索引后外部删最新 log 行 total 立即正确；3000 事件 10×`listEvents` 约 63.5ms（旧全表约 146.8ms）、5000 事件约 104.1ms（旧约 235.3ms）；首调用暖索引约 20–25ms；仍每事件一次 `meta/eventProject` 点读，log/dedupe/decisions 仍无 retention。**⑤ `wb_issue_create({assignee})`**：`plugin-projects-journey.test.js` 的「creating a requirement with an assignee leaves the pool and wakes that agent」「an empty or missing assignee on create keeps the old pool behavior」及 trim 后空白不写入；`assignee` 先 trim，空白/缺省不写字段且不追加 `issue.assigned`。**⑥ 验收 command 匹配**：`issue.test.js`（同 command 才算、不同 command 不算失败）、`plugin-acceptance.test.js`（不同 command 的提交被拒且不落盘）；`docs/P0-SPEC.md` 已同步。**⑦ 启动失败回滚**：`plugin-start-rollback.test.js` 5 个测试覆盖 role policy 失败回滚、创建期间需求变更回滚、quarantine 歧义保留会话并停止自动重试、稳定 `code:'project_write_ambiguous'` 与 emit-event code/cause；`discardAgent` 改为显式注入；`session-retire.test.js` 覆盖 `untrack` 清 pending requests。**⑧ 文档与契约**：README 双语同步用户可见行为 |
+| 覆盖 | **① 唤醒预算人工豁免**：`wake-budget.test.js` 钉死本地人类评论/打回不受已耗尽预算拦截且不占额度、agent/`external:*` 仍被拦、`unblock` 清零；仅 `HUMAN_WAKE_SOURCES = comment/workbench/panel/tool/dispatch` 的本地可信 source 可豁免，外部 ingress（`github`/`generic`/未知 source）即使 payload 声称 human 也被预算拦；`policy.test.js` 钉死 `gate` 仅对 human 跳过 budget，depth/quiet/concurrency/mode 仍生效。**② 并发唤醒**：pump/dispatch 拆到 `dispatch-loop.js`（499 行，`index.js` 577 行）；`wake-concurrency.test.js` 钉死 `maxConcurrentWakes` 为 2/3 时 settle 重叠且不超过窗口上限、为 1 时串行、失败 wake 释放槽位且不耗预算、dispose 时卡死 settle flush 也能 1s 内退出（`cancelWaiters()`/`settleInflight()`）；`bus.test.js` 钉死乱序 ack 不越过缺口推进 cursor、迟到 ack 不回退；`pumpNow` 正常排空时等在途 settle 与 flush。**③ Store/Bus 内存**：`store-write.test.js` 钉死成功写后 `confirmWrite` 清 shadow 与 `latestWrites`，失败写/旧 generation 保留；性能（worker 实测，3000 次写）shadow log 3000→0、latestWrites 12001→0；`store-json.test.js` 钉死 `Store.peek` 返回只读实时引用、错误调用方不得 mutate，`get` 仍拷贝；`bus.test.js` 钉死 `logIndex` 只存 `{key,seq}`、`logIndexEntries()` 与版本失效、`validatedLogIndexEntries()` 外部删行/改 seq 后重建；`reviveDeadLetter` 已删。**④ queries**：`queries-events.test.js` 钉死按索引元数据倒序分页、total/projects/workspace 过滤语义不变、只读入页事件的 log payload/decision、预热索引后外部删最新 log 行 total 立即正确；3000 事件 10×`listEvents` 约 63.5ms（旧全表约 146.8ms）、5000 事件约 104.1ms（旧约 235.3ms）；首调用暖索引约 20–25ms；仍每事件一次 `meta/eventProject` 点读，log/dedupe/decisions 仍无 retention。**⑤ `baton_issue_create({assignee})`**：`plugin-projects-journey.test.js` 的「creating a requirement with an assignee leaves the pool and wakes that agent」「an empty or missing assignee on create keeps the old pool behavior」及 trim 后空白不写入；`assignee` 先 trim，空白/缺省不写字段且不追加 `issue.assigned`。**⑥ 验收 command 匹配**：`issue.test.js`（同 command 才算、不同 command 不算失败）、`plugin-acceptance.test.js`（不同 command 的提交被拒且不落盘）；`docs/P0-SPEC.md` 已同步。**⑦ 启动失败回滚**：`plugin-start-rollback.test.js` 5 个测试覆盖 role policy 失败回滚、创建期间需求变更回滚、quarantine 歧义保留会话并停止自动重试、稳定 `code:'project_write_ambiguous'` 与 emit-event code/cause；`discardAgent` 改为显式注入；`session-retire.test.js` 覆盖 `untrack` 清 pending requests。**⑧ 文档与契约**：README 双语同步用户可见行为 |
 | 未验证 | 真实宿主冒烟（当前宿主 `client module /plugins/events` 404 已知失败，`node scripts/host-smoke.mjs` 未通过，不声称通过）；真实 LLM turn；真实 webhook；多进程重启后乱序完成重放（内存 `completed` 会丢，依赖 wake intent/delivered 幂等，仅有单测模型）；`strictStoragePath`；log/dedupe/decisions 仍无 retention（log 无上限仍成立）；`wake.js` fresh 路径的同类启动失败未覆盖；raw 本地受信 source 仍可伪造（`event.source` 是事件字段而非认证） |
 | 文档 | 双语 README、`AGENTS.md`、`docs/HARD-CONSTRAINTS.md`、`docs/VALIDATION.md`、`docs/SETTINGS.md`、`docs/LIFECYCLE.md` 同步；`docs/P0-SPEC.md` 已与代码一致（未再改） |
 
@@ -130,7 +140,7 @@
 | 单测（本 worktree 实测） | `npm test` **675 pass / 0 fail**（含新增 `mr-link.test.js` 与 `plugin-mr-link.test.js` 共 23 个；审查修复后新增 stale 请求、审查会话退役、`human` 登录名预算、generic 长正文/无 id 重投边界） |
 | 发布白名单 | `npm pack --dry-run` 55 个文件，含 `mr-link.js` |
 | 覆盖 | GitHub 评论/审查/PR 载荷瘦身（`issue_comment` 仅 PR、`pull_request_review_comment`、`pull_request_review`）、generic `mr_comment` 与 `pr synchronize`、`matchIssue` 按已关联 PR url 匹配、MR 评论写 `issue.commented`（accepted 带 `state:'in_progress'` 重开、closed 跳过、Bot / `ignoreAuthors` / 空正文 / action 过滤）、`mrReviewer` 对新提交写 `issue.mr_review_requested`（仅 `in_progress` / `awaiting_acceptance`、`opened` / `reopened` / `synchronize`、同 `sha` 幂等、bot 绑定与模型钉/回滚、只读唤醒文案）、真实 HMAC 签名经插件真实路由 handler 的入口测试；审查修复后补：`mrReview` 折叠与 stale 请求丢弃、被新 sha 取代/结论评论/需求结束时的审查会话退役、外部 `human` 登录名仍计入预算、generic 长正文截断与无 id 重投幂等 |
-| 未验证 | **真实 GitHub webhook 投递**（样本按 GitHub 文档 schema 手写，离线只验证了签名与路由 handler）；**真实 LLM 审查会话**（派审 → 只读审查 → `wb_issue_comment` 写结论，仅用 stub agent 验证）；**`node scripts/host-smoke.mjs` 未因本改动通过**（当前宿主基线在 `client module /plugins/events` 一步 404 已知失败，未取得通过结果，不声称通过） |
+| 未验证 | **真实 GitHub webhook 投递**（样本按 GitHub 文档 schema 手写，离线只验证了签名与路由 handler）；**真实 LLM 审查会话**（派审 → 只读审查 → `baton_issue_comment` 写结论，仅用 stub agent 验证）；**`node scripts/host-smoke.mjs` 未因本改动通过**（当前宿主基线在 `client module /plugins/events` 一步 404 已知失败，未取得通过结果，不声称通过） |
 | 文档 | `docs/MR-LINK.md` 新增，FLOWS、SETTINGS、CI-LINK、REVIEW-NOTIFY、双语 README、AGENTS 同步 |
 
 **上一条：审计修复（2026-12-19，master）**
@@ -167,7 +177,7 @@
 |---|---|
 | 单测 | `npm test` 577 pass / 0 fail（新增 `ci-link.test.js`、`plugin-ci-link.test.js` 等 26 个） |
 | 真实宿主冒烟 | `node scripts/host-smoke.mjs` **PASS 21/21**；`relation views` 返回 events=25 / triggers=7。冒烟本身不发 CI / PR 载荷 |
-| 新增覆盖 | 五种 GitHub 事件映射、generic 载荷、四条关联规则与歧义/不匹配、按 sha 汇总、CI 失败只唤醒一次而成功不唤醒、门禁开/关/项目层/override、通知订阅、`wb_issue_link`、真实 HMAC 签名经插件路由 handler 的端到端（401/202/重投去重） |
+| 新增覆盖 | 五种 GitHub 事件映射、generic 载荷、四条关联规则与歧义/不匹配、按 sha 汇总、CI 失败只唤醒一次而成功不唤醒、门禁开/关/项目层/override、通知订阅、`baton_issue_link`、真实 HMAC 签名经插件路由 handler 的端到端（401/202/重投去重） |
 | **未验证** | 真实 GitHub webhook 投递（样本按 GitHub 文档手写）；Codeup / 云效 / Jenkins 真实回调；真实 LLM 收到 CI 失败唤醒后的行为；面板展示 `links` / `ci` |
 
 **P0 验收证据与任务预算（2026-11-27）**
@@ -205,7 +215,7 @@
 已实测（真实宿主，`dsh` 0.2.2-rc.5，profile `wbprobe`，headless）：
 
 - 插件在真实 Cordis 树里 ACTIVE，启动轨迹走完 `apply → store.open → ingress → tools → service → ready`；
-- 工具注册成功（旧实现后增至 16 个：需求 create/assign/comment/submit/review/block/unblock/get/list、task dispatch/complete、bus emit/tail 和当时的角色工具；新公开名称为 `wb_bot_*`）；
+- 工具注册成功（旧实现后增至 16 个：需求 create/assign/comment/submit/review/block/unblock/get/list、task dispatch/complete、bus emit/tail 和当时的角色工具；新公开名称为 `baton_bot_*`）；
 - headless 下 `ingress.http = "unavailable"`（优雅降级，不是报错）；
 - `service = true`：Typert Remote 服务在宿主里挂起来了。
 
@@ -235,7 +245,7 @@
 | 指派 | `issue.assigned` → `e…46`，队列有空位 → `issue.started` `e…47` |
 | 开局 | 新建 `session-wb-…<id>`，`preset standard -> …`（`mountPreset` 生效）|
 | 干活 | 该会话真实 ReAct：`bash` 写 `/tmp/e2e-live/HELLO.md`（内容 `hello from workbench`）|
-| 提交 | `wb_issue_submit` → `issue.submitted` `e…48` → `awaiting_acceptance` |
+| 提交 | `baton_issue_submit` → `issue.submitted` `e…48` → `awaiting_acceptance` |
 | 验收 | `issue.reviewed` accept → `e…49` → `accepted`、`acceptedBy=human`、无死信 |
 
 三态建需求端到端（2026-11-21，scratch profile `wbe2e`：`web` profile clonefile 一份 + 隔离 `DSH_HOME`，全新 baton 库，不碰用户的 `web` profile；无头 Chrome + CDP 驱动）：
@@ -264,6 +274,6 @@
 - `workbench` domain 落盘后的跨重启持久性（本次每个场景都是冷启动一库，重启后没有重复验证）。
 - 多实例（desktop + web 同时跑）会双写总线，v1 假定单实例。
 - 面板渲染的**自动化**（脚本只覆盖 host 半；面板靠一次手工无头 Chrome）。
-- 真实 LLM turn / `wb_issue_submit` → 验收闭环（本次只观察到 `preset standard -> session-wb-*`，没驱动模型）。
+- 真实 LLM turn / `baton_issue_submit` → 验收闭环（本次只观察到 `preset standard -> session-wb-*`，没驱动模型）。
 - 完整进程重启后的 `baton` 域持久性（冒烟只做插件热重载，不重启进程）。
 - `config.strictStoragePath` 替代后端。

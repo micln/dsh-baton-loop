@@ -52,21 +52,21 @@ export function wakeMessageText(event, decision, context = {}) {
   if (event.type === 'issue.started' || event.type === 'issue.recovery') {
     const issueId = event.payload?.issueId ?? event.subject?.id
     lines.push(`你现在负责需求 ${issueId}：在本次会话里把它做完。`)
-    // Staged requirements (stages.js) finish each stage with wb_stage_advance.
-    if (typeof payload.stage === 'string') lines.push(`这条需求按阶段推进（当前阶段 ${payload.stage}）：非最后阶段做完调用 wb_stage_advance（issueId=${issueId}，output=阶段产出），最后阶段做完才调用 wb_issue_submit；中途被卡住就调用 wb_issue_block（issueId=${issueId}，reason=原因），别默默停下。`)
-    else lines.push(`做完了调用 wb_issue_submit（issueId=${issueId}，summary 一句话说明改了什么）；中途被卡住就调用 wb_issue_block（issueId=${issueId}，reason=原因），别默默停下。`)
-    lines.push('需求若有验收标准，提交时用 wb_issue_submit 的 evidence 逐条给证据（有 command 的写 command + exitCode=0，没有 command 的写 verdict）；缺证据会被拒绝。')
+    // Staged requirements (stages.js) finish each stage with baton_stage_advance.
+    if (typeof payload.stage === 'string') lines.push(`这条需求按阶段推进（当前阶段 ${payload.stage}）：非最后阶段做完调用 baton_stage_advance（issueId=${issueId}，output=阶段产出），最后阶段做完才调用 baton_issue_submit；中途被卡住就调用 baton_issue_block（issueId=${issueId}，reason=原因），别默默停下。`)
+    else lines.push(`做完了调用 baton_issue_submit（issueId=${issueId}，summary 一句话说明改了什么）；中途被卡住就调用 baton_issue_block（issueId=${issueId}，reason=原因），别默默停下。`)
+    lines.push('需求若有验收标准，提交时用 baton_issue_submit 的 evidence 逐条给证据（有 command 的写 command + exitCode=0，没有 command 的写 verdict）；缺证据会被拒绝。')
     lines.push('需要人决策时直接说出来，不要自己猜。')
     lines.push(progressReminder(issueId))
   } else if (event.type === 'issue.review_requested') {
     // The brief (criteria + evidence) is the summary above; this is the job.
     const issueId = event.payload?.issueId ?? event.subject?.id
     lines.push(`逐条复核：有 command 的断言就自己重跑一遍，人工断言按需求正文核对；不要替提交者改代码。上面若给了 worktree，命令在那个目录里跑，只读、不提交。`)
-    lines.push(`核完调用 wb_issue_review（issueId=${issueId}，verdict=accept 或 reject，body 写明每条断言的复核结论）。`)
+    lines.push(`核完调用 baton_issue_review（issueId=${issueId}，verdict=accept 或 reject，body 写明每条断言的复核结论）。`)
   } else if (event.type === 'issue.mr_review_requested') {
     // The summary above names the MR, commit and branch; this is the job.
     const issueId = event.payload?.issueId ?? event.subject?.id
-    lines.push(`这是 MR 新提交触发的代码审查，不是验收提交：只读审查；把结论用 wb_issue_comment（issueId=${issueId}，body=审查结论）发到需求；不要改代码、不要改状态、不要调用 wb_issue_review；不要提交。`)
+    lines.push(`这是 MR 新提交触发的代码审查，不是验收提交：只读审查；把结论用 baton_issue_comment（issueId=${issueId}，body=审查结论）发到需求；不要改代码、不要改状态、不要调用 baton_issue_review；不要提交。`)
   } else if (event.type === 'issue.stage_advanced' || event.type === 'issue.stage_rejected') {
     // The stage brief above already says what to call next.
     lines.push(progressReminder(event.payload?.issueId ?? event.subject?.id))
@@ -75,7 +75,7 @@ export function wakeMessageText(event, decision, context = {}) {
     // above names the failing check and its link. The state does not change.
     const issueId = event.payload?.issueId ?? event.subject?.id
     lines.push(`需求 ${issueId} 的 CI 失败了：打开上面的链接看失败原因，修好后推送到同一分支（状态不会自动改变，CI 转绿前验收会被门禁拦下）。`)
-    lines.push(`需求若已在待验收，修完再调用 wb_issue_submit（issueId=${issueId}）更新说明；判断不是代码问题（例如 CI 环境故障）就用 wb_issue_comment 说明，需要人处理时用 wb_issue_block。`)
+    lines.push(`需求若已在待验收，修完再调用 baton_issue_submit（issueId=${issueId}）更新说明；判断不是代码问题（例如 CI 环境故障）就用 baton_issue_comment 说明，需要人处理时用 baton_issue_block。`)
   } else if (event.type === 'issue.submitted') {
     lines.push('有人提交了这条需求等你验收；看完再决定接受或打回。')
   } else if (event.type === 'issue.reviewed') {
@@ -84,10 +84,10 @@ export function wakeMessageText(event, decision, context = {}) {
     // older accepted event is ever redelivered.
     lines.push(event.payload?.verdict === 'accept'
       ? '这条需求已经通过验收，本轮工作到此结束。'
-      : '验收结果是被打回：按批注继续改，改完再调用 wb_issue_submit。')
+      : '验收结果是被打回：按批注继续改，改完再调用 baton_issue_submit。')
     if (event.payload?.verdict !== 'accept') lines.push(progressReminder(event.payload?.issueId ?? event.subject?.id))
   } else {
-    lines.push('需要你处理时直接回复；处理完请用 wb_task_complete 或 wb_issue_comment 回报。')
+    lines.push('需要你处理时直接回复；处理完请用 baton_task_complete 或 baton_issue_comment 回报。')
   }
   return lines.join('\n')
 }

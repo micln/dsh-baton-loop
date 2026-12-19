@@ -16,7 +16,7 @@ test('an issue lands in the project that owns the creating session cwd', async (
   agent.session.header.cwd = plugin
   agents.set('session-a', agent)
 
-  await callTool(tools, 'wb_issue_create', { title: 'nested project issue' }, agent)
+  await callTool(tools, 'baton_issue_create', { title: 'nested project issue' }, agent)
   const [issue] = api.listIssues({})
   assert.equal(issue.workspaceId, 'ws-plugin', 'deepest workspace wins over its parent')
   assert.equal(issue.workspaceTitle, 'plugin')
@@ -39,9 +39,9 @@ test('issues list per project and the project switcher counts them', async () =>
   agentB.session.header.cwd = b
   agents.set('session-b', agentB)
 
-  await callTool(tools, 'wb_issue_create', { title: 'in a' }, agentA)
-  await callTool(tools, 'wb_issue_create', { title: 'in b one' }, agentB)
-  await callTool(tools, 'wb_issue_create', { title: 'in b two' }, agentB)
+  await callTool(tools, 'baton_issue_create', { title: 'in a' }, agentA)
+  await callTool(tools, 'baton_issue_create', { title: 'in b one' }, agentB)
+  await callTool(tools, 'baton_issue_create', { title: 'in b two' }, agentB)
 
   assert.equal(api.listIssues({}).length, 3)
   assert.deepEqual(api.listIssues({ workspace: 'ws-a' }).map(issue => issue.title), ['in a'])
@@ -58,7 +58,7 @@ test('an unregistered directory keeps its own project bucket instead of disappea
   agent.session.header.cwd = loose
   agents.set('session-x', agent)
 
-  await callTool(tools, 'wb_issue_create', { title: 'loose work' }, agent)
+  await callTool(tools, 'baton_issue_create', { title: 'loose work' }, agent)
   const [issue] = api.listIssues({})
   assert.equal(issue.workspaceId, null)
   assert.equal(issue.workspacePath, loose)
@@ -77,7 +77,7 @@ test('an empty workspace registry keeps config.cwd as a project', async () => {
   agent.session.header.cwd = loose
   agents.set('session-empty', agent)
 
-  await callTool(tools, 'wb_issue_create', { title: 'first requirement on a fresh profile' }, agent)
+  await callTool(tools, 'baton_issue_create', { title: 'first requirement on a fresh profile' }, agent)
   const [issue] = api.listIssues({})
   assert.equal(issue.workspaceId, null, 'no registered workspace owns it')
   assert.equal(issue.workspacePath, loose)
@@ -90,7 +90,7 @@ test('the journey: pool -> assigned -> ready -> started on a fresh session', asy
   const agent = fakeAgent('session-author')
   agents.set('session-author', agent)
 
-  const result = await callTool(tools, 'wb_issue_create', { title: 'journey requirement' }, agent)
+  const result = await callTool(tools, 'baton_issue_create', { title: 'journey requirement' }, agent)
   assert.equal(result.state, 'pool', 'a new requirement lands in the pool, not in progress')
   assert.equal(api.getIssue(result.issueId).assignee, null)
 
@@ -111,8 +111,8 @@ test('the journey: a busy agent queues the next requirement in ready', async () 
   const author = fakeAgent('session-author')
   agents.set('session-author', author)
 
-  const first = await callTool(tools, 'wb_issue_create', { title: 'first' }, author)
-  const second = await callTool(tools, 'wb_issue_create', { title: 'second' }, author)
+  const first = await callTool(tools, 'baton_issue_create', { title: 'first' }, author)
+  const second = await callTool(tools, 'baton_issue_create', { title: 'second' }, author)
   await api.assignIssue({ issueId: first.issueId, assignee: 'bob', by: 'human' })
   const queued = await api.assignIssue({ issueId: second.issueId, assignee: 'bob', by: 'human' })
 
@@ -139,10 +139,10 @@ test('the journey: submission waits for a human, rejection reopens the work', as
   const author = fakeAgent('session-author')
   agents.set('session-author', author)
 
-  const created = await callTool(tools, 'wb_issue_create', { title: 'needs review' }, author)
+  const created = await callTool(tools, 'baton_issue_create', { title: 'needs review' }, author)
   await api.assignIssue({ issueId: created.issueId, assignee: 'bob', by: 'human' })
 
-  const submitted = await callTool(tools, 'wb_issue_submit', { issueId: created.issueId, summary: 'done, please check' }, author)
+  const submitted = await callTool(tools, 'baton_issue_submit', { issueId: created.issueId, summary: 'done, please check' }, author)
   assert.equal(submitted.state, 'awaiting_acceptance')
   assert.equal(api.getIssue(created.issueId).phase, null)
 
@@ -155,9 +155,9 @@ test('the journey: assignments move an unowned requirement out of the pool', asy
   const { api, tools, agents } = await boot()
   const author = fakeAgent('session-author')
   agents.set('session-author', author)
-  const created = await callTool(tools, 'wb_issue_create', { title: 'assign me' }, author)
+  const created = await callTool(tools, 'baton_issue_create', { title: 'assign me' }, author)
 
-  const assigned = await callTool(tools, 'wb_issue_assign', { issueId: created.issueId, assignee: 'carol' }, author)
+  const assigned = await callTool(tools, 'baton_issue_assign', { issueId: created.issueId, assignee: 'carol' }, author)
   assert.equal(assigned.assignee, 'carol')
   assert.notEqual(api.getIssue(created.issueId).state, 'pool')
 })
@@ -190,11 +190,11 @@ test('a requirement wake reaches the session this plugin just created', async ()
     hideCreated: true,
     config: { agentLoadDefault: 1 },
   })
-  await callTool(tools, 'wb_issue_create', { title: 'wake must land', body: '' }, main)
-  const listed = await callTool(tools, 'wb_issue_list', {}, main)
+  await callTool(tools, 'baton_issue_create', { title: 'wake must land', body: '' }, main)
+  const listed = await callTool(tools, 'baton_issue_list', {}, main)
   const issue = listed.items[0]
 
-  await callTool(tools, 'wb_issue_assign', { issueId: issue.id, assignee: 'steward' }, main)
+  await callTool(tools, 'baton_issue_assign', { issueId: issue.id, assignee: 'steward' }, main)
   const agents = ctx.agents.list()
   const worked = agents.find(agent => agent.id !== MAIN)
   assert.ok(worked !== undefined, 'a requirement session is created')
@@ -209,7 +209,7 @@ test('an ingress assignment starts the requirement and wakes its session', async
   // event arrived, so the panel showed "待开始" while nothing happened.
   const main = fakeAgent(MAIN)
   const { tools, api } = await boot({ agents: new Map([[MAIN, main]]), hideCreated: true })
-  const created = await callTool(tools, 'wb_issue_create', { title: 'start me', body: '' }, main)
+  const created = await callTool(tools, 'baton_issue_create', { title: 'start me', body: '' }, main)
 
   await api.emit({
     source: 'workbench',
@@ -234,7 +234,7 @@ test('creating a requirement with an assignee leaves the pool and wakes that age
   const main = fakeAgent(MAIN)
   const { api, tools, ctx } = await boot({ agents: new Map([[MAIN, main]]), hideCreated: true })
 
-  const result = await callTool(tools, 'wb_issue_create', { title: 'owned at creation', assignee: 'steward' }, main)
+  const result = await callTool(tools, 'baton_issue_create', { title: 'owned at creation', assignee: 'steward' }, main)
   const issue = api.getIssue(result.issueId)
   assert.equal(issue.state, 'in_progress', 'the assigned requirement leaves the pool and starts')
   assert.equal(issue.assignee, 'steward')
@@ -259,8 +259,8 @@ test('creating a requirement with an assignee leaves the pool and wakes that age
 test('an empty or missing assignee on create keeps the old pool behavior', async () => {
   const main = fakeAgent(MAIN)
   const { api, tools } = await boot({ agents: new Map([[MAIN, main]]), hideCreated: true })
-  const blank = await callTool(tools, 'wb_issue_create', { title: 'blank assignee', assignee: '   ' }, main)
-  const missing = await callTool(tools, 'wb_issue_create', { title: 'no assignee' }, main)
+  const blank = await callTool(tools, 'baton_issue_create', { title: 'blank assignee', assignee: '   ' }, main)
+  const missing = await callTool(tools, 'baton_issue_create', { title: 'no assignee' }, main)
   assert.equal(api.getIssue(blank.issueId).state, 'pool')
   assert.equal(api.getIssue(blank.issueId).assignee, null, 'a whitespace-only assignee is not kept')
   assert.equal(api.getIssue(missing.issueId).state, 'pool')

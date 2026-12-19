@@ -83,7 +83,7 @@ test('a spent budget does not silence a human comment or rejection', async () =>
   assert.equal(lead.received.length, beforeComment + 1, 'a human comment reaches the follower even at the budget cap')
   assert.equal(plugin.api.runtime.store.get('meta', budgetKey(issue.id))?.value, 20, 'a human wake does not spend the budget')
 
-  const submitted = await callTool(plugin.tools, 'wb_issue_submit', { issueId: issue.id, summary: 'done' }, lead)
+  const submitted = await callTool(plugin.tools, 'baton_issue_submit', { issueId: issue.id, summary: 'done' }, lead)
   assert.equal(submitted.state, 'awaiting_acceptance')
   assert.equal(plugin.api.runtime.store.get('meta', budgetKey(issue.id))?.value, 20)
 

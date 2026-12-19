@@ -38,7 +38,7 @@ const TOOLS = [
   'apply_patch', 'bash', 'edit', 'write', 'read', 'glob', 'grep',
   'subagent', 'subagent_fork', 'send_message', 'team_task_create',
   'create_goal', 'schedule_list', 'job_output', 'list_mcp_resources', 'read_mcp_resource',
-  'skill', 'plugin_manager', 'wb_bot_list', 'webfetch',
+  'skill', 'plugin_manager', 'baton_bot_list', 'webfetch',
   'mcp__memory__recall', 'mcp__codegraph__query',
 ]
 
@@ -64,7 +64,7 @@ test('MCP-managed tools are excluded from the tool policy and the rest are group
   assert.equal(core.isMcpTool('mcp__memory__recall'), true)
   assert.equal(core.isMcpTool('mcp__codegraph__query'), true)
   assert.equal(core.isMcpTool('list_mcp_resources'), false)
-  assert.equal(core.isMcpTool('wb_bot_list'), false)
+  assert.equal(core.isMcpTool('baton_bot_list'), false)
   assert.equal(core.isMcpTool(undefined), false)
 
   assert.deepEqual(core.policyTools(TOOLS), TOOLS.filter(name => !name.startsWith('mcp__')))
@@ -80,16 +80,16 @@ test('MCP-managed tools are excluded from the tool policy and the rest are group
   for (const name of merged) assert.equal(name.startsWith('mcp__'), false)
   assert.deepEqual(groups.find(group => group.id === 'toolsGroupFiles').tools, ['apply_patch', 'bash', 'edit', 'glob', 'grep', 'read', 'write'])
   assert.deepEqual(groups.find(group => group.id === 'toolsGroupOther').tools, ['webfetch'], 'unknown future tools remain selectable')
-  assert.deepEqual(groups.find(group => group.id === 'toolsGroupWorkbench').tools, ['wb_bot_list'])
+  assert.deepEqual(groups.find(group => group.id === 'toolsGroupWorkbench').tools, ['baton_bot_list'])
 
   // An ordinary-only list has no "other" bucket when everything is classified.
-  assert.equal(core.toolGroups(['bash', 'wb_bot_list']).some(group => group.id === 'toolsGroupOther'), false)
+  assert.equal(core.toolGroups(['bash', 'baton_bot_list']).some(group => group.id === 'toolsGroupOther'), false)
   assert.deepEqual(core.toolGroups(['mcp__x__y']), [], 'an MCP-only list leaves an empty tool grid')
   assert.deepEqual(core.toolGroups([]), [])
 })
 
 test('user-defined tool families get their own group by name prefix', () => {
-  const groups = core.toolGroups(['jira_search', 'jira_create', 'webfetch', 'wb_bot_list', 'acme_alpha', 'acme_beta', 'acme_gamma'])
+  const groups = core.toolGroups(['jira_search', 'jira_create', 'webfetch', 'baton_bot_list', 'acme_alpha', 'acme_beta', 'acme_gamma'])
   assert.deepEqual(groups.map(group => group.id), ['toolsGroupWorkbench', 'family:acme_', 'family:jira_', 'toolsGroupOther'])
   assert.deepEqual(groups[1].tools, ['acme_alpha', 'acme_beta', 'acme_gamma'])
   assert.equal(groups[1].label, 'acme', 'the label is the shared prefix, shown literally rather than as a dictionary key')
@@ -230,7 +230,7 @@ test('each tool group can be ticked or cleared as one and cards run MCP -> skill
   const fileTools = ['apply_patch', 'bash', 'edit', 'glob', 'grep', 'read', 'write']
   assert.deepEqual(fileTools.filter(name => allow.includes(name)), [], 'the whole files group is cleared')
   assert.equal(allow.length, tools.length - fileTools.length)
-  assert.equal(allow.includes('wb_bot_list'), true, 'other groups are untouched')
+  assert.equal(allow.includes('baton_bot_list'), true, 'other groups are untouched')
 
   // The next render starts from the cleared draft: the same button now ticks the group back.
   state.roleDraft = core.panel.get().roleDraft

@@ -528,10 +528,9 @@ window.__ModuleLoader__.load({
       }
     }
 
-    const BOT_TOOL_ALIASES = Object.freeze({ wb_role_list: 'wb_bot_list', wb_role_save: 'wb_bot_save', wb_role_bind: 'wb_bot_bind' })
-    function sameBotTool(a, b) {
-      return (Object.hasOwn(BOT_TOOL_ALIASES, a) ? BOT_TOOL_ALIASES[a] : a) === (Object.hasOwn(BOT_TOOL_ALIASES, b) ? BOT_TOOL_ALIASES[b] : b)
-    }
+    const BOT_ROLE_ALIASES = Object.freeze({ wb_role_list: 'baton_bot_list', wb_role_save: 'baton_bot_save', wb_role_bind: 'baton_bot_bind' })
+    const canonicalBotTool = name => Object.hasOwn(BOT_ROLE_ALIASES, name) ? BOT_ROLE_ALIASES[name] : typeof name === 'string' && name.startsWith('wb_') ? `baton_${name.slice(3)}` : name
+    function sameBotTool(a, b) { return canonicalBotTool(a) === canonicalBotTool(b) }
 
     /** Tool names the tool policy edits: MCP-managed tools follow MCP selection. */
     function isMcpTool(name) {
@@ -547,7 +546,7 @@ window.__ModuleLoader__.load({
     // Explicit buckets for the built-in tools so the list is readable without
     // showing an option it does not control (MCP tools are never listed here).
     const TOOL_GROUP_RULES = [
-      ['toolsGroupWorkbench', ['wb_']],
+      ['toolsGroupWorkbench', ['baton_']],
       ['toolsGroupFiles', ['bash', 'edit', 'write', 'read', 'read_image', 'apply_patch', 'glob', 'grep', 'enter_worktree', 'exit_worktree']],
       ['toolsGroupAgents', ['subagent', 'subagent_fork', 'send_message', 'list_agents', 'wait_agent', 'list_subagent_models', 'workflow', 'team_task_']],
       ['toolsGroupPlanning', ['create_goal', 'get_goal', 'update_goal', 'todo_write', 'schedule_']],
@@ -558,7 +557,7 @@ window.__ModuleLoader__.load({
 
     /**
      * Group the ordinary tool names for the bot editor. Tokens ending in `_`
-     * are prefixes (`wb_`, `team_task_`, `schedule_`, `job_`); the rest match a
+     * are prefixes (`baton_`, `team_task_`, `schedule_`, `job_`); the rest match a
      * whole name. Anything unknown lands in "other", so new host tools stay
      * selectable even before the rules know about them.
      */
@@ -4620,7 +4619,7 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** The agent-written progress record (wb_progress_update); null when empty. */
+    /** The agent-written progress record (baton_progress_update); null when empty. */
     const PROGRESS_ROWS = Object.freeze(['tried', 'blocker', 'next', 'notes'])
     function progressView(progress) {
       if (progress === null || typeof progress !== 'object') return null
@@ -4696,7 +4695,7 @@ window.__ModuleLoader__.load({
           renderMarkdown(item.text))))
     }
 
-    /** Read-only progress: the agent writes it with wb_progress_update (docs/PANEL-CLIENT.md). */
+    /** Read-only progress: the agent writes it with baton_progress_update (docs/PANEL-CLIENT.md). */
     function ProgressSection({ t, issue, shell }) {
       const view = progressView(issue.progress)
       if (view === null) return null

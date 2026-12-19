@@ -200,7 +200,7 @@ test('a wake session joins the workspace of the requirement it works on', async 
     hideCreated: true,
     workspaceRegistry: workspaceStub.registry,
   })
-  const created = await callTool(tools, 'wb_issue_create', { title: 'attach me', body: '' }, main)
+  const created = await callTool(tools, 'baton_issue_create', { title: 'attach me', body: '' }, main)
 
   await api.emit({
     source: 'workbench',
@@ -227,7 +227,7 @@ test('boot attaches the sessions of requirements started before the workspace ho
   main.cwd = fixture().root
   main.session.header.cwd = fixture().root
   const first = await boot({ storage, agents: new Map([[MAIN, main]]), hideCreated: true })
-  const created = await callTool(first.tools, 'wb_issue_create', { title: 'heal me', body: '' }, main)
+  const created = await callTool(first.tools, 'baton_issue_create', { title: 'heal me', body: '' }, main)
   await first.api.emit({
     source: 'workbench',
     type: 'issue.assigned',

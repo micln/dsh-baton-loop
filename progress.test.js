@@ -111,7 +111,7 @@ test('only resuming wakes carry the section; the text is unchanged without a rec
 test('start and rejection wakes remind the agent to record progress', () => {
   const decision = { level: 'L-target', mode: 'reuse', sessionId: 's', reason: 'r' }
   const mk = (type, payload) => ({ id: 'e000000000001', type, source: 'workbench', partition: 'issue:issue-1', subject: { kind: 'issue', id: 'issue-1' }, payload: { issueId: 'issue-1', ...payload } })
-  assert.match(wakeMessageText(mk('issue.started'), decision), /wb_progress_update（issueId=issue-1/)
-  assert.match(wakeMessageText(mk('issue.reviewed', { verdict: 'reject' }), decision), /wb_progress_update（issueId=issue-1/)
-  assert.doesNotMatch(wakeMessageText(mk('issue.reviewed', { verdict: 'accept' }), decision), /wb_progress_update/)
+  assert.match(wakeMessageText(mk('issue.started'), decision), /baton_progress_update（issueId=issue-1/)
+  assert.match(wakeMessageText(mk('issue.reviewed', { verdict: 'reject' }), decision), /baton_progress_update（issueId=issue-1/)
+  assert.doesNotMatch(wakeMessageText(mk('issue.reviewed', { verdict: 'accept' }), decision), /baton_progress_update/)
 })

@@ -38,9 +38,9 @@ function clockFor(t) {
   }
 }
 
-const advance = (tools, issueId, sessionId, extra = {}) => callTool(tools, 'wb_stage_advance', { issueId, output: 'stage output', ...extra }, fakeAgent(sessionId))
+const advance = (tools, issueId, sessionId, extra = {}) => callTool(tools, 'baton_stage_advance', { issueId, output: 'stage output', ...extra }, fakeAgent(sessionId))
 
-test('without stages.json the journey is unchanged: no stage keys, the start wake asks for wb_issue_submit', async () => {
+test('without stages.json the journey is unchanged: no stage keys, the start wake asks for baton_issue_submit', async () => {
   const { api, tools, agents, issueId, lead } = await started()
   const issue = api.getIssue(issueId)
   assert.equal(issue.state, 'in_progress')
@@ -49,7 +49,7 @@ test('without stages.json the journey is unchanged: no stage keys, the start wak
   const [start] = ofType(api, 'issue.started')
   assert.equal(Object.hasOwn(start.payload, 'stage'), false)
   assert.equal(start.payload.summary, '需求已分配给你：staged feature')
-  assert.match(textsOf(agents.get(lead))[0], /做完了调用 wb_issue_submit/)
+  assert.match(textsOf(agents.get(lead))[0], /做完了调用 baton_issue_submit/)
   assert.equal(api.flows({ workspace: fixture().root }).source, 'builtin')
   await assert.rejects(advance(tools, issueId, lead), /has no stages/)
 })
@@ -77,7 +77,7 @@ test('start enters the first stage; gate none advances in the same session and r
   const first = textsOf(agents.get(lead))[0]
   assert.match(first, /当前阶段 1\/3：需求评审（review）/)
   assert.match(first, /\[review\.1\] scope agreed/)
-  assert.match(first, /非最后阶段做完调用 wb_stage_advance/)
+  assert.match(first, /非最后阶段做完调用 baton_stage_advance/)
   await assert.rejects(advance(tools, issueId, lead), /missing verdict for review\.1/, 'stage criteria are checked when the stage advances')
   assert.equal(ofType(api, 'issue.stage_advanced').length, 0)
   const wakesBefore = textsOf(agents.get(lead)).length
@@ -183,8 +183,8 @@ test('gate reviewer: a fresh reviewer session decides; reject costs a round, acc
   assert.equal(created.at(-1).sessionId, reviewer)
   assert.equal(api.roleOf(reviewer), 'verifier')
   assert.match(textsOf(agents.get(reviewer))[0], /阶段「需求评审」（review）产出[\s\S]*REVIEW v1/)
-  await assert.rejects(callTool(tools, 'wb_issue_review', { issueId, verdict: 'accept' }, fakeAgent(lead)), /cannot (accept|release)/)
-  await callTool(tools, 'wb_issue_review', { issueId, verdict: 'reject', body: 'missing the error path' }, fakeAgent(reviewer))
+  await assert.rejects(callTool(tools, 'baton_issue_review', { issueId, verdict: 'accept' }, fakeAgent(lead)), /cannot (accept|release)/)
+  await callTool(tools, 'baton_issue_review', { issueId, verdict: 'reject', body: 'missing the error path' }, fakeAgent(reviewer))
   issue = api.getIssue(issueId)
   assert.equal(issue.state, 'in_progress')
   assert.equal(issue.stage, 'review')
@@ -193,7 +193,7 @@ test('gate reviewer: a fresh reviewer session decides; reject costs a round, acc
   await advance(tools, issueId, lead, { output: 'REVIEW v2' })
   const second = api.getIssue(issueId).reviewRequest.sessionId
   assert.notEqual(second, reviewer, 'every gate round gets its own reviewer session')
-  await callTool(tools, 'wb_issue_review', { issueId, verdict: 'accept' }, fakeAgent(second))
+  await callTool(tools, 'baton_issue_review', { issueId, verdict: 'accept' }, fakeAgent(second))
   issue = api.getIssue(issueId)
   assert.equal(issue.state, 'in_progress')
   assert.equal(issue.stage, 'dev')
@@ -203,7 +203,7 @@ test('gate reviewer: a fresh reviewer session decides; reject costs a round, acc
   assert.match(wake, /当前阶段 2\/2：技术开发（dev）/)
   assert.match(wake, /\[dev\.1\] suite passes — 命令：`npm test`/)
   assert.match(wake, /### 需求评审（review）\nREVIEW v2/)
-  assert.match(wake, /最后一个阶段：做完调用 wb_issue_submit/)
+  assert.match(wake, /最后一个阶段：做完调用 baton_issue_submit/)
   assert.equal(ofType(api, 'issue.stage_advanced')[0].payload.bySessionId, second)
 })
 
@@ -215,7 +215,7 @@ test('gate human: an agent cannot release it, the panel verdict does', async () 
   await advance(tools, issueId, lead, { output: 'DESIGN' })
   assert.equal(api.getIssue(issueId).state, 'awaiting_acceptance')
   assert.equal(ofType(api, 'issue.review_requested').length, 0, 'no reviewer for a human gate')
-  await assert.rejects(callTool(tools, 'wb_issue_review', { issueId, verdict: 'accept' }, fakeAgent('session-other')), /waits for a human/)
+  await assert.rejects(callTool(tools, 'baton_issue_review', { issueId, verdict: 'accept' }, fakeAgent('session-other')), /waits for a human/)
   const after = await api.reviewIssue({ issueId, verdict: 'accept', by: 'human' })
   assert.equal(after.state, 'in_progress')
   assert.equal(after.stage, 'dev')
@@ -334,15 +334,15 @@ test('a stage timeout outside quiet hours blocks with a stable key', async t => 
   assert.equal(blocked[0].dedupeKey, `stage-timeout:${issueId}:dev:${issue.stageStartedAt}`)
 })
 
-test('the last stage finishes with wb_issue_submit: earlier stages cannot submit, stage criteria join the evidence', async () => {
+test('the last stage finishes with baton_issue_submit: earlier stages cannot submit, stage criteria join the evidence', async () => {
   const { api, tools, issueId, lead } = await started({
     stages: [{ id: 'dev', label: '技术开发' }, { id: 'qa', label: '功能测试', criteria: [{ text: 'e2e green', command: 'npm run e2e' }] }],
     criteria: [{ text: 'docs updated' }],
   })
-  const submit = evidence => callTool(tools, 'wb_issue_submit', { issueId, summary: 'done', evidence }, fakeAgent(lead))
-  await assert.rejects(submit([{ criterionId: 'crit-1', verdict: 'pass' }]), /stage "dev" \(1\/2\); finish it with wb_stage_advance/)
+  const submit = evidence => callTool(tools, 'baton_issue_submit', { issueId, summary: 'done', evidence }, fakeAgent(lead))
+  await assert.rejects(submit([{ criterionId: 'crit-1', verdict: 'pass' }]), /stage "dev" \(1\/2\); finish it with baton_stage_advance/)
   await advance(tools, issueId, lead, { output: 'built' })
-  await assert.rejects(advance(tools, issueId, lead), /last stage: finish it with wb_issue_submit/)
+  await assert.rejects(advance(tools, issueId, lead), /last stage: finish it with baton_issue_submit/)
   await assert.rejects(submit([{ criterionId: 'crit-1', verdict: 'pass' }]), /missing evidence for qa\.1/)
   await submit([{ criterionId: 'crit-1', verdict: 'pass' }, { criterionId: 'qa.1', command: 'npm run e2e', exitCode: 0 }])
   let issue = api.getIssue(issueId)

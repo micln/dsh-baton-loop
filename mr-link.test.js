@@ -288,7 +288,7 @@ test('a new commit asks the mrReviewer bot for a fresh read-only review', async 
   assert.equal(payload.via, 'mr')
   assert.equal(payload.externalEventId, 'e-ext-1')
   assert.deepEqual(payload.model, { provider: 'test', model: 'test-1' })
-  for (const needle of [ID, 'Add login', URL, 'sha-1', `baton/${ID}`, 'Add login PR', '只读审查', 'wb_issue_comment', '不要改代码', '不要改状态', '不要调用 wb_issue_review', '不要提交']) {
+  for (const needle of [ID, 'Add login', URL, 'sha-1', `baton/${ID}`, 'Add login PR', '只读审查', 'baton_issue_comment', '不要改代码', '不要改状态', '不要调用 baton_issue_review', '不要提交']) {
     assert.ok(payload.summary.includes(needle), `summary mentions ${needle}`)
   }
   assert.ok(JSON.stringify(payload).length < 16 * 1024)
@@ -447,15 +447,15 @@ test('wake message for issue.mr_review_requested carries the read-only instructi
   }
   const text = wakeMessageText(event, { level: 'L-target', reason: 'producer named a fresh session' })
   assert.match(text, /MR 有新提交，请只读审查/)
-  for (const needle of ['只读审查', 'wb_issue_comment', '不要改代码', '不要改状态', '不要调用 wb_issue_review', '不要提交']) {
+  for (const needle of ['只读审查', 'baton_issue_comment', '不要改代码', '不要改状态', '不要调用 baton_issue_review', '不要提交']) {
     assert.ok(text.includes(needle), `the closing instruction mentions ${needle}`)
   }
-  assert.equal(text.includes('核完调用 wb_issue_review'), false)
+  assert.equal(text.includes('核完调用 baton_issue_review'), false)
   // Other branches keep their wording.
   const review = wakeMessageText({ ...event, type: 'issue.review_requested' }, { level: 'L-target', reason: 'producer named a fresh session' })
   assert.match(review, /逐条复核/)
-  assert.match(review, /核完调用 wb_issue_review/)
+  assert.match(review, /核完调用 baton_issue_review/)
   const started = wakeMessageText({ ...event, type: 'issue.started' }, { level: 'L-target', reason: 'producer' })
-  assert.match(started, /wb_issue_submit/)
+  assert.match(started, /baton_issue_submit/)
   assert.equal(started.includes('这是 MR 新提交触发的代码审查'), false)
 })

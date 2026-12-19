@@ -151,5 +151,5 @@ export function progressWakeSection(issue) {
 
 /** Reminder appended to the start and rejection wakes. */
 export function progressReminder(issueId) {
-  return `关键节点（换思路、被卡住、结束本轮前）调用 wb_progress_update（issueId=${issueId}，tried/blocker/next）记下试过什么、卡在哪、下一步；续跑或打回时会带给接手的人。`
+  return `关键节点（换思路、被卡住、结束本轮前）调用 baton_progress_update（issueId=${issueId}，tried/blocker/next）记下试过什么、卡在哪、下一步；续跑或打回时会带给接手的人。`
 }

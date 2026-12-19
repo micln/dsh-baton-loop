@@ -6,6 +6,7 @@
  * State lives in `runtime` (`store`, `roleApplies`, `ownedAgents`, `status`), so
  * this module holds none.
  */
+import { normalizeToolNames } from './tool-names.js'
 
 import { mcpServerOfTool, isMcpToolName } from './tool-catalog.js'
 
@@ -16,7 +17,13 @@ export function normalizeSelection(value) {
 }
 
 function normalizeRole(role) {
-  return { ...role, mcp: normalizeSelection(role.mcp), skills: normalizeSelection(role.skills) }
+  return {
+    ...role,
+    allow: normalizeToolNames(role.allow),
+    deny: normalizeToolNames(role.deny),
+    mcp: normalizeSelection(role.mcp),
+    skills: normalizeSelection(role.skills),
+  }
 }
 
 /**
@@ -71,8 +78,8 @@ function normalizeAvatar(value) {
 function saveRole(input) {
   const id = typeof input?.id === 'string' ? input.id.trim() : ''
   if (id === '') throw new Error('role id is required')
-  const allow = Array.isArray(input.allow) ? input.allow.filter(name => typeof name === 'string' && name !== '') : []
-  const deny = Array.isArray(input.deny) ? input.deny.filter(name => typeof name === 'string' && name !== '') : []
+  const allow = normalizeToolNames(input.allow)
+  const deny = normalizeToolNames(input.deny)
   if (allow.length > 0 && deny.length > 0) throw new Error('a role uses either allow or deny, not both')
   const role = {
     id,
@@ -213,14 +220,12 @@ function applyRolePolicy(sessionId) {
   }
   if (agent === undefined) return 'no-agent'
   const filter = {}
-  const renamed = { wb_role_list: 'wb_bot_list', wb_role_save: 'wb_bot_save', wb_role_bind: 'wb_bot_bind' }
-  const normalizeTools = names => [...new Set(names.map(name => Object.hasOwn(renamed, name) ? renamed[name] : name))]
   // The tool policy covers non-MCP tools only. MCP-managed tools
   // (`mcp__<server>__<tool>`) follow the bot's MCP server selection instead:
   // any MCP names a legacy allow/deny list still carries are dropped so the
   // two selections can never disagree, and the allowed MCP tools are admitted
   // explicitly when an allow list is in effect.
-  const toolOnly = names => normalizeTools(names.filter(name => !isMcpToolName(name)))
+  const toolOnly = names => normalizeToolNames(names.filter(name => !isMcpToolName(name)))
   const allTools = toolPolicy.names()
   const knownServers = toolPolicy.mcpServers()
   const mcpTools = allTools.filter(name => isMcpToolName(name))

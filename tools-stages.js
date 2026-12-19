@@ -1,5 +1,5 @@
 /**
- * `wb_stage_advance` and the last-stage submit check: the agent side of
+ * `baton_stage_advance` and the last-stage submit check: the agent side of
  * multi-stage requirements (stages.js, docs/STAGES.md).
  *
  * Split out of tools.js like tools-progress.js; same hand-built
@@ -36,7 +36,7 @@ const EVIDENCE_SCHEMA = Object.freeze({
 })
 
 /**
- * What `wb_issue_submit` must refuse for a staged requirement: submitting
+ * What `baton_issue_submit` must refuse for a staged requirement: submitting
  * before the last stage, or without evidence for the last stage's criteria.
  * Returns gap strings (empty = submit as usual); a requirement without a stage
  * always returns `[]`, so the old submit path is unchanged.
@@ -46,18 +46,18 @@ export function stageSubmitGaps(api, issue, evidence) {
   const stages = api.stagesFor(issue)
   const index = stageIndex(stages, issue.stage)
   if (index === -1) return []
-  if (index < stages.length - 1) return [`requirement is in stage "${issue.stage}" (${index + 1}/${stages.length}); finish it with wb_stage_advance, only the last stage submits`]
+  if (index < stages.length - 1) return [`requirement is in stage "${issue.stage}" (${index + 1}/${stages.length}); finish it with baton_stage_advance, only the last stage submits`]
   return acceptanceGaps(stages[index].criteria ?? [], parseEvidence(evidence))
 }
 
 /** The stage advance tool. */
 export function stageTool(api, actorOf) {
   return {
-    name: 'wb_stage_advance',
+    name: 'baton_stage_advance',
     description: 'Finish the current stage of a staged requirement and hand its output to the next stage. '
       + '`output` is the stage deliverable the downstream stages read (design notes, decisions, test plan…). '
-      + 'Stage criteria need evidence like wb_issue_submit. Depending on the stage gate the next stage starts now, '
-      + 'or a reviewer / a human decides first. The last stage is finished with wb_issue_submit instead.',
+      + 'Stage criteria need evidence like baton_issue_submit. Depending on the stage gate the next stage starts now, '
+      + 'or a reviewer / a human decides first. The last stage is finished with baton_issue_submit instead.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -73,7 +73,7 @@ export function stageTool(api, actorOf) {
     async execute(args, exec) {
       if (typeof args.issueId !== 'string' || args.issueId.trim() === '') throw new Error('issueId must be a non-empty string')
       const actor = actorOf(exec)
-      return api.advanceStage({ issueId: args.issueId, output: args.output, summary: args.summary, evidence: args.evidence, bySessionId: actor.sessionId ?? undefined })
+      return api.advanceStage({ issueId: args.issueId, output: args.output, summary: args.summary, evidence: args.evidence, bySessionId: actor.bySessionId })
     },
     isConcurrencySafe: () => true,
     presentCall: args => ({ card: 'generic', title: 'Advance stage', kind: 'write', rawInput: args.issueId }),

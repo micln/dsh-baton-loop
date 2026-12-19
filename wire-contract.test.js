@@ -88,37 +88,37 @@ test('project settings save uses its loaded revision and fails closed with an ol
 })
 
 test('legacy bot tool policies remain selected and unknown denies survive edits', () => {
-  const tools = ['wb_bot_list', 'wb_bot_save', 'bash']
-  assert.deepEqual(client.core.selectedTools({ deny: ['wb_role_save'] }, tools), ['wb_bot_list', 'bash'])
-  assert.deepEqual(client.core.selectedTools({ allow: ['wb_role_list'] }, tools), ['wb_bot_list'])
-  assert.deepEqual(client.core.deniedTools({ allow: ['wb_bot_list', 'bash'], deny: ['wb_role_save', 'future_tool'] }, tools), ['future_tool', 'wb_bot_save'])
+  const tools = ['baton_bot_list', 'baton_bot_save', 'bash']
+  assert.deepEqual(client.core.selectedTools({ deny: ['wb_role_save'] }, tools), ['baton_bot_list', 'bash'])
+  assert.deepEqual(client.core.selectedTools({ allow: ['wb_role_list'] }, tools), ['baton_bot_list'])
+  assert.deepEqual(client.core.deniedTools({ allow: ['baton_bot_list', 'bash'], deny: ['wb_role_save', 'future_tool'] }, tools), ['future_tool', 'baton_bot_save'])
   assert.deepEqual(client.core.selectedTools({ deny: ['__proto__'] }, ['constructor', '__proto__']), ['constructor'])
 })
 
 test('bot editor preserves untouched allow and deny policies through drafts and unavailable catalogs', () => {
   const { roleDraftPolicy, changeRoleTools, roleSavePolicy, persistRoleDraft, readRoleDraft } = client.core
   const role = { id: 'bot', allow: ['wb_role_save'], deny: ['legacy_unknown'] }
-  const draft = { id: 'bot', name: 'Before', ...roleDraftPolicy(role, ['wb_bot_save', 'bash']) }
+  const draft = { id: 'bot', name: 'Before', ...roleDraftPolicy(role, ['baton_bot_save', 'bash']) }
   assert.deepEqual(roleSavePolicy({ ...draft, name: 'After' }, [], [role]), { allow: ['wb_role_save'], deny: ['legacy_unknown'] })
-  assert.deepEqual(roleSavePolicy(draft, ['wb_bot_save', 'bash', 'future'], [role]), { allow: ['wb_role_save'], deny: ['legacy_unknown'] })
+  assert.deepEqual(roleSavePolicy(draft, ['baton_bot_save', 'bash', 'future'], [role]), { allow: ['wb_role_save'], deny: ['legacy_unknown'] })
   const storage = memoryStorage()
   persistRoleDraft(storage, draft)
   const restored = readRoleDraft(storage)
   assert.deepEqual(roleSavePolicy(restored, [], [role]), { allow: ['wb_role_save'], deny: ['legacy_unknown'] })
-  const changed = changeRoleTools(draft, ['wb_bot_save', 'bash'], ['wb_bot_save', 'bash'])
-  assert.deepEqual(roleSavePolicy(changed, ['wb_bot_save', 'bash'], [role]), { allow: ['wb_role_save', 'bash'], deny: ['legacy_unknown'] })
-  const empty = changeRoleTools(draft, [], ['wb_bot_save', 'bash'])
-  assert.deepEqual(roleSavePolicy(empty, ['wb_bot_save', 'bash'], [role]), { error: 'rolePolicyEmptyAllow' })
+  const changed = changeRoleTools(draft, ['baton_bot_save', 'bash'], ['baton_bot_save', 'bash'])
+  assert.deepEqual(roleSavePolicy(changed, ['baton_bot_save', 'bash'], [role]), { allow: ['wb_role_save', 'bash'], deny: ['legacy_unknown'] })
+  const empty = changeRoleTools(draft, [], ['baton_bot_save', 'bash'])
+  assert.deepEqual(roleSavePolicy(empty, ['baton_bot_save', 'bash'], [role]), { error: 'rolePolicyEmptyAllow' })
   const unknownRole = { id: 'bot', allow: ['wb_role_save', 'future_tool'], deny: [] }
-  const unknownDraft = { id: 'bot', ...roleDraftPolicy(unknownRole, ['wb_bot_save', 'bash']) }
-  const unknownChanged = changeRoleTools(unknownDraft, ['bash'], ['wb_bot_save', 'bash'])
-  assert.deepEqual(roleSavePolicy(unknownChanged, ['wb_bot_save', 'bash'], [unknownRole]), { allow: ['future_tool', 'bash'], deny: [] })
+  const unknownDraft = { id: 'bot', ...roleDraftPolicy(unknownRole, ['baton_bot_save', 'bash']) }
+  const unknownChanged = changeRoleTools(unknownDraft, ['bash'], ['baton_bot_save', 'bash'])
+  assert.deepEqual(roleSavePolicy(unknownChanged, ['baton_bot_save', 'bash'], [unknownRole]), { allow: ['future_tool', 'bash'], deny: [] })
   const saved = { id: 'bot', allow: ['wb_role_save', 'bash'], deny: ['legacy_unknown'] }
-  const rebased = client.core.rebaseSavedRoleDraft(changed, saved, ['wb_bot_save', 'bash'])
-  assert.deepEqual(roleSavePolicy(rebased, ['wb_bot_save', 'bash'], [saved]), { allow: saved.allow, deny: saved.deny }, 'a second save uses the successful response as its baseline')
+  const rebased = client.core.rebaseSavedRoleDraft(changed, saved, ['baton_bot_save', 'bash'])
+  assert.deepEqual(roleSavePolicy(rebased, ['baton_bot_save', 'bash'], [saved]), { allow: saved.allow, deny: saved.deny }, 'a second save uses the successful response as its baseline')
   assert.equal(client.core.rebaseSavedRoleDraft(changed, { id: 'other', allow: [], deny: [] }, []), changed)
   assert.deepEqual(roleSavePolicy(changed, [], [role]), { error: 'rolePolicyReload' })
-  assert.deepEqual(roleSavePolicy(changed, ['wb_bot_save', 'bash', 'future'], [role]), { error: 'rolePolicyReload' }, 'catalog changes must not implicitly change policy')
+  assert.deepEqual(roleSavePolicy(changed, ['baton_bot_save', 'bash', 'future'], [role]), { error: 'rolePolicyReload' }, 'catalog changes must not implicitly change policy')
   persistRoleDraft(storage, changed)
   assert.deepEqual(roleSavePolicy(readRoleDraft(storage), [], [role]), { error: 'rolePolicyReload' })
   assert.deepEqual(roleSavePolicy({ id: 'bot', allow: [], deny: [] }, [], [role]), { error: 'rolePolicyExisting' })
