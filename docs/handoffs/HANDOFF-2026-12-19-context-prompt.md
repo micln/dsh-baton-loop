@@ -1,5 +1,7 @@
 # HANDOFF 2026-12-19 — 上下文简报、按需拉取与 Bot 提示词注入优化
 
+> **状态：历史快照（2026-12-19）。** 本文只保留当时的交接记录，不代表现行行为；现行文档见 [docs/README.md](../README.md)，最新验证见 [VALIDATION.md](../contributing/VALIDATION.md)。
+
 范围：`dsh-baton-loop`（dsh-workbench）。按要求**没有新开分支**，改动在当前 master checkout（工作树；未提交）。
 同一工作区里还有其它会话未提交的改动（`index.js`、`dispatch-loop.js`、`liveness.js`、`worktree.js`、`plugin-fixture.js` 等），本工作没有回退或提交它们。
 

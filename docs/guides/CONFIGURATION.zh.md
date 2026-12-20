@@ -2,27 +2,11 @@
 
 [English](CONFIGURATION.md) | 中文
 
-profile 级配置、MCP 端点和种子规则。面板里可改的旋钮及其全局/项目两层见 [SETTINGS.md](SETTINGS.md)；MCP 协议细节见 [MCP.md](MCP.md)。
+profile 级配置与种子规则。面板里可改的旋钮及其全局/项目两层见 [SETTINGS.md](SETTINGS.md)；MCP 端点的配置、协议与工具清单见 [MCP.md](MCP.md)。
 
-## MCP 端点（Claude Code 等外部客户端）
+## MCP 端点
 
-带 web server 的 profile 可以在 profile config 里开启 `POST /mcp`（无状态 Streamable HTTP MCP）：
-
-```yaml
-workbench:
-  mcp:
-    token: 'env:BATON_MCP_TOKEN'   # 不配或环境变量读不到 = 不开放
-    cwd: /abs/path/to/project      # 可选：未带 ?cwd= 时的缺省项目目录
-```
-
-Claude Code 接入：
-
-```sh
-claude mcp add --transport http baton 'http://127.0.0.1:<port>/mcp?cwd=%2Fabs%2Fpath' \
-  --header "Authorization: Bearer $BATON_MCP_TOKEN"
-```
-
-MCP 面工具名不带前缀（`issue_create`、`issue_comment`…），与 DSH 的 `baton_*` 工具同一份定义。调用者是外部 actor `mcp`：不是 human、不是 DSH 会话，也不会成为 `mainSessionId` 的默认值；要 DSH agent 接手用 `assignee` 或显式 `mainSessionId`。协议范围、鉴权与限制见 [`docs/guides/MCP.md`](MCP.md)。
+启用了 web 的 profile 可以在 `POST /mcp` 提供无状态 Streamable HTTP MCP。在下面的 profile YAML 里配置 `workbench.mcp.token`（例如 `env:BATON_MCP_TOKEN`；省略或取不到值即关闭）和可选的 `workbench.mcp.cwd`，再让 MCP 客户端用 Bearer 鉴权连接。Claude Code 的接入命令、协议范围、工具名与调用者身份见 [MCP.md](MCP.md)。
 
 ## Profile 配置
 

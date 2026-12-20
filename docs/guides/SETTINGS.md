@@ -4,11 +4,11 @@
 
 ## 设置（全局 / 项目，2026-11-21）
 
-面板第三个 tab「设置」编辑同一组旋钮，分两层：
+面板的「设置」tab 编辑同一组旋钮，分两层：
 
 - **全局**：`meta` 表的 `settingsGlobal` 键（键名不能带冒号——per-record 清洗器会把非法字符换成哈希后缀，读的时候按键前缀找不到）。启动时 `applyGlobalSettings()` 把它折进 `config`，所以预算/队列/心跳的读取点不用关心来源。
 - **项目**：`<workspace>/.baton/settings.json`，保存项目覆盖字段，其余继承全局。旧 `.agents/baton-loop.json` 只作为离线迁移来源，不是新存储的实时备份或并行事实源。
-- 外部更改、冲突与单文件写入边界见上面的「存储位置与改名」；设置集成仍在进行，错误处理和并发保障应以最终实现及验证为准。
+- 外部更改、冲突与单文件写入边界见 [DATA-MODEL.md](DATA-MODEL.md) 的「存储位置与改名」；当前实现与自动化覆盖见 [VALIDATION.md](../contributing/VALIDATION.md) 最新条目。
 
 字段与 scope（`settings.js` 的 `SETTINGS_FIELDS` 是唯一事实源）：
 
@@ -37,7 +37,7 @@
 **面板字段（2026-11-30 起全部可见）**：`SETTINGS_FIELDS` 已没有 `panel: false` 的字段，`settings()` RPC 的 `fields` 带 `key/scope/kind/min/max/options`（`options` 是 enum 的取值，本轮新增）。`client.js` 里每个字段一行 `SETTINGS_TEXT[key] = [标签, 说明, 勾选文案?]`（键序即表单顺序，`SETTINGS_FORM_KEYS` 由它派生），控件由 `settingsControlKind(field)` 决定：`autoAssignRole` → `role`、`wakePreset` → `preset`、`autoReviewer` / `mrReviewer` → `reviewer`（机器人下拉 + 「关闭」= `none`；全局已经是关时选「关闭」写回全局值，不产生项目覆盖；已不存在的机器人 id 作为额外选项保留）、`kind: enum` → 原生 `<select>`（旧宿主不带 `options` 时退回文本框；`worktreeMode` 与 `mrWatch` 走这条）、`bool` → 勾选框（各自的勾选文案，不再共用「显示重启按钮」）、`int` → 数字框。`loop-panel.test.js` 钉死「每个字段都有标签与说明、控件类型」，并检查 `mrWatch` 五个选项的 en/zh 文案。
 - **`keepUnlistedSettings()` 的语义**：保存请求里**没带**的键保留该层已存值（不再只限 `panel: false` 字段），**带了空串**仍表示清除。这样新面板总是带全量键、行为与以前一致；还没热更新的旧面板 bundle 不带新键，保存时也不会把文件里的 `autoReviewer` 等冲掉。加新字段时只需加 `SETTINGS_FIELDS` 一行和 `SETTINGS_TEXT` 一行（加上 en/zh 文案）。
 
-**阶段定义不是设置字段**：按项目的多阶段流程放在 `<workspace>/.baton/stages.json`，不进 `SETTINGS_FIELDS`、没有全局层、面板不编辑；文件非法只让该项目回退到无阶段，不影响 `settings.json`。理由与格式见 [`STAGES.md`](STAGES.md)。`gate: reviewer` 未写 `reviewer` 时读本表的 `autoReviewer`（`knob()`）。
+**阶段定义不是设置字段**：按项目的多阶段流程放在 `<workspace>/.baton/stages.json`，不进 `SETTINGS_FIELDS`、没有全局层；面板在设置页的项目层用独立的阶段流程编辑器读写它（`stages` / `saveStages` RPC，带 revision 校验，文件非法时退回原文修复，见 [`STAGES.md`](STAGES.md)）。文件非法只让该项目回退到无阶段，不影响 `settings.json`。理由与格式见 [`STAGES.md`](STAGES.md)。`gate: reviewer` 未写 `reviewer` 时读本表的 `autoReviewer`（`knob()`）。
 
 启动失败重试的三个旋钮（`startRetryLimit` / `startCooldownMs` / `startCooldownMaxMs`）**不在 `SETTINGS_FIELDS` 里**：它们描述本机怎么处理一次失败启动，不是需求的业务偏好，只认 profile `config`。
 
@@ -51,4 +51,4 @@
 - `wakePreset` 是**原生单选框**（`<select>` 下拉，**不要用 radio / checkbox**——用户明确说「原生的 check box 太难用了」），选项来自宿主 `agentPresets.list()`（`settings()` 返回 `presets: [{id,name,description,broken}]`）；宿主没报告预设或值不在列表里时退回文本框/额外选项，不要当能力探测失败就报错。用户明确否掉了手填文本框。
 - 项目层里被覆盖的字段显示「已覆盖」pill + ↺ 重置按钮：`settingsOverridden(global, project, key, draft)`（`core` 导出）判定「文件里有这个键 且 表单值仍与全局不同」；点 ↺ 把表单值写成全局值，保存时 diff 自然把该键从文件删掉，等于恢复继承。用户把值改回全局值时标记会自动消失，这是预期行为，不是没生效。
 - 纯函数 `settingsFormValues(global, project, layer)` 与 `settingsWorkspaceKey(item)` 也挂在 `core` 上；`tabOf()` 是五个 tab（需求/事件/关系/机器人/设置）的唯一归一化入口（`readSelection`/`persistSelection`/`draftSignature` 都用它）。
-- 旧实现的设置测试曾覆盖归一化、作用域、差异、损坏文件及项目自动认领；新路径和错误处理须随本次集成重新核验。空覆盖写入空 settings 对象，不删除文件；无法读取有效基线或遇到不支持字段时不得覆盖。
+- 空覆盖写入空 settings 对象，不删除文件；无法读取有效基线或遇到不支持字段时不得覆盖。当前路径的自动化覆盖见 [VALIDATION.md](../contributing/VALIDATION.md) 最新条目。

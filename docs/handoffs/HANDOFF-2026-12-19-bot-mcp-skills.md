@@ -1,5 +1,7 @@
 # 交接：工具目录空白修复 + 按机器人 MCP/skills（2026-12-19）
 
+> **状态：历史快照（2026-12-19）。** 本文只保留当时的交接记录，不代表现行行为；现行文档见 [docs/README.md](../README.md)，最新验证见 [VALIDATION.md](../contributing/VALIDATION.md)。
+
 ## 问题与结论
 
 1. **机器人页工具勾选空白**：`index.js` 的 `api.tools()` 读 `ctx.tools.definitions()`，DSH 0.3.0-rc.4 的 `ToolsService` 已没有该方法，只剩 `getAll(scope)`，于是永远返回 `[]`。修复为 `hostToolNames(ctx)`（`getAll` → `schemas` → `definitions` 兼容），并用 `agentPresets.acquireScope(wakePreset)` 读预设作用域的工具：0.3 的 `tool-bash`/`tool-fs` 等挂在 preset scope，只读全局会用 23 个而不是 54 个，缺 `bash`/`edit`。`mcpServers()` 与 `skills()` 同样用 preset scope，并保留旧宿主降级。

@@ -1,5 +1,7 @@
 # 交接：worktree 验收后手动合入 + PR/MR 管理（2026-12-19）
 
+> **状态：历史快照（2026-12-19）。** 本文只保留当时的交接记录，不代表现行行为；现行文档见 [docs/README.md](../README.md)，最新验证见 [VALIDATION.md](../contributing/VALIDATION.md)。
+
 分支 `feat/worktree-merge-actions`。基线 `b520c19`。
 
 ## 做了什么

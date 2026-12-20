@@ -1,5 +1,7 @@
 # 交接：阶段流程可视化与配置（2026-12-19，分支 `feat/stages-editor`）
 
+> **状态：历史快照（2026-12-19）。** 本文只保留当时的交接记录，不代表现行行为；现行文档见 [docs/README.md](../README.md)，最新验证见 [VALIDATION.md](../contributing/VALIDATION.md)。
+
 ## 做了什么
 
 1. **首阶段 bot 开工前生效**：`stages.startStage(issue)` 在 `queue.js` 的 `pumpQueues` 循环开头判断——需求 `ready`、还没进入任何 `stage`、`stages[0].bot` 有写且不等于当前 `assignee` 时，先发 `source: 'workbench'` 的 `issue.assigned` 对齐负责人，再继续普通队列开工；bot 等于当前负责人不动；bot 不存在时不建会话，直接 `issue.blocked`（`automated: true`、`needs: 'human'`、原因含阶段与 bot，`runtime.status.lastStagesError` 同步）。已进入过阶段的需求（包括 handoff 回 `ready`）不做这个对齐。

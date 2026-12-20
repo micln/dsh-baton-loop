@@ -50,12 +50,10 @@ dsh --profile scratch --dump-config | grep workbench
 
 ## 文档
 
-完整索引见 [docs/README.md](docs/README.md)。
-
-- **了解怎么用：** [使用指南](docs/guides/USER-GUIDE.zh.md)（[English](docs/guides/USER-GUIDE.md)）覆盖面板、需求旅程、验收、机器人、阶段、CI/MR、worktree 与设置。
-- **配置：** [配置参考](docs/guides/CONFIGURATION.zh.md)（[English](docs/guides/CONFIGURATION.md)）包含 profile YAML、MCP、入口、通知和规则。
-- **查行为：** [LIFECYCLE](docs/guides/LIFECYCLE.md)、[BOTS](docs/guides/BOTS.md)、[SETTINGS](docs/guides/SETTINGS.md)、[STAGES](docs/guides/STAGES.md)、[WORKTREE](docs/guides/WORKTREE.md)、[CI-LINK](docs/guides/CI-LINK.md)、[MR-LINK](docs/guides/MR-LINK.md)、[REVIEW-NOTIFY](docs/guides/REVIEW-NOTIFY.md)、[PROGRESS](docs/guides/PROGRESS.md)、[FLOWS](docs/guides/FLOWS.md)、[MCP](docs/guides/MCP.md)、[DATA-MODEL](docs/guides/DATA-MODEL.md)、[PANEL-CLIENT](docs/guides/PANEL-CLIENT.md)（面向开发）。
-- **参与维护：** [AGENTS.md](AGENTS.md) 是命令与必须遵守的规则；[架构](docs/contributing/ARCHITECTURE.md)、[硬约束](docs/contributing/HARD-CONSTRAINTS.md)、[验证](docs/contributing/VALIDATION.md)、[发布说明](docs/contributing/RELEASE.md) 面向维护者。
+- **使用：** [使用指南](docs/guides/USER-GUIDE.zh.md)（[English](docs/guides/USER-GUIDE.md)）——面板、需求旅程、验收，以及可选工作流的简要导览。
+- **配置：** [配置参考](docs/guides/CONFIGURATION.zh.md)（[English](docs/guides/CONFIGURATION.md)）——profile YAML 与种子规则；MCP 端点细节见 [MCP.md](docs/guides/MCP.md)。
+- **查行为：** [docs/README.md](docs/README.md) —— 所有指南、参考与设计文档的任务索引。
+- **参与维护：** [AGENTS.md](AGENTS.md) 是命令与必须遵守的规则；[架构](docs/contributing/ARCHITECTURE.md)、[硬约束](docs/contributing/HARD-CONSTRAINTS.md)、[验证](docs/contributing/VALIDATION.md)。
 
 ## 开发
 

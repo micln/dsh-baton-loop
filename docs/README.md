@@ -32,7 +32,7 @@
 - [模块地图（按文件）](contributing/MODULES.md) — 不知道某个文件放哪或负责什么时查。
 - [验证状态与证据](contributing/VALIDATION.md) — 判断某项能力是否真的验证过、边界在哪时读；最新结论在最上面。
 - [发布与已知偏离](contributing/RELEASE.md) — 发版前核对。
-- [工作区通用插件开发手册](WORKSPACE-DEV.md) — 改其它插件、海报/测试/发布通用流程时读（工作区根 `AGENTS.md` 也引用它）。
+- [工作区通用插件开发手册](WORKSPACE-DEV.md) — 改其它插件，或需要通用插件的骨架、调试、测试与发布流程时读（工作区根 `AGENTS.md` 也引用它）。
 - 设计稿与计划：[P0 规格](design/P0-SPEC.md)、[项目存储设计](design/specs/2026-11-21-baton-project-storage-design.md)、[MCP 端点设计](design/specs/2026-12-19-mcp-endpoint-design.md)、[MCP 实现计划](design/plans/2026-12-19-mcp-endpoint.md) — 只作设计背景，现行行为以 guides 与代码为准。
 
 ## 历史记录

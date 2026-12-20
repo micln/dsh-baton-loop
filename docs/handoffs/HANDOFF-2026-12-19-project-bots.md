@@ -1,5 +1,7 @@
 # HANDOFF 2026-12-19 — 项目级机器人、禁用与研发小队预设
 
+> **状态：历史快照（2026-12-19）。** 本文只保留当时的交接记录，不代表现行行为；现行文档见 [docs/README.md](../README.md)，最新验证见 [VALIDATION.md](../contributing/VALIDATION.md)。
+
 按用户要求，把机器人从「只有全局、没有新建入口、不能停用」推进到完整的一版：
 
 1. **ID 只读就不占整行**：`RoleBody` 的 id 输入框删掉，改为 hero 里显示名下方的一行只读小字 `.wb-role-idline`（`<code>`，`title=roleIdHint`，可选中复制）。

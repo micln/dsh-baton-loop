@@ -1,5 +1,7 @@
 # 2026-12-19 新建需求可选 worktree（逐需求覆盖）
 
+> **状态：历史快照（2026-12-19）。** 本文只保留当时的交接记录，不代表现行行为；现行文档见 [docs/README.md](../README.md)，最新验证见 [VALIDATION.md](../contributing/VALIDATION.md)。
+
 ## 需求
 
 新建需求时要能勾选是否创建 worktree；不勾选就直接在所属工作区的当前分支工作。原有 `worktreeMode`（全局 / 项目：`off` / `per-issue`）继续作为默认值。

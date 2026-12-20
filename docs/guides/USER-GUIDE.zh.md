@@ -123,67 +123,33 @@ node scripts/migrate-lean.mjs --project <项目绝对路径> --source <域目录
 
 ## 多阶段需求（可选，按项目）
 
-没有 `.baton/stages.json` 时行为完全不变。有了它，项目里每条需求按阶段推进，例如需求评审 → 技术设计 → 技术开发 → 功能测试：
+没有 `.baton/stages.json` 时行为完全不变。有了它，每条需求按项目定义的阶段推进（例如需求评审 → 技术设计 → 开发 → QA）；每个阶段可以设置执行机器人、gate（`none` / `reviewer` / `human`）、审查机器人、轮次上限、超时和可选验收标准。首阶段指定的机器人不存在，或轮次/超时用尽时，需求自动阻断交给人处理；文件非法时该项目按无阶段运行。
 
-```json
-{ "version": 1, "stages": [
-  { "id": "review", "label": "需求评审", "gate": "reviewer", "reviewer": "verifier", "maxRounds": 3 },
-  { "id": "design", "label": "技术设计", "gate": "human", "maxRounds": 2, "timeoutMs": 86400000 },
-  { "id": "dev", "label": "技术开发", "bot": "coder", "maxRounds": 5, "criteria": [{ "text": "单测全绿", "command": "npm test" }] }
-] }
-```
-
-需求开工即进入第一个阶段（此后 dev/test 的 `phase` 不再使用）。第一阶段写的 `bot` 在开工前也生效：需求当前负责人和它不一致时，先自动指派给该 bot；第一阶段指定的 bot 不存在时需求自动阻断，等人处理。agent 用 `baton_stage_advance({ issueId, output, evidence? })` 结束一个阶段：此时校验本阶段的验收标准，产出交给之后所有阶段。gate `none` 直接进入下一阶段；`reviewer` 复用自动派审为审查机器人新开会话，通过进入下一阶段、打回留在本阶段并计一轮；`human` 停在待验收，等人在面板通过或打回。下一阶段指定了别的 `bot` 时需求回到队列，由队列为该机器人开新会话，唤醒文案带阶段名、本阶段标准与最近一个上游阶段的完整产出（更早阶段只给摘要与 `baton_issue_get` 查看指引），原会话退役。最后一个阶段用 `baton_issue_submit` 收尾（需求级标准 + 最后阶段标准），之后走原有验收。超过 `maxRounds`（gate 打回、自动续跑都计轮）或停留超过 `timeoutMs` 时自动阻塞交给人（照常通知；静默时段不计数、不升级）。文件非法会报告原因，该项目按无阶段运行。
-
-面板也能编辑同一份文件：**设置 → 项目层 → 阶段流程**用结构化阶段卡片编辑（id / 名称 / 执行机器人 / 放行方式 / 审查机器人 / 轮次上限 / 超时 + 标准行），支持增删和上下移动，校验错误就地显示；文件当前非法时退回原文文本框修复。需求详情会显示当前阶段的执行 bot、本阶段标准和下一站；「关系」页渲染项目的阶段管线和设计好的阶段流转。旧宿主没有这些 RPC 时提示重启 DSH，不会画成空流程。细节见 [`docs/guides/STAGES.md`](STAGES.md)。
+面板也能编辑同一份文件：**设置 → 项目层 → 阶段流程**用结构化卡片编辑（文件非法时退回原文修改）；需求详情显示当前阶段，「关系」页画出阶段管线。阶段如何推进、三种 gate 的含义、完整 JSON 形状与升级规则见 [STAGES.md](STAGES.md)。
 
 ## CI / PR 关联与 CI 门禁（门禁可选）
 
-HTTP 入口收到的 GitHub 事件（`pull_request`、`check_suite`、`check_run`、`workflow_run`、`status`）和 generic CI 载荷（`{ "kind": "ci", "conclusion": "failure", "branch": "…", "sha": "…", "url": "…", "name": "…" }` 或 `{ "kind": "pr", "url": "…", "state": "merged" }`）会按顺序关联到需求：显式 `issueId` → 分支名 `baton/<issueId>` → 已关联到某条需求的分支 / 提交 / PR → PR 标题、正文或分支名里写的需求 id；都对不上只记一条诊断。需求上记录 `links.prs` 和按提交汇总的 `ci`（任一失败即失败、全部成功才成功），状态不变。需求进行中或待验收时，某个提交第一次失败会唤醒跟进会话一次，文案带失败的 check 名和链接；成功不唤醒。agent 开完 PR 可用 `baton_issue_link` 登记。设置 `requireCiPass: true`（项目或全局，默认关，设置页是一个勾选框）后，提交和验收都要求最新 CI 为成功，面板人工跳过校验仍可放行。`issue.ci`（失败）与 `issue.pr_merged` 可订阅通知。webhook 要勾哪些事件、载荷形状与门禁文案见 [`docs/guides/CI-LINK.md`](CI-LINK.md)。
+HTTP 入口收到的 GitHub CI/PR 事件与 generic `ci` / `pr` 载荷会关联到需求（显式需求 id、`baton/<issueId>` 分支、已关联的分支/提交/PR，或 PR 标题、正文、分支名里的需求 id）。它们只更新需求的关联 PR 和 CI 汇总，不改状态；某个提交首次失败会唤醒跟进会话一次，成功不唤醒。`baton_issue_link` 可手动登记 PR；`requireCiPass`（默认关）要求 CI 通过才能提交和验收。匹配顺序、载荷形状与门禁行为见 [CI-LINK.md](CI-LINK.md)。
 
 ## MR 联动（评论与新提交审查）
 
-GitHub webhook 的 `issue_comment`（仅 PR 评论）、`pull_request_review_comment`、`pull_request_review` 与 `pull_request`（`opened` / `reopened` / `synchronize`）会关联回需求：MR 评论写成 `issue.commented` 并唤醒跟进会话（已验收需求重开），新 PR 提交则为 `mrReviewer` 机器人新开一个只读代码审查会话（默认关；在 profile、项目设置或设置页填机器人 id，独立于 `autoReviewer`）。generic 发送方可 POST `{ "kind": "mr_comment", … }` 或 `{ "kind": "pr", "action": "synchronize", … }` 载荷；`ingress.github.ignoreAuthors`（仅认 profile config）用于跳过指定评论作者。细节、载荷示例与限制见 [`docs/guides/MR-LINK.md`](MR-LINK.md)。
-
-不想配 webhook 时：在面板「设置」里选「自动发现关联 MR」（`mrWatch`），用本机已安装并已登录的 `gh` / `glab` / `gt` 读取 worktree 需求的 MR 信息与评论；对应 CLI 必须已登录（`gh auth login` / `glab auth login` / `gt auth login`）。它复用同一条 `external.received` → MR 联动链路，不依赖公网入口。`auto` 按 workspace 的 git remote 选 CLI，显式 `gh` / `glab` / `gt` 则直接使用对应 CLI。`mrWatch` 也可写在 profile 或项目设置（`mrWatch: auto`），但面板保存的值优先于 profile；`mrReviewer`（审查机器人开关）与 `mrWatch` 独立。默认每 60s 轮询（`mrWatchIntervalMs`，仅认 profile config，下限 5000ms）。首次成功读取某个 PR 的评论时只记录基线，之后才 emit 新出现的评论（给 accepted 需求启用自动发现不会重放历史评论或唤醒它）。细节见 [`docs/guides/MR-LINK.md`](MR-LINK.md) §13。
+GitHub 的评论/审查 webhook 与 generic `mr_comment` / `pr` 载荷可以把 MR 评论追加到需求（已验收的需求会重开）并唤醒跟进会话。新提交会为可选的 `mrReviewer` 机器人开一个全新只读审查会话。不想配 webhook 时，`mrWatch`（设置 → 自动发现关联 MR）可以用本机已安装并登录的 `gh` / `glab` / `gt` 为 worktree 需求轮询 MR。作者过滤、载荷示例、去重与轮询限制见 [MR-LINK.md](MR-LINK.md)。
 
 ## 每条需求独立 worktree（可选）
 
-默认关闭；关闭时行为完全不变，也不会调用 git。给项目把 `worktreeMode` 设成 `per-issue`（设置页，或在 `.baton/settings.json` 写 `"worktreeMode": "per-issue"`）后，新需求默认在开工时先建一个 git worktree：位置 `<workspace>/.baton/worktrees/<issueId>`，分支 `baton/<issueId>`，基于当前 HEAD（或 profile 的 `config.worktreeBase`）。新建需求抽屉的「创建 worktree」复选框（以及 `baton_issue_create` 的可选布尔参数 `worktree`）可按需求覆盖这个默认：不勾 / `false` 直接在工作区当前分支工作，勾选 / `true` 即使项目设置关闭也建 worktree。`.baton/worktrees/` 会写进仓库的 `.git/info/exclude`，`git status` 保持干净，不改任何受版本管理的文件。会话仍在工作区目录里打开（侧栏归组不受影响），唤醒文案写明 worktree 路径和分支，要求 agent 只在那里改、在那个分支上提交，禁止直接改主干。需求验收通过或结束、会话退役后，worktree 干净才用 `git worktree remove`（不加 `--force`）删除，分支保留；不干净就留着。工作区不是 git 仓库时照常开工、不建 worktree；git 命令失败按启动失败处理（退避重试，用尽后 blocked）。设置页里这一项是下拉（关闭 / 每需求），继续作为新需求的默认值。
-
-验收通过**不会自动合并**。带 worktree 的需求在详情页多一个「代码合入」区域，两个按钮都要验收通过后才可用：**合并到 `<目标分支>`** 在本地把需求分支合入主工作区（默认 squash，仓库不允许时用 merge commit；有冲突、主工作区或 worktree 有未提交改动、主工作区不在目标分支、找不到分支时按钮变红禁用并写明原因）；**创建 / 合并 PR**（GitLab / Gitea 显示 **MR**）在没有 PR/MR 时 push 分支并创建，已有且平台确认可合并时合并；冲突、CI/评审未满足、草稿或落后主分支会红色禁用并显示平台原因和「查看」链接。合并保留 `baton/<issueId>` 分支，只更新现有 PR 关联，不唤醒会话、不改需求状态。细节见 [`docs/guides/WORKTREE.md`](WORKTREE.md)。
+worktree 模式默认关闭。把 `worktreeMode` 设为 `per-issue`（设置页或 `.baton/settings.json`），每条新需求会在 `<workspace>/.baton/worktrees/<issueId>` 创建 git worktree，分支 `baton/<issueId>`；新建需求抽屉的复选框可按需求覆盖这个默认。需求验收通过或结束且会话退役后，干净的 worktree 被删除，分支保留。验收通过**不会自动合并**：之后详情页提供手动本地合并和创建/合并 PR/MR。创建与清理语义、失败边界、合并前置条件见 [WORKTREE.md](WORKTREE.md)。
 
 ## 机器人
 
-机器人（bot）是具名定义，不是 DSH 会话：它包含提示词、并发容量、可选模型、工具策略，以及可用的 **MCP 服务器**和 **skills** 白名单，可在面板「机器人」页编辑；「新建机器人」按钮就在机器人列表下面，列表给每个机器人标出「全局」或「项目 · <项目名>」，**id** 自动生成（`bot-` 加 8 位随机 base36 字符）并以只读的紧凑一行显示（需求和派单用它指代机器人）。新建时可选择**系统全局**（存在本机 `baton` 存储域，所有项目可用）或**项目级**（存在 `<项目>/.baton/bots.json`，随项目走）；归属创建后不可改。每个机器人还有一个「禁用此机器人」勾选：禁用后不进名册和 `baton_bot_list`、不能被指派新工作、不再开始新会话（已在进行的会话继续），取消勾选即可恢复。首次安装会把一支六人研发小队预置为全局机器人：大总管 `steward`、产品经理 `pm`、架构师 `architect`、开发工程师 `developer`、测试工程师 `tester`、审查员 `verifier`（种子 id 避开宿主常见预设名如 `dev`、`reviewer`，因为机器人优先于同名预设）。没有单独的能力说明字段：**提示词第一行**就是其他机器人名册里看到的一句话简介——把「擅长什么」写在第一行，后续行再写详细指令。历史内部字段和存储键可能仍叫 `role`，它们不是另一套机器人命名空间。
+机器人（bot）是具名定义——提示词、并发上限、可选模型、非 MCP 工具策略，以及 MCP 服务器/Skills 白名单——不是 DSH 会话。首次安装会预置六个全局机器人：大总管 `steward`、产品经理 `pm`、架构师 `architect`、开发工程师 `developer`、测试工程师 `tester`、审查员 `verifier`。在**机器人**页新建或编辑；机器人可以是全局或项目级，可以禁用，生成后的 id 就是需求引用它的标识。它的**提示词第一行**是其他机器人在名册里看到的一句话能力摘要。
 
-机器人的可选**模型**会应用到为该机器人打开的每个会话：需求的工作会话、fresh task 派发和自动审查会话。宿主模型目录会解析裸模型 id 或 `provider/model`；配置的模型不在目录里时，会话启动会失败，而不是悄悄回退到宿主默认模型（自动审查路径会记录一次跳过）。模型留空则沿用宿主默认模型或 `agentDefaults`。
-
-机器人的**提示词**在支持该能力的宿主上是 agent 作用域的 system prompt section（`workbench:bot-role`）：绑定、保存或解绑机器人时随工具策略一起重新应用，改提示词对已绑定会话的下一回合就生效；旧宿主没有这个服务时回退为「绑定后第一次唤醒」的 user 消息前缀，只注入一次。
-
-每个机器人的这个 system prompt section 里还带一份精简的**其他机器人的名册**：`id（名称）：摘要`，摘要是该机器人提示词的第一行（超过 80 字截断）。它列出谁存在、各自擅长什么，并提示用 `baton_bot_list` 看完整资料、用 `baton_issue_assign` / `baton_task_dispatch` 派活。`baton_bot_list` 返回每个机器人的派生 `summary`、`prompt`、工具策略、`mcp`/`skills` 白名单、并发上限 `load` 以及当前进行中的需求数 `running`，调度者可以按能力和余量挑人。别的机器人改动后，你的名册在下一次唤醒（重新应用策略）时刷新；名册不含机器人自己，也不含被禁用的机器人（`baton_bot_list` 同样不返回它们）。旧宿主没有 agent 作用域 system prompt 时，首唤回退仍只带该机器人自己的提示词——名册只能通过 `baton_bot_list` 查看。
-
-机器人可设头像（一个 emoji 或一个字），留空时使用名字首字；编辑器提供头像面板，悬停或聚焦头像可查看详细信息。编辑器的基本信息卡是头像 + 显示名（生成的 id 作为只读小字放在下面），新建时有「归属」下拉（系统全局 / 某个项目），还有「禁用此机器人」开关。编辑器里的工具、MCP 服务器、Skills 都是勾选网格，默认全选：取消勾选即从该机器人的会话里移除。宿主在 DSH 0.3 下把预设自己的本地工具与技能挂载在预设作用域里，所以目录读取的是「全局 + 唤醒预设」的合并视图（不会再出现工具格空白）。 工具策略卡带搜索框，可按名称过滤工具；限制失败时 Baton 不会唤醒该会话，但宿主创建 hook 失败不能证明外部独立调用该会话也被阻止。
-
-- **工具策略**：只配置**非 MCP** 工具，只能收窄已有工具（`allow` / `deny`），加工具要靠预设。卡片顺序是「MCP 服务器 → Skills → 工具策略」；机器人页很长，底部保存/删除操作条会始终贴在面板底部（不用滚到底）。编辑器采用分区卡片式设置界面：基本信息用头像 + 显示名/id 的 profile 布局，每个字段的说明文字跟在对应控件下面；MCP 服务器 / Skills / 工具策略的卡片标题右侧有数量徽标与批量操作。工具网格按类别分组（工作台 / 文件与命令 / 智能体与消息 / 目标与计划 / 后台任务 / MCP 资源 / 技能与插件 / 其他），每个分组标题右侧还有整组的「全选 / 全不选」按钮。内置工具按名称归到固定类别；你自己新增的工具按名字前缀自动成组（第一个 `_` 前相同的一段至少有 2 个工具时，如 `jira_create` + `jira_search` → `jira` 组），认不出的单个工具放「其他」仍可单独勾选。
-- **MCP 服务器**：MCP 服务器提供的工具（名字以 `mcp__` 开头）**不出现在工具网格里**，只由这里的服务器勾选控制——这是唯一的开关，不存在和工具策略的冲突：勾选的服务器其工具可用，未勾选的服务器其工具不可用。项目级按会话自动挂载的 MCP（如 `dsh-mcp-autoload`）由它自己的会话作用域管理，不受这里控制。
-- **Skills**：未勾选的技能会在该机器人的会话作用域里被同名的不可调用条目遮蔽，因此不会出现在技能目录里，`skill` 工具加载和 `/skill` 调用也会被拒绝；其他机器人的会话不受影响。绑定、改机器人或在每次唤醒前都会重新应用，技能目录变化后下一次唤醒会补上新的隐藏项。
-- **旧机器人兼容**：没有这两个字段的历史机器人视为不限制（全部可用）。`mcp` / `skills` 存为白名单数组；`null`/缺省表示全部，空数组表示一个都不允许。旧版界面可能把 MCP 工具名写进了 `allow` / `deny`：这些 MCP 名字现在会被忽略（以 MCP 服务器选择为准），再次改动工具勾选时会被清掉。`baton_bot_save` 与 `botSave`/`roleSave` RPC 接受同样的选择（RPC 里是 JSON 数组字符串，空串表示全部）。
-- 限制失败时 Baton 不会唤醒该会话（工具、MCP 或 skills 任一应用失败都按失败处理），但宿主创建 hook 失败不能证明外部独立调用该会话也被阻止。旧宿主不认识新的 MCP/skills 参数时，面板不会静默丢弃你改过的选择，而是提示重启 DSH 后再保存。
-
-机器人工具为 `baton_bot_list`、`baton_bot_save` 和 `baton_bot_bind`；绑定时传 `sessionId` 和可选的 `botId`。`baton_bot_list` 只返回启用的机器人，带派生的 `summary`（提示词第一行）、`scope`/`workspaceTitle`、能力和当前占用——派活前用它看能力和当前占用。`baton_bot_save` 接受可选的 `disabled`；`botSave`/`roleSave` RPC 另有 `disabled`、`scope`、`workspace` 三个参数（旧宿主会拒绝新参数：只要用户没真的选项目归属或禁用状态就自动退回旧调用，否则提示重启 DSH）。
-
+把需求指派给机器人即可排队，也可以交给自动认领。机器人设置的模型会应用到为它打开的每个会话；修改提示词会在已绑定会话的下一回合生效（没有 agent 作用域 system prompt 的旧宿主回退为首次唤醒前缀）。机器人页用勾选控制它可用的 MCP 服务器、Skills 和非 MCP 工具；未勾选项在该机器人的会话里被隐藏或移除。`baton_bot_list` 返回每个启用机器人的派生摘要、权限与当前占用；`baton_bot_save`、`baton_bot_bind` 供 agent 编辑和绑定机器人。种子、归属与绑定规则、策略降级和旧宿主行为见 [BOTS.md](BOTS.md)。
 
 ## 设置
 
-面板的「设置」页把配置里的旋钮做成两层，层的切换是一行平铺的 tab：第一个是**全局**，后面每个工作区一个 tab——切项目点一下就到，不用先开下拉框。
+面板的**设置**页按层编辑，一层一个 tab：**全局**（第一个；对本实例所有需求生效，重启后仍在）和每个工作区一个 tab（存在 `<workspace>/.baton/settings.json`，只保存对全局的覆盖）。被覆盖的字段有重置控件，清空全部覆盖即恢复继承。全局层只属于本机；项目文件可以共享，因此过期的表单会因 revision 不符被拒绝，需重新读取后再保存。
 
-- **全局**——对所有需求生效，存在本实例的存储里，重启后仍在，不用改 profile。
-- **项目**——只对某个工作区的需求生效，保存在 `<workspace>/.baton/settings.json`。文件只存覆盖项，其余继承全局；被覆盖字段有重置控件，清空所有覆盖项即恢复继承。项目文件可以随仓库共享。
-
-每个输入框下面都有一句说明这个旋钮是干什么的——只有标题的话看不懂。可改的字段：自动认领的目标（第一个可用机器人 / 关闭 / 指定机器人）、新机器人的默认并发（机器人自己的并发数优先）、唤醒会话的预设（从宿主预设清单生成的下拉单选）、自动续跑次数与冷却、单条需求的自动唤醒预算（本地人工评论、验收和指派既不占额度也不受预算拦截，重新指派或解除阻塞会清零）、每需求 worktree（关闭 / 每需求下拉）、自动派审（带「关闭」的机器人下拉）、MR 自动 CR（带「关闭」的机器人下拉）、自动发现关联 MR（关闭 / 自动 / GitHub / GitLab / Gitea 下拉）、人工终审、审查员换模型与要求 CI 通过（三个勾选框）、级联深度上限、并发唤醒上限（最多同时有多少个 wake settle 窗口在途；wake 启动与 followup 仍按事件顺序）、心跳间隔（0 = 关闭）。其中级联深度、并发唤醒上限和心跳只属于实例，不进项目层。
-
-全局层属于本机实例；项目设置是共享文件。revision 用于检测过期的项目设置表单，冲突后须重新读取。遇到错误或冲突时应先检查并解决；并发外部编辑或多个客户端操作并不是分布式事务。
+设置项包括自动认领目标、新机器人默认并发、唤醒会话预设、自动续跑、自动唤醒预算、worktree 模式、自动派审与 MR 审查机器人、MR 自动发现、人工终审、审查员换模型、CI 门禁，以及只属于实例的级联深度、并发唤醒上限和心跳间隔。仅 profile 可配的旋钮（重试上限、`mrWatchIntervalMs` 等）不在面板里。字段表与保存语义见 [SETTINGS.md](SETTINGS.md)；profile YAML 见 [CONFIGURATION.zh.md](CONFIGURATION.zh.md)。
 
 ## 定时唤醒
 

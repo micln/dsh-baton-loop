@@ -2,27 +2,11 @@
 
 English | [中文](CONFIGURATION.zh.md)
 
-Profile-level configuration, the MCP endpoint and seeded rules. Knobs editable from the panel and their global/project layers are described in [SETTINGS.md](SETTINGS.md); the MCP protocol surface is in [MCP.md](MCP.md).
+Profile-level configuration and seeded rules. Knobs editable from the panel and their global/project layers are described in [SETTINGS.md](SETTINGS.md); for the MCP endpoint’s setup, protocol and tool list see [MCP.md](MCP.md).
 
-## MCP endpoint (Claude Code and other clients)
+## MCP endpoint
 
-A profile with a web server can expose a stateless **streamable HTTP MCP** endpoint at `POST /mcp`:
-
-```yaml
-workbench:
-  mcp:
-    token: 'env:BATON_MCP_TOKEN'   # omitted or unresolved = disabled
-    cwd: /abs/path/to/project      # optional default project directory for requests without ?cwd=
-```
-
-In Claude Code:
-
-```sh
-claude mcp add --transport http baton 'http://127.0.0.1:<port>/mcp?cwd=%2Fabs%2Fpath' \
-  --header "Authorization: Bearer $BATON_MCP_TOKEN"
-```
-
-MCP tool names are unprefixed (`issue_create`, `issue_comment`, …) and come from the same definitions as the DSH `baton_*` tools. The caller is the external actor `mcp`: not human, not a DSH session, and never the default `mainSessionId`. To hand work to a DSH agent, use `assignee` or an explicit `mainSessionId`. See [`docs/guides/MCP.md`](MCP.md) for the protocol surface, auth and limits.
+A web-enabled profile can expose a stateless Streamable HTTP MCP endpoint at `POST /mcp`. Configure `workbench.mcp.token` (for example `env:BATON_MCP_TOKEN`; omitted or unresolved means disabled) and the optional `workbench.mcp.cwd` in the profile YAML below, then connect an MCP client with Bearer authentication. The Claude Code command, protocol scope, tool names and caller identity are in [MCP.md](MCP.md).
 
 ## Profile configuration
 

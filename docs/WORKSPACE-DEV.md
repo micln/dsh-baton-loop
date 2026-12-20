@@ -24,6 +24,8 @@
 └── .github/workflows/publish.yml
 ```
 
+小/中型插件可以保持这个根目录平铺。代码量变大后按职责分层到 `src/`（如 `src/host`、`src/domain`、`src/storage`、`src/runtime`、`src/web`），同时把 `exports`、`files`、测试与脚本里的相对路径指向实际位置；`dsh-baton-loop` 是分层后的例子，模块地图见其 [`docs/contributing/MODULES.md`](contributing/MODULES.md)。
+
 ### 2.2 package.json
 
 ```jsonc

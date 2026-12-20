@@ -50,12 +50,10 @@ dsh --profile scratch --dump-config | grep workbench
 
 ## Documentation
 
-The full index is [docs/README.md](docs/README.md).
-
-- **Understand how to use it:** [User guide](docs/guides/USER-GUIDE.md) ([中文](docs/guides/USER-GUIDE.zh.md)) covers the panel, requirement journey, acceptance, bots, stages, CI/MR links, worktrees, and settings.
-- **Configure it:** [Configuration](docs/guides/CONFIGURATION.md) ([中文](docs/guides/CONFIGURATION.zh.md)) for profile YAML, MCP, ingress, notifications, and rules.
-- **Look up behavior:** [LIFECYCLE](docs/guides/LIFECYCLE.md), [BOTS](docs/guides/BOTS.md), [SETTINGS](docs/guides/SETTINGS.md), [STAGES](docs/guides/STAGES.md), [WORKTREE](docs/guides/WORKTREE.md), [CI-LINK](docs/guides/CI-LINK.md), [MR-LINK](docs/guides/MR-LINK.md), [REVIEW-NOTIFY](docs/guides/REVIEW-NOTIFY.md), [PROGRESS](docs/guides/PROGRESS.md), [FLOWS](docs/guides/FLOWS.md), [MCP](docs/guides/MCP.md), [DATA-MODEL](docs/guides/DATA-MODEL.md), [PANEL-CLIENT](docs/guides/PANEL-CLIENT.md) (development-oriented).
-- **Contribute:** [AGENTS.md](AGENTS.md) for commands and non-obvious rules; [architecture](docs/contributing/ARCHITECTURE.md), [hard constraints](docs/contributing/HARD-CONSTRAINTS.md), [validation](docs/contributing/VALIDATION.md), and [release notes](docs/contributing/RELEASE.md) for maintainers.
+- **Use it:** [User guide](docs/guides/USER-GUIDE.md) ([中文](docs/guides/USER-GUIDE.zh.md)) — the panel, a requirement's journey, acceptance, and a short tour of optional workflows.
+- **Configure it:** [Configuration](docs/guides/CONFIGURATION.md) ([中文](docs/guides/CONFIGURATION.zh.md)) — profile YAML and seeded rules; MCP endpoint details are in [MCP.md](docs/guides/MCP.md).
+- **Look something up:** [docs/README.md](docs/README.md) — the task index for every guide, reference, and design note.
+- **Maintain it:** [AGENTS.md](AGENTS.md) for commands and non-obvious rules; [architecture](docs/contributing/ARCHITECTURE.md), [hard constraints](docs/contributing/HARD-CONSTRAINTS.md), [validation](docs/contributing/VALIDATION.md).
 
 ## Development
 
