@@ -13,10 +13,11 @@ export function isClientChunk(name) {
 const isMain = process.argv[1] === fileURLToPath(import.meta.url)
 if (isMain) {
   const root = resolve(process.argv[2] ?? join(dirname(fileURLToPath(import.meta.url)), '..'))
-  const main = join(root, 'client.js')
+  const webDir = join(root, 'src', 'web')
+  const main = join(webDir, 'client.js')
   let timer
   let touches = 0
-  const watcher = watch(root, (_event, name) => {
+  const watcher = watch(webDir, (_event, name) => {
     if (!isClientChunk(name)) return
     clearTimeout(timer)
     timer = setTimeout(() => {
@@ -30,7 +31,7 @@ if (isMain) {
       }
     }, 80)
   })
-  process.stdout.write(`[watch:client] watching ${root}/client.*.js chunks\n`)
+  process.stdout.write(`[watch:client] watching ${webDir}/client.*.js chunks\n`)
   const stop = () => { clearTimeout(timer); watcher.close(); process.exit(0) }
   process.on('SIGINT', stop)
   process.on('SIGTERM', stop)
