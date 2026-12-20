@@ -45,7 +45,7 @@ async function boot(t) {
     })
     await app.api.pumpNow()
   }
-  return { app, run, attachLead }
+  return { app, run, attachLead, tools }
 }
 
 test('repeated tool unblock commands apply again with the same arguments', async t => {
@@ -123,4 +123,38 @@ test('raw tool emissions retain both fallback and explicit idempotency semantics
   assert.equal(third.duplicate, false)
   assert.equal(fourth.duplicate, true)
   assert.equal(fourth.eventId, third.eventId)
+})
+
+test('raw tool emissions cannot inject built-in lifecycle events', async t => {
+  const { app, run } = await boot(t)
+  const { issueId } = await run('baton_issue_create', { title: 'guarded' })
+  for (const type of ['issue.state_changed', 'issue.reviewed', 'task.dispatched', 'issue.submitted']) {
+    await assert.rejects(
+      run('baton_bus_emit', { type, partition: `issue:${issueId}`, payload: { issueId, state: 'accepted', verdict: 'accept' } }),
+      /raw entry cannot emit built-in lifecycle event/,
+    )
+  }
+  assert.equal(app.api.getIssue(issueId).state, 'pool')
+})
+
+test('issue list and comment schemas expose the current states plus legacy aliases', async t => {
+  const { app, run, tools } = await boot(t)
+  const expected = ['pool', 'ready', 'in_progress', 'blocked', 'awaiting_acceptance', 'accepted', 'closed', 'open', 'done']
+  for (const name of ['baton_issue_list', 'baton_issue_comment']) {
+    const states = tools.get(name).parameters.properties.state.enum
+    for (const state of expected) assert.ok(states.includes(state), `${name} accepts ${state}`)
+  }
+  const { issueId } = await run('baton_issue_create', { title: 'state filter' })
+  assert.equal(app.api.getIssue(issueId).state, 'pool')
+  const listed = await run('baton_issue_list', { state: 'pool' })
+  assert.deepEqual(listed.items.map(item => item.id), [issueId])
+})
+
+test('tool unblock resets the spent wake budget like the panel path', async t => {
+  const { app, run } = await boot(t)
+  const { issueId } = await run('baton_issue_create', { title: 'budget reset' })
+  await run('baton_issue_block', { issueId, reason: 'waiting' })
+  app.runtime.store.put('meta', `budget:${issueId}`, { value: 99 })
+  await run('baton_issue_unblock', { issueId, note: 'fixed' })
+  assert.equal(app.runtime.store.get('meta', `budget:${issueId}`)?.value, 0)
 })

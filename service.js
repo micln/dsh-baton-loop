@@ -66,6 +66,18 @@ export async function loadWorkbenchService(api) {
       return api.restartHost(port)
     }
 
+    /** Dead letters with their event metadata, for the panel's recovery list. */
+    deadLetters() {
+      const items = api.deadLetters()
+      return { items, total: items.length }
+    }
+
+    /** Requeue one dead-lettered event and let the pump run again. */
+    retryDeadLetter(key) {
+      if (typeof key !== 'string' || key === '') throw new Error('dead letter key is required')
+      return api.retryDeadLetter(key)
+    }
+
     /** Issues for the board, newest first, optionally one project only. */
     listIssues(limit, workspace) {
       const project = typeof workspace === 'string' && workspace !== '' ? workspace : undefined
@@ -167,7 +179,9 @@ export async function loadWorkbenchService(api) {
         if (!Array.isArray(parsed) || parsed.some(item => typeof item !== 'string')) throw new Error('mcp/skills selection must be a JSON array of names')
         return parsed
       }
-      const budget = Number.isFinite(load) && load >= 1 ? Math.floor(load) : 3
+      // 0/blank means "follow the Settings default": let saveRole resolve it
+      // through fleetLoad() instead of freezing a magic 3 here.
+      const budget = Number.isFinite(load) && load >= 1 ? Math.floor(load) : undefined
       // The last three arguments are the 2026-12-19 additions (disabled, scope,
       // workspace); a hot-swapped client still speaking the 10-argument call
       // leaves them undefined and gets a global, enabled bot.

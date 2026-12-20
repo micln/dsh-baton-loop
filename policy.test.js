@@ -124,6 +124,19 @@ test('rules match on the fields they declare and ignore the rest', () => {
   assert.equal(decision.ruleId, 'r1')
 })
 
+test('the documented rule spelling matches a partition pattern and uses wake', () => {
+  const rule = {
+    id: 'docs',
+    when: { source: 'github', type: 'external.received', partition: 'issue:*' },
+    wake: { mode: 'reuse', sessionId: 's-r' },
+  }
+  assert.equal(ruleMatches(rule, event({ partition: 'issue:abc' })), true)
+  assert.equal(ruleMatches(rule, event({ partition: 'repo:a' })), false)
+  const decision = decide(event({ partition: 'issue:abc' }), { rules: [rule] })
+  assert.equal(decision.level, 'L3')
+  assert.equal(decision.sessionId, 's-r')
+})
+
 test('disabled rules are skipped', () => {
   const decision = decide(event(), {
     rules: [{ id: 'off', disabled: true, when: {}, then: { mode: 'reuse', sessionId: 's' } }],

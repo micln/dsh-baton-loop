@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { openStore } from './store.js'
+import { Bus, eventIdOf } from './bus.js'
 
 function deferred() {
   let resolve
@@ -393,4 +394,48 @@ test('a confirmed delete drops its tombstone and a failed one keeps it until ret
   assert.equal(store.shadow.get('meta').size, 0)
   assert.equal(store.latestWrites.size, 0)
   assert.equal(durable('meta', 'key'), undefined)
+})
+
+test('a crash after a failed seq write cannot reuse the event id on restart', async () => {
+  const { domain, control, durable } = backend()
+  const first = await openStore(domain)
+  const bus = new Bus(first, { maxDepth: 3, now: () => 1 })
+  const input = { source: 'test', type: 'ping', partition: 'p', dedupeKey: 'first' }
+  control.puts.push({ error: new Error('seq write failed') })
+  assert.equal(bus.append(input).event.seq, 1)
+  assert.equal(await first.flush(), false)
+  assert.notEqual(durable('log', eventIdOf(1)), undefined)
+  assert.equal(durable('meta', 'seq'), undefined)
+
+  const reopened = await openStore(domain)
+  const recovered = new Bus(reopened, { maxDepth: 3, now: () => 2 })
+  recovered.repair()
+  assert.equal(await reopened.flush(), true)
+  assert.equal(recovered.append({ ...input, dedupeKey: 'second' }).event.seq, 2)
+  assert.equal(await reopened.flush(), true)
+  assert.equal(durable('log', eventIdOf(1)).event.seq, 1, 'the first event is still in the log')
+  assert.equal(durable('log', eventIdOf(2)).event.seq, 2)
+})
+
+test('a crash after a failed log write does not swallow a retry as a duplicate', async () => {
+  const { domain, control, durable } = backend()
+  const first = await openStore(domain)
+  const bus = new Bus(first, { maxDepth: 3, now: () => 1 })
+  const input = { source: 'test', type: 'ping', partition: 'p', dedupeKey: 'retry-me' }
+  control.puts.push(undefined, { error: new Error('log write failed') })
+  assert.equal(bus.append(input).event.seq, 1)
+  assert.equal(await first.flush(), false)
+  assert.equal(durable('log', eventIdOf(1)), undefined)
+  assert.notEqual(durable('dedupe', 'retry-me'), undefined)
+
+  const reopened = await openStore(domain)
+  const recovered = new Bus(reopened, { maxDepth: 3, now: () => 2 })
+  recovered.repair()
+  assert.equal(await reopened.flush(), true)
+  assert.equal(durable('dedupe', 'retry-me'), undefined)
+  const retry = recovered.append(input)
+  assert.equal(retry.duplicate, false)
+  assert.equal(retry.event.seq, 2)
+  assert.equal(await reopened.flush(), true)
+  assert.equal(durable('log', eventIdOf(2)).event.dedupeKey, 'retry-me')
 })

@@ -8,7 +8,7 @@
  */
 window.__ModuleLoader__.load({
   id: 'dsh-baton-loop',
-  factory(require) {
+  factory(require, preloaded = {}) {
     const React = require('react')
     // Portals keep the compose drawer out of the panel's own stacking context.
     // Guarded: the host bundle always ships react-dom, but the node-side tests
@@ -30,471 +30,10 @@ window.__ModuleLoader__.load({
     const PANEL_ORDER = 20
     // ---- wire mirror (keep in sync with wire.js) ----
 
-    const RECORD = Object.freeze({ type: 'object', additionalProperties: true })
-    const STRING = Object.freeze({ type: 'string' })
-    const NUMBER = Object.freeze({ type: 'number' })
-    const BOOLEAN = Object.freeze({ type: 'boolean' })
-    const arg = (name, schema, description) => ({ name, schema, description })
-    const optional = (name, schema, description) => ({ name, schema, description })
-
-    /** Literal copy of `WORKBENCH_SPEC` in wire.js; `wire.test.js` deep-equals them. */
-    const WORKBENCH_SPEC = Object.freeze([
-      {
-        method: 'status',
-        description: 'Bus, projection, and ingress health for the panel header.',
-        params: [],
-        result: {
-          type: 'object',
-          properties: { ready: BOOLEAN, ingress: RECORD, counts: RECORD, deadLetters: NUMBER, dev: BOOLEAN },
-          required: ['ready', 'ingress', 'counts', 'deadLetters'],
-          additionalProperties: false,
-        },
-      },
-      {
-        method: 'agents',
-        description: 'Live agents (sessions) with status, preset, project and team flag.',
-        params: [],
-        result: {
-          type: 'object',
-          properties: { items: { type: 'array', items: RECORD }, total: NUMBER },
-          required: ['items', 'total'],
-          additionalProperties: false,
-        },
-      },
-      {
-        method: 'teamTasks',
-        description: 'Team board of one lead session: enabled flag plus its tasks.',
-        params: [arg('sessionId', STRING, 'Lead session id.')],
-        result: {
-          type: 'object',
-          properties: { enabled: BOOLEAN, items: { type: 'array', items: RECORD } },
-          required: ['enabled', 'items'],
-          additionalProperties: false,
-        },
-      },
-      {
-        method: 'tools',
-        description: 'Global tool names a bot policy may name (for the picker).',
-        params: [],
-        result: {
-          type: 'object',
-          properties: { items: { type: 'array', items: STRING } },
-          required: ['items'],
-          additionalProperties: false,
-        },
-      },
-      {
-        method: 'mcpServers',
-        description: 'MCP server names a bot may be limited to (mcpManager plus mcp__ tool namespaces).',
-        params: [],
-        result: {
-          type: 'object',
-          properties: { items: { type: 'array', items: STRING } },
-          required: ['items'],
-          additionalProperties: false,
-        },
-      },
-      {
-        method: 'models',
-        description: 'Provider/model catalog for the bot model picker; empty when the host has no llm service.',
-        params: [],
-        result: {
-          type: 'object',
-          properties: { items: { type: 'array', items: RECORD } },
-          required: ['items'],
-          additionalProperties: false,
-        },
-      },
-      {
-        method: 'skills',
-        description: 'Skills a bot may be limited to: name and description, from the host skill registry.',
-        params: [],
-        result: {
-          type: 'object',
-          properties: { items: { type: 'array', items: RECORD } },
-          required: ['items'],
-          additionalProperties: false,
-        },
-      },
-      {
-        method: 'bots',
-        description: 'Bot registry: named bots with a prompt and an optional tool policy.',
-        params: [],
-        result: {
-          type: 'object',
-          properties: { items: { type: 'array', items: RECORD }, total: NUMBER },
-          required: ['items', 'total'],
-          additionalProperties: false,
-        },
-      },
-      {
-        method: 'botSave',
-        description: 'Create or replace a bot. Pass tools as comma separated names in allow OR deny, never both.',
-        params: [
-          arg('id', STRING, 'Bot id.'),
-          arg('name', STRING, 'Display name; empty falls back to the id.'),
-          arg('prompt', STRING, 'Bot prompt: agent-scoped system prompt section when supported; legacy hosts prepend it to the first wake only.'),
-          arg('allow', STRING, 'Comma separated tool allowlist; empty for none.'),
-          arg('deny', STRING, 'Comma separated tool denylist; empty for none.'),
-          arg('model', STRING, 'Optional provider/model override; empty for the default.'),
-          arg('load', NUMBER, 'How many requirements this agent may run at once; 0 keeps the default.'),
-          arg('avatar', STRING, 'One emoji or character for compact places; empty uses the name\'s first character.'),
-          arg('mcp', STRING, 'JSON array of MCP server names this bot may use; empty means every server.'),
-          arg('skills', STRING, 'JSON array of skill names this bot may use; empty means every skill.'),
-          arg('disabled', BOOLEAN, 'true disables this bot: it leaves rosters and assignment and starts no new sessions (already running sessions continue).'),
-          arg('scope', STRING, "'project' stores the bot in the workspace's .baton/bots.json; empty or 'global' keeps it in the local global registry."),
-          arg('workspace', STRING, 'Workspace id or path for a project bot; ignored for a global bot.'),
-        ],
-        result: {
-          type: 'object',
-          properties: { bot: RECORD },
-          required: ['bot'],
-          additionalProperties: false,
-        },
-      },
-      {
-        method: 'botDelete',
-        description: 'Remove a bot and every binding that named it.',
-        params: [arg('id', STRING, 'Bot id.')],
-        result: {
-          type: 'object',
-          properties: { removed: BOOLEAN },
-          required: ['removed'],
-          additionalProperties: false,
-        },
-      },
-      {
-        method: 'botBind',
-        description: 'Bind a session to a bot (empty botId unbinds) and apply its tool policy now.',
-        params: [
-          arg('sessionId', STRING, 'Session to bind.'),
-          arg('botId', STRING, 'Bot id; empty unbinds.'),
-        ],
-        result: {
-          type: 'object',
-          properties: { sessionId: STRING, botId: STRING, applied: STRING },
-          required: ['sessionId', 'botId', 'applied'],
-          additionalProperties: false,
-        },
-      },
-      {
-        method: 'roles',
-        description: 'Role registry: named agents with a prompt and an optional tool policy.',
-        params: [],
-        result: {
-          type: 'object',
-          properties: { items: { type: 'array', items: RECORD }, total: NUMBER },
-          required: ['items', 'total'],
-          additionalProperties: false,
-        },
-      },
-      {
-        method: 'roleSave',
-        description: 'Create or replace a role. Pass tools as comma separated names in allow OR deny, never both.',
-        params: [
-          arg('id', STRING, 'Role id.'),
-          arg('name', STRING, 'Display name; empty falls back to the id.'),
-          arg('prompt', STRING, 'Bot prompt: agent-scoped system prompt section when supported; legacy hosts prepend it to the first wake only.'),
-          arg('allow', STRING, 'Comma separated tool allowlist; empty for none.'),
-          arg('deny', STRING, 'Comma separated tool denylist; empty for none.'),
-          arg('model', STRING, 'Optional provider/model override; empty for the default.'),
-          arg('load', NUMBER, 'How many requirements this agent may run at once; 0 keeps the default.'),
-          arg('avatar', STRING, 'One emoji or character for compact places; empty uses the name\'s first character.'),
-          arg('mcp', STRING, 'JSON array of MCP server names this bot may use; empty means every server.'),
-          arg('skills', STRING, 'JSON array of skill names this bot may use; empty means every skill.'),
-          arg('disabled', BOOLEAN, 'true disables this bot: it leaves rosters and assignment and starts no new sessions (already running sessions continue).'),
-          arg('scope', STRING, "'project' stores the bot in the workspace's .baton/bots.json; empty or 'global' keeps it in the local global registry."),
-          arg('workspace', STRING, 'Workspace id or path for a project bot; ignored for a global bot.'),
-        ],
-        result: {
-          type: 'object',
-          properties: { role: RECORD },
-          required: ['role'],
-          additionalProperties: false,
-        },
-      },
-      {
-        method: 'roleDelete',
-        description: 'Remove a role and every binding that named it.',
-        params: [arg('id', STRING, 'Role id.')],
-        result: {
-          type: 'object',
-          properties: { removed: BOOLEAN },
-          required: ['removed'],
-          additionalProperties: false,
-        },
-      },
-      {
-        method: 'roleBind',
-        description: 'Bind a session to a role (empty roleId unbinds) and apply its tool policy now.',
-        params: [
-          arg('sessionId', STRING, 'Session to bind.'),
-          arg('roleId', STRING, 'Role id; empty unbinds.'),
-        ],
-        result: {
-          type: 'object',
-          properties: { sessionId: STRING, roleId: STRING, applied: STRING },
-          required: ['sessionId', 'roleId', 'applied'],
-          additionalProperties: false,
-        },
-      },
-      {
-        method: 'createIssue',
-        description: 'Create a requirement from the panel: title plus optional body, authored by the human.',
-        params: [
-          arg('title', STRING, 'One-line requirement title.'),
-          arg('body', STRING, 'Requirement body, Markdown allowed; empty for none.'),
-          arg('workspace', STRING, 'Project workspace id; empty for the configured working directory.'),
-          arg('assignee', STRING, 'Bot to start on immediately; empty leaves the choice to automatic assignment.'),
-          arg('autoAssign', BOOLEAN, 'Only when no bot is chosen: true lets automatic assignment claim it, false keeps it in the pool.'),
-          arg('criteria', STRING, '验收标准 JSON 数组（[{text, command?}]）；空串表示没有。'),
-          arg('useWorktree', BOOLEAN, 'Create a dedicated git worktree and branch for this requirement; false works directly on the current branch. Absent follows the project worktreeMode setting.'),
-        ],
-        result: {
-          type: 'object',
-          properties: { issue: RECORD },
-          required: ['issue'],
-          additionalProperties: false,
-        },
-      },
-      {
-        method: 'closeIssue',
-        description: 'Close a requirement. An in-progress requirement that never self-submits blocks its owner slot, so closing is the release valve.',
-        params: [
-          arg('issueId', STRING, 'Requirement id.'),
-          arg('note', STRING, 'Why it is closed; empty for none.'),
-        ],
-        result: {
-          type: 'object',
-          properties: { issue: RECORD },
-          required: ['issue'],
-          additionalProperties: false,
-        },
-      },
-      {
-        method: 'unblockIssue',
-        description: 'Clear a block so the requirement returns to where it stopped: the queue, or in progress.',
-        params: [
-          arg('issueId', STRING, 'Requirement id.'),
-          arg('note', STRING, 'What changed; empty for none.'),
-        ],
-        result: {
-          type: 'object',
-          properties: { issue: RECORD },
-          required: ['issue'],
-          additionalProperties: false,
-        },
-      },
-      {
-        method: 'assignIssue',
-        description: 'Assign a requirement to an agent; it queues until that agent has a slot.',
-        params: [
-          arg('issueId', STRING, 'Requirement id.'),
-          arg('assignee', STRING, 'Agent or preset name.'),
-        ],
-        result: RECORD,
-      },
-      {
-        method: 'reviewIssue',
-        description: 'Accept or reject a submitted requirement.',
-        params: [
-          arg('issueId', STRING, 'Requirement id.'),
-          arg('verdict', STRING, 'accept or reject.'),
-          arg('body', STRING, 'Review note; empty string for none.'),
-          arg('override', BOOLEAN, 'true 时跳过证据校验（仅面板人工覆盖）。'),
-        ],
-        result: RECORD,
-      },
-      {
-        method: 'worktreeStatus',
-        description: 'Live merge readiness for one worktree requirement: local main-branch merge and PR/MR state.',
-        params: [arg('issueId', STRING, 'Requirement id.')],
-        result: RECORD,
-      },
-      {
-        method: 'worktreeAction',
-        description: 'Run one manual worktree action: merge (into the main branch), create-pr, or merge-pr.',
-        params: [
-          arg('issueId', STRING, 'Requirement id.'),
-          arg('action', STRING, 'merge, create-pr or merge-pr.'),
-        ],
-        result: RECORD,
-      },
-      {
-        method: 'workspaces',
-        description: 'Projects (DSH workspaces) that own issues, with issue counts.',
-        params: [],
-        result: {
-          type: 'object',
-          properties: { items: { type: 'array', items: RECORD }, total: NUMBER },
-          required: ['items', 'total'],
-          additionalProperties: false,
-        },
-      },
-      {
-        method: 'workspaceOptions',
-        description: 'Every DSH workspace the host knows (including ones with no issue yet), plus issue-only buckets.',
-        params: [],
-        result: {
-          type: 'object',
-          properties: { items: { type: 'array', items: RECORD }, total: NUMBER },
-          required: ['items', 'total'],
-          additionalProperties: false,
-        },
-      },
-      {
-        method: 'settings',
-        description: 'Global settings plus the overrides of one project (empty workspace = globals only).',
-        params: [arg('workspace', STRING, 'Workspace id or path, or an empty string.')],
-        result: RECORD,
-      },
-      {
-        method: 'saveSettings',
-        description: 'Save the global layer or one project layer; project values land in the workspace directory.',
-        params: [
-          arg('scope', STRING, 'global or project.'),
-          arg('workspace', STRING, 'Workspace id or path for a project save; empty for global.'),
-          arg('values', STRING, 'JSON object of the fields to save.'),
-          arg('revision', STRING, 'Project revision returned by settings; empty for global.'),
-        ],
-        result: RECORD,
-      },
-      {
-        method: 'stages',
-        description: 'One project\'s stage flow file: raw text, parsed definitions, validation error and revision.',
-        params: [arg('workspace', STRING, 'Workspace id or path.')],
-        result: RECORD,
-      },
-      {
-        method: 'saveStages',
-        description: 'Validate and save one project\'s stage flow file under a revision check.',
-        params: [
-          arg('workspace', STRING, 'Workspace id or path.'),
-          arg('text', STRING, 'Complete .baton/stages.json body.'),
-          arg('revision', STRING, 'Revision returned by stages.'),
-        ],
-        result: RECORD,
-      },
-      {
-        method: 'listIssues',
-        description: 'Issues for the board, newest first.',
-        params: [
-          optional('limit', NUMBER, 'Page size, default 50.'),
-          optional('workspace', STRING, 'Project key to list; empty lists every project.'),
-        ],
-        result: {
-          type: 'object',
-          properties: { items: { type: 'array', items: RECORD }, total: NUMBER },
-          required: ['items', 'total'],
-          additionalProperties: false,
-        },
-      },
-      {
-        method: 'getIssue',
-        description: 'One issue with its comment stream and wake decisions.',
-        params: [arg('issueId', STRING, 'Issue id.')],
-        result: {
-          type: 'object',
-          properties: { issue: RECORD, comments: { type: 'array', items: RECORD }, decisions: { type: 'array', items: RECORD } },
-          required: ['issue', 'comments', 'decisions'],
-          additionalProperties: false,
-        },
-      },
-      {
-        method: 'addComment',
-        description: 'Append a comment as a human; the bus decides whether that wakes an agent.',
-        params: [arg('issueId', STRING, 'Issue id.'), arg('body', STRING, 'Comment text.')],
-        result: RECORD,
-      },
-    {
-      method: 'updateIssue',
-      description: 'Rewrite a requirement title or body as a human; an empty title keeps the current one.',
-      params: [
-        arg('issueId', STRING, 'Issue id.'),
-        arg('title', STRING, 'New title, or an empty string to keep it.'),
-        arg('body', STRING, 'New body text.'),
-      ],
-      result: RECORD,
-    },
-      {
-        method: 'setCriteria',
-        description: 'Replace a requirement\'s acceptance criteria; separate from the body so an edit cannot truncate it.',
-        params: [
-          arg('issueId', STRING, 'Issue id.'),
-          arg('criteria', STRING, 'Acceptance criteria as a JSON array ([{text, command?}]); an empty array clears them.'),
-        ],
-        result: RECORD,
-      },
-      {
-        method: 'dispatchTask',
-        description: 'Dispatch a task; an empty issueId dispatches outside any issue.',
-        params: [
-          arg('prompt', STRING, 'Instruction for the worker.'),
-          arg('mode', STRING, 'reuse or fresh.'),
-          arg('issueId', STRING, 'Issue the task belongs to, or an empty string.'),
-        ],
-        result: RECORD,
-      },
-      {
-        method: 'busTail',
-        description: 'Newest bus events, for the panel audit strip.',
-        params: [optional('limit', NUMBER, 'How many events, default 20.')],
-        result: {
-          type: 'object',
-          properties: { items: { type: 'array', items: RECORD } },
-          required: ['items'],
-          additionalProperties: false,
-        },
-      },
-      {
-        method: 'listEvents',
-        description: 'Bus events with their actor, project and wake outcome, newest first.',
-        params: [
-          optional('limit', NUMBER, 'Page size, default 100 (max 200).'),
-          optional('workspace', STRING, 'Project key to list; empty lists every project.'),
-          optional('before', NUMBER, 'Only events older than this seq, for the next page.'),
-        ],
-        result: {
-          type: 'object',
-          properties: {
-            items: { type: 'array', items: RECORD },
-            total: NUMBER,
-            hasMore: BOOLEAN,
-            projects: { type: 'array', items: RECORD },
-          },
-          required: ['items', 'total', 'hasMore', 'projects'],
-          additionalProperties: false,
-        },
-      },
-      {
-        method: 'flows',
-        description: 'State and event model definitions: states, events, triggers, consumers and the designed transitions.',
-        params: [optional('workspace', STRING, 'Project key for a future per-project model override; empty uses the built-in model.')],
-        result: RECORD,
-      },
-      {
-        method: 'listDecisions',
-        description: 'Wake decisions, including suppressed ones when asked.',
-        params: [optional('limit', NUMBER, 'How many rows, default 20.'), optional('includeSuppressed', BOOLEAN, 'Include gates that stopped a wake.')],
-        result: {
-          type: 'object',
-          properties: { items: { type: 'array', items: RECORD } },
-          required: ['items'],
-          additionalProperties: false,
-        },
-      },
-      {
-        method: 'restartHost',
-        description: 'Restart this DSH host process so host-half edits load; linked development installs only.',
-        params: [arg('port', NUMBER, 'Port the panel was served from; the replacement waits until it is free.')],
-        result: {
-          type: 'object',
-          properties: { restarted: BOOLEAN, reason: STRING },
-          required: ['restarted', 'reason'],
-          additionalProperties: false,
-        },
-      },
-    ])
+    // The wire mirror is a pure-data chunk (client.spec.js) loaded by
+    // loadChunks() before $mount; node tests may pass it to the factory
+    // synchronously so core.SPEC/INVOCATIONS stay observable without timers.
+    let WORKBENCH_SPEC = Array.isArray(preloaded?.SPEC) ? preloaded.SPEC : []
 
     function strictCodec(typeSymbol, jsonSchema) {
       return { mode: 'strict', typeSymbol, jsonSchema, create: () => ({ parse: value => value }) }
@@ -519,8 +58,8 @@ window.__ModuleLoader__.load({
       }
     }
 
-    const WORKBENCH_INVOCATIONS = WORKBENCH_SPEC.map(descriptor)
-    const WORKBENCH_REMOTE = Object.freeze({ package: PACKAGE, descriptors: WORKBENCH_INVOCATIONS })
+    let WORKBENCH_INVOCATIONS = WORKBENCH_SPEC.map(descriptor)
+    let WORKBENCH_REMOTE = Object.freeze({ package: PACKAGE, descriptors: WORKBENCH_INVOCATIONS })
 
     /**
      * Unwrap one gateway result: success is `{ ok: true, value }`, failure is
@@ -1752,6 +1291,10 @@ window.__ModuleLoader__.load({
       eventsBusy: false,
       eventsLoaded: false,
       eventsError: undefined,
+      deadLettersList: [],
+      deadLettersBusy: false,
+      deadLettersError: undefined,
+      deadLettersUnsupported: false,
       // Relations tab: one host payload, scoped to `flowsProject`, plus which of
       // the two views is showing. `flows` stays undefined until the tab opens.
       flows: undefined,
@@ -2795,6 +2338,39 @@ window.__ModuleLoader__.load({
         return false
       }
     }
+    let deadLettersGeneration = 0
+    /** Dead-letter details for the Events tab; old hosts keep just the count. */
+    async function loadDeadLetters(remote, t) {
+      if (typeof remote.deadLetters !== 'function') {
+        panel.set({ deadLettersList: [], deadLettersUnsupported: true, deadLettersBusy: false })
+        return false
+      }
+      const generation = ++deadLettersGeneration
+      panel.set({ deadLettersBusy: true, deadLettersError: undefined, deadLettersUnsupported: false })
+      try {
+        const page = await callRpc(remote.deadLetters())
+        if (generation !== deadLettersGeneration) return false
+        panel.set({ deadLettersList: Array.isArray(page.items) ? page.items : [], deadLettersBusy: false })
+        return true
+      } catch (error) {
+        if (generation === deadLettersGeneration) {
+          panel.set({ deadLettersBusy: false, deadLettersError: `${t('failed')}: ${messageOf(error)}` })
+        }
+        return false
+      }
+    }
+    async function retryDeadLetter(remote, t, key) {
+      if (typeof remote.retryDeadLetter !== 'function') return
+      panel.set({ deadLettersBusy: true, deadLettersError: undefined })
+      try {
+        await callRpc(remote.retryDeadLetter(key))
+        await refresh(remote, t)
+        await loadDeadLetters(remote, t)
+        panel.set({ deadLettersBusy: false, eventsLoaded: false })
+      } catch (error) {
+        panel.set({ deadLettersBusy: false, deadLettersError: `${t('failed')}: ${messageOf(error)}` })
+      }
+    }
     let flowsGeneration = 0
     /**
      * One relation snapshot for one project. The host derives it from its own
@@ -3156,13 +2732,18 @@ window.__ModuleLoader__.load({
         else void reopenSelection(props.remote, props.t)
         return subscribeJump(issueId => { void jumpToIssue(props.remote, props.t, issueId) })
       }, [])
-      try {
-        return PageBody(props)
-      } catch (error) {
-        dbg(`page threw: ${error instanceof Error ? error.message : String(error)}`)
-        return null
-      }
+      return PageBody(props)
     }
+
+    // A real error boundary for the shell's main slot. The previous try/catch
+    // inside WorkbenchPage swallowed errors after PageBody's hooks had already
+    // run, leaving React with a different hook list and crashing the whole page.
+    const WorkbenchErrorBoundary = typeof React.Component === 'function' ? class WorkbenchErrorBoundary extends React.Component {
+      constructor(props) { super(props); this.state = { failed: false } }
+      static getDerivedStateFromError() { return { failed: true } }
+      componentDidCatch(error) { dbg(`page threw: ${error instanceof Error ? error.message : String(error)}`) }
+      render() { return this.state.failed ? null : this.props.children }
+    } : null
 
     /** Header: title, navigation and actions share a row when space allows. */
     function HeadBar({ t, state, onRefresh, onCompose, onRestart, onTab }) {
@@ -3984,7 +3565,7 @@ window.__ModuleLoader__.load({
      * cursor page at a time. Counts come from the same response as the rows, so
      * a chip can never disagree with the list it filters.
      */
-    function EventsBody({ t, state, shell, onProject, onLoadMore }) {
+    function EventsBody({ t, state, shell, onProject, onLoadMore, onRetryDeadLetter }) {
       const items = state.events ?? []
       const projects = state.eventProjects ?? []
       const total = projects.reduce((sum, item) => sum + (item.count ?? 0), 0)
@@ -3993,6 +3574,26 @@ window.__ModuleLoader__.load({
         .concat(projects.filter(item => item.key !== '(none)'))
         .concat(projects.filter(item => item.key === '(none)').map(item => ({ ...item, title: t('projectNone') })))
       return h('div', { className: 'wb-events' },
+        state.deadLettersError === undefined
+          ? null
+          : h('div', { className: 'wb-callout', 'data-tone': 'danger' }, h('span', null, state.deadLettersError)),
+        (state.deadLettersList ?? []).length === 0
+          ? state.deadLettersUnsupported === true
+            ? h('div', { className: 'wb-callout', 'data-tone': 'warn' }, t('deadLettersNeedsRestart'))
+            : null
+          : h('div', { className: 'wb-deadletters' },
+            h('div', { className: 'wb-card-title' }, `${t('deadLettersTitle')} · ${state.deadLettersList.length}`),
+            state.deadLettersList.map(letter => h('div', { key: letter.key, className: 'wb-callout', 'data-tone': 'warn' },
+              h('div', { className: 'wb-deadletter' },
+                h('b', null, `${letter.type ?? letter.eventId ?? t('dead')} · #${letter.seq ?? '?'} · ${letter.subscriptionId ?? ''}`),
+                h('span', { className: 'wb-hint' }, ` ${letter.attempts ?? 0} ${t('deadAttempts')}`),
+                h('div', { className: 'wb-hint' }, letter.lastError ?? '')),
+              h('button', {
+                type: 'button',
+                className: 'wb-btn',
+                disabled: state.deadLettersBusy === true,
+                onClick: () => onRetryDeadLetter?.(letter.key),
+              }, t('deadRetry'))))),
         h('div', { className: 'wb-events-bar' },
           h('div', { className: 'wb-seg', role: 'group', 'aria-label': t('eventsProject') },
             choices.map(choice => h('button', {
@@ -5176,6 +4777,10 @@ window.__ModuleLoader__.load({
         void loadEvents(remote, t, { reset: true })
       }, [state.tab, state.eventsLoaded, state.eventsBusy, remote, t])
 
+      React.useEffect(() => {
+        if ((state.tab ?? 'req') === 'events') void loadDeadLetters(remote, t)
+      }, [state.tab, remote, t])
+
       // The relations tab holds one derived snapshot per project; load it when
       // the tab (or the project under it) changes, not on every render.
       React.useEffect(() => {
@@ -5817,6 +5422,7 @@ window.__ModuleLoader__.load({
                 void loadEvents(remote, t, { reset: true, project: key })
               },
               onLoadMore: () => { void loadEvents(remote, t) },
+              onRetryDeadLetter: key => { void retryDeadLetter(remote, t, key) },
             })
             : (state.tab ?? 'req') === 'settings'
             ? h(SettingsBody, { t, state, remote })
@@ -7187,6 +6793,20 @@ window.__ModuleLoader__.load({
         return
       }
       try {
+        const chunk = await require.async('./client.spec.js')
+        if (!Array.isArray(chunk?.SPEC)) warn('wire spec chunk has no SPEC export')
+        else {
+          WORKBENCH_SPEC = chunk.SPEC
+          WORKBENCH_INVOCATIONS = WORKBENCH_SPEC.map(descriptor)
+          WORKBENCH_REMOTE = Object.freeze({ package: PACKAGE, descriptors: WORKBENCH_INVOCATIONS })
+          core.SPEC = WORKBENCH_SPEC
+          core.INVOCATIONS = WORKBENCH_INVOCATIONS
+          core.REMOTE = WORKBENCH_REMOTE
+        }
+      } catch (error) {
+        warn(`wire spec chunk failed: ${error instanceof Error ? error.message : String(error)}`)
+      }
+      try {
         const chunk = await require.async('./client.dicts.js')
         if (chunk?.DICTS === undefined) warn('dictionary chunk has no DICTS export')
         else DICTS = chunk.DICTS
@@ -7264,12 +6884,15 @@ window.__ModuleLoader__.load({
         // it, and the sidebar row registered under the same id selects it. That
         // is how the shipped Plugins page and the plugin market work, and it
         // keeps the panel inside the shell's chrome instead of floating over it.
+        const MainPanel = WorkbenchErrorBoundary === null ? WorkbenchPage : function WorkbenchMainPanel(props) {
+          return h(WorkbenchErrorBoundary, null, h(WorkbenchPage, props))
+        }
         const disposePage = slots.register({
           name: 'main',
           key: PANEL_ID,
           locale: NS,
           inject: () => ({ t, remote, shell: sessionShell }),
-        }, WorkbenchPage)
+        }, MainPanel)
         dbg('register:page-ok')
 
         const disposeRow = slots.inject('sidebar.panellist', () => slots.register({

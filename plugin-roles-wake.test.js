@@ -206,6 +206,24 @@ test('an external event routed by a rule wakes the named session', async () => {
   assert.match(target.received[0].content[0].text, new RegExp(first.event.id))
 })
 
+test('the documented rules config spelling routes and wakes', async () => {
+  const target = fakeAgent('session-target')
+  const { api } = await boot({
+    agents: new Map([['session-target', target]]),
+    config: {
+      rules: [{
+        id: 'docs-rule',
+        when: { source: 'github', type: 'external.received', partition: 'repo:*' },
+        wake: { mode: 'reuse', sessionId: 'session-target' },
+      }],
+    },
+  })
+  await api.emit({ source: 'github', type: 'external.received', partition: 'repo:a', payload: { action: 'opened' } })
+  await api.pumpNow()
+  assert.equal(target.received.length, 1)
+  assert.equal(api.listDecisions({ includeSuppressed: true }).find(row => row.type === 'external.received')?.level, 'L3')
+})
+
 test('a redelivered webhook is a no-op: same body, one wake', async () => {
   const target = fakeAgent('session-target')
   const { api } = await boot({

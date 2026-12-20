@@ -7,7 +7,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { sessionModelKey } from './auto-review.js'
+import { resolveBotModel, sessionModelKey } from './auto-review.js'
 
 const SESSION_START_FAILED = 'session_start_failed'
 
@@ -45,7 +45,7 @@ export function isSessionStartFailure(error) {
  * @param {(issue: object, key: string) => unknown} deps.knob one setting for one requirement.
  * @param {{attach: Function, detach: Function}} deps.workspaceSync Workspace membership sync.
  */
-export function createAgentSessions({ agentRuntime, runtime, config, trace, retirement, knob, workspaceSync }) {
+export function createAgentSessions({ agentRuntime, models, getRole, roleOf, runtime, config, trace, retirement, knob, workspaceSync }) {
 /**
  * Live session if possible, otherwise resume the persisted one.
  *
@@ -95,6 +95,21 @@ function agentOptionsFor(sessionId) {
 
 async function createAgent(preset, issueId, sessionId = `session-wb-${randomUUID()}`) {
   const issue = issueId === undefined ? undefined : runtime.store.get('issues', issueId)?.issue
+  // A session bound to a bot (or started for an issue assigned to one) honours
+  // that bot's explicit model. An existing pin (e.g. a reviewer's resolved
+  // selection) wins and is never overwritten here.
+  if (runtime.store.get('meta', sessionModelKey(sessionId))?.value === undefined) {
+    const boundRole = roleOf(sessionId)
+    const ownerRole = typeof issue?.assignee === 'string' && getRole(issue.assignee) !== undefined ? issue.assignee : undefined
+    const role = getRole(boundRole ?? ownerRole)
+    if (role !== undefined && typeof role.model === 'string' && role.model !== '') {
+      const resolved = await resolveBotModel(role, models, agentOptionsFor(sessionId), trace)
+      if (resolved.error !== undefined) throw sessionStartFailure(new Error(`cannot start session for bot ${role.id}: ${resolved.error}`))
+      if (resolved.pinned && resolved.selection !== null) {
+        runtime.store.put('meta', sessionModelKey(sessionId), { value: resolved.selection })
+      }
+    }
+  }
   // The project layer may pick a different preset than the global one.
   const agentPreset = preset ?? knob(issue, 'wakePreset') ?? config.wakePreset
   const fallbackCwd = config.cwd ?? issue?.cwd ?? process.cwd()

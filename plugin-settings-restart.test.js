@@ -130,3 +130,13 @@ test('the settings RPC lists the review, CI and worktree knobs with their contro
   assert.equal(api.config.autoReviewer, 'none')
   assert.equal(api.config.requireCiPass, false)
 })
+
+test('clearing a stored global setting restores the profile/default value immediately', async () => {
+  const { api } = await boot({ config: { reliveLimit: 3 } })
+  await api.saveSettings({ scope: 'global', values: JSON.stringify({ reliveLimit: '4' }) })
+  assert.equal(api.config.reliveLimit, 4)
+  const cleared = await api.saveSettings({ scope: 'global', values: JSON.stringify({ reliveLimit: '' }) })
+  assert.equal(api.config.reliveLimit, 3, 'the live value falls back at once')
+  assert.equal(cleared.global.reliveLimit, 3)
+  assert.equal((await api.settings({})).global.reliveLimit, 3)
+})

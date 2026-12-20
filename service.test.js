@@ -3,6 +3,7 @@ import test from 'node:test'
 import { issueView, loadWorkbenchService, parseCriteriaJson, wakeCounts } from './service.js'
 import { normalizeSettings, projectFields, SETTINGS_KEYS } from './settings.js'
 import { registerTools } from './tools.js'
+import { WORKBENCH_SPEC } from './wire.js'
 
 /** Minimal store surface: `entries(table)` yields [key, row] pairs. */
 function storeOf(tables) {
@@ -112,6 +113,20 @@ test('bot RPC wrappers preserve the existing role registry and bindings', async 
   assert.deepEqual(calls.map(call => call[0]), ['save', 'bind', 'apply', 'delete'])
   assert.deepEqual(service.roles(), service.bots())
   assert.deepEqual(service.roleBind('session', 'old-id'), { sessionId: 'session', roleId: 'old-id', applied: true })
+})
+
+test('roleSave with a blank load delegates the default to saveRole', async t => {
+  const calls = []
+  const api = {
+    listRoles: () => [],
+    saveRole: role => { calls.push(role); return { ...role, load: role.load ?? 5 } },
+  }
+  const Service = await loadWorkbenchService(api)
+  if (!Service) return t.skip('optional Typert peer is absent')
+  const service = Object.create(Service.prototype)
+  const saved = service.roleSave('bot-blank', 'Bot', 'prompt', '', '', '', 0, '', '', '')
+  assert.equal(calls[0].load, undefined, 'blank is not frozen to a magic number')
+  assert.equal(saved.role.load, 5)
 })
 
 test('bot bind reports failed and unavailable policy application to the caller', async () => {
@@ -260,4 +275,18 @@ test('bot RPC carries JSON mcp/skills selections and rejects malformed ones', as
   const legacy = service.roleSave('bot', 'Bot', 'prompt', '', '', '', 1, '', '', '')
   assert.deepEqual({ disabled: legacy.role.disabled, scope: legacy.role.scope, workspace: legacy.role.workspace }, { disabled: false, scope: 'global', workspace: '' })
   assert.equal(calls.length, 4)
+})
+
+
+test('every wire method exists on the Service prototype with the declared arity', async t => {
+  const Service = await loadWorkbenchService({})
+  if (!Service) return t.skip('optional Typert peer is absent')
+  const spec = new Map(WORKBENCH_SPEC.map(descriptor => [descriptor.method, descriptor]))
+  const methods = Object.getOwnPropertyNames(Service.prototype).filter(name => name !== 'constructor')
+  assert.deepEqual(methods.sort(), [...spec.keys()].sort())
+  for (const [name, descriptor] of spec) {
+    const fn = Service.prototype[name]
+    assert.equal(typeof fn, 'function', `${name} is implemented`)
+    assert.equal(fn.length, descriptor.params.length, `${name} takes ${descriptor.params.length} positional args`)
+  }
 })

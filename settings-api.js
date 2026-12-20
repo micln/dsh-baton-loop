@@ -39,6 +39,9 @@ import {
 export function createSettingsApi({ agentRuntime, runtime, config, trace, schedulePump, pumpNow, refreshProjects, refreshProjectSettings, settingsWorkspace, projectDirectoryExists, prepareProjectWrite, listRoles, workspaceOptions }) {
 /** Meta key holding the global settings layer (per-record keys allow no colon). */
 const GLOBAL_SETTINGS_KEY = 'settingsGlobal'
+// Profile/default values before any stored global settings are folded in.
+// Clearing a stored field must restore these, not leave the last live value.
+const baseSettings = Object.fromEntries(SETTINGS_FIELDS.map(field => [field.key, config[field.key]]))
 
 /** Let the MR watcher run soon after a save (optional; never breaks the save). */
 function kickMrWatch() {
@@ -82,14 +85,13 @@ function restartSweep() {
 /** Fold one settings layer into the live config and re-arm the heartbeat. */
 function applyGlobalSettings(values) {
   const settings = normalizeSettings(values)
-  if (settings.autoAssignRole !== undefined) {
-    config.autoAssignRole = settings.autoAssignRole === AUTO_ASSIGN_AUTO
-      ? undefined
-      : settings.autoAssignRole === AUTO_ASSIGN_NONE ? null : settings.autoAssignRole
-  }
+  const auto = settings.autoAssignRole
+  config.autoAssignRole = auto === undefined ? baseSettings.autoAssignRole
+    : auto === AUTO_ASSIGN_AUTO ? undefined
+      : auto === AUTO_ASSIGN_NONE ? null : auto
   for (const field of SETTINGS_FIELDS) {
-    if (field.key === 'autoAssignRole' || settings[field.key] === undefined) continue
-    config[field.key] = settings[field.key]
+    if (field.key === 'autoAssignRole') continue
+    config[field.key] = settings[field.key] !== undefined ? settings[field.key] : baseSettings[field.key]
   }
   restartSweep()
 }

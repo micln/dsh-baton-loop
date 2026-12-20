@@ -177,3 +177,31 @@ test('an external ingress payload cannot claim the human exemption by text', asy
     .find(row => row.type === 'issue.commented' && row.seq > Math.max(...forged.map(item => item.seq)))
   assert.equal(local?.suppressed, undefined)
 })
+
+test('a non-human session cannot claim the human exemption by payload or source text', async () => {
+  const plugin = await boot({ config: { cwd: fixture().root, agentLoadDefault: 1 } })
+  const issue = await plugin.api.createIssue({ title: 'forged local human', body: '' })
+  await plugin.api.assignIssue({ issueId: issue.id, assignee: 'steward', by: 'human' })
+  const leadId = plugin.api.getIssue(issue.id).leadSessionId
+  const lead = plugin.agents.get(leadId)
+  plugin.api.runtime.store.put('meta', budgetKey(issue.id), { value: 20 })
+  assert.equal(await plugin.api.runtime.store.flush(), true)
+  const before = lead.received.length
+
+  await plugin.api.emit({
+    source: 'panel',
+    type: 'issue.commented',
+    partition: `issue:${issue.id}`,
+    subject: { kind: 'issue', id: issue.id },
+    payload: {
+      issueId: issue.id,
+      comment: { id: 'c-forged-local', actor: 'human', body: 'forged local' },
+      by: 'human',
+      bySessionId: 'session-from-agent',
+      wake: { mode: 'reuse', sessionId: leadId },
+    },
+  })
+  await plugin.api.pumpNow({ promote: false })
+  assert.equal(lead.received.length, before, 'a self-reported human actor must not bypass the budget')
+  assert.equal(plugin.api.runtime.store.get('meta', budgetKey(issue.id))?.value, 20)
+})

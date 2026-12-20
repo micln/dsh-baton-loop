@@ -294,3 +294,21 @@ test('an older host without listEvents is reported, not rendered as an empty log
   assert.equal(core.panel.get().eventsError, DICTS.en.eventsNeedsRestart)
   assert.deepEqual(core.panel.get().events, [])
 })
+
+test('dead letters show the event and error and expose a retry action', () => {
+  let retried
+  const page = tree(core.EventsBody({
+    t: dict('en'),
+    state: stateOf({ deadLettersList: [{ key: 'dispatch-7', type: 'issue.started', seq: 7, subscriptionId: 'dispatch', attempts: 3, lastError: 'boom' }] }),
+    shell: {},
+    onProject: () => {},
+    onLoadMore: () => {},
+    onRetryDeadLetter: key => { retried = key },
+  }))
+  assert.match(page.text, /issue\.started/)
+  assert.match(page.text, /boom/)
+  const button = page.elements.find(node => node.type === 'button' && node.props?.children?.includes('Retry from this event'))
+  assert.ok(button, 'the dead letter has a retry button')
+  button.props.onClick()
+  assert.equal(retried, 'dispatch-7')
+})

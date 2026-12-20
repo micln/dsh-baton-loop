@@ -12,6 +12,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 const ALLOWED = Object.freeze([
   // 浏览器侧的 DSH client 宿主接入（module loader / slots / layout / remote）。
   'client.dicts.js',
+  'client.spec.js',
   'client.styles.js',
   'client.js',
   // 唯一的宿主适配器：Cordis / DSH 服务 → 端口对象。

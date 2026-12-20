@@ -119,6 +119,11 @@ export const DEFAULTS = Object.freeze({
 /** Fill defaults and coerce obviously wrong values instead of crashing a host. */
 export function normalizeConfig(raw) {
   const config = raw ?? {}
+  // `rules` is the documented spelling; `rulesSeed` is the older name kept for
+  // existing profiles and tests. Both feed the same stored rules table.
+  const rules = Array.isArray(config.rulesSeed) && config.rulesSeed.length > 0
+    ? config.rulesSeed
+    : Array.isArray(config.rules) ? config.rules : []
   const positive = (value, fallback) => (Number.isInteger(value) && value > 0 ? value : fallback)
   // Clamped rather than rejected: an out-of-range budget is a typo, and refusing
   // to start the plugin over it would be worse than using the nearest sane value.
@@ -155,7 +160,7 @@ export function normalizeConfig(raw) {
     worktreeBase: typeof config.worktreeBase === 'string' ? config.worktreeBase.trim() : '',
     worktreeTimeoutMs: positive(config.worktreeTimeoutMs, DEFAULTS.worktreeTimeoutMs),
     quietHours: Array.isArray(config.quietHours) ? config.quietHours : [],
-    rulesSeed: Array.isArray(config.rulesSeed) ? config.rulesSeed : [],
+    rulesSeed: rules,
     ingress: { ...DEFAULTS.ingress, ...(config.ingress ?? {}) },
     mcp: {
       token: typeof config.mcp?.token === 'string' && config.mcp.token.trim() !== '' ? config.mcp.token.trim() : undefined,

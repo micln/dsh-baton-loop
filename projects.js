@@ -8,6 +8,7 @@
  * requirement (project layer first, then global config).
  */
 import { existsSync, lstatSync, realpathSync } from 'node:fs'
+import { createHash } from 'node:crypto'
 import { basename, join, sep } from 'node:path'
 import { ProjectFiles } from './project-files.js'
 import { readProjectSettings } from './settings.js'
@@ -170,7 +171,9 @@ function refreshProjects() {
       project.files.verifyProjectOwner()
       project.workspace = workspace
       const errors = []
-      if (project.files.readIntent()) errors.push('incomplete project write requires manual inspection')
+      let projectIntent
+      try { projectIntent = project.files.readIntent() } catch (error) { errors.push(`intent: ${error?.message ?? error}`); projectIntent = true }
+      if (projectIntent) errors.push('incomplete project write requires manual inspection')
       for (const kind of ['issues', 'tasks', 'events']) {
         const result = project.files.scan(kind)
         errors.push(...result.errors.map(error => `${kind}/${error.id}: ${error.message}`))
@@ -196,7 +199,21 @@ function refreshProjects() {
       const bots = readProjectBots(workspace.path)
       project.bots = bots
       if (bots.error) runtime.status.lastRoleError = `${workspace.path}: ${bots.error}`
-      project.error = project.partialError ?? (errors.length ? errors.join('; ') : undefined)
+      if (errors.length === 0 && !projectIntent) {
+        // The project is clean: a leftover local write intent (crash after the
+        // local intent landed, or after an operator repaired the project files)
+        // must not keep the project quarantined or block the next restart.
+        const localIntentKey = `projectWrite-${createHash('sha256').update(workspace.path).digest('hex')}`
+        for (const [key, row] of runtime.store.entries('meta')) {
+          if (key === localIntentKey || (row?.value?.kind === 'projectWrite' && row.value.root === workspace.path)) {
+            runtime.store.del('meta', key)
+          }
+        }
+        project.partialError = undefined
+        project.error = undefined
+      } else {
+        project.error = project.partialError ?? (errors.length ? errors.join('; ') : undefined)
+      }
     } catch (error) {
       if (!project) { project = { workspace, snapshots: { issues: new Map(), tasks: new Map() } }; runtime.projects.set(workspace.path, project) }
       project.error = String(error?.message ?? error)

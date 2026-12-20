@@ -26,9 +26,6 @@ const SETTLED = new Set(['awaiting_acceptance', 'accepted', 'closed'])
 
 /** A follower session ends once its requirement settles. */
 const leadSettled = (issue, sessionId) => issue.leadSessionId === sessionId && SETTLED.has(issue.state)
-/** A reviewer session (auto-review.js) ends once it gave its verdict. */
-const reviewerDone = (issue, sessionId) => issue.reviewRequest?.sessionId === sessionId
-
 /** A previous stage's session ends once the requirement moved to another session. */
 const handedOff = (issue, sessionId) => issue.leadSessionId !== sessionId
 /** Unref'd sleep: a pending retirement must never hold the process open. */
@@ -112,11 +109,21 @@ export function createRetirement({ readIssue, onRetire = () => {}, onError = () 
       const type = event.type
       const issueId = event.payload?.issueId ?? event.subject?.id
       if (typeof issueId !== 'string') return
-      // A reviewer bot's verdict (pre-review, accept or reject) ends the review
-      // session it was opened for; the follower is handled below as before.
-      if (type === 'issue.machine_reviewed' || type === 'issue.reviewed' || type === 'issue.stage_advanced' || type === 'issue.stage_rejected') {
+      // A reviewer session opened for an older submission, or terminated by a
+      // verdict, closing or a new submission, is retired. The verdict fold
+      // clears reviewRequest, so the event names the superseded reviewer.
+      if (type === 'issue.submitted' || type === 'issue.reviewed' || type === 'issue.machine_reviewed' || type === 'issue.closed') {
+        const reviewer = event.payload?.previousReviewerSessionId
+        if (typeof reviewer === 'string' && reviewer !== '') {
+          request(reviewer, issueId, issue => issue?.reviewRequest?.sessionId !== reviewer)
+        }
+      }
+      // Stage handoffs already know which previous session they supersede.
+      if (type === 'issue.stage_advanced' || type === 'issue.stage_rejected') {
         const reviewer = readIssue(issueId)?.reviewRequest?.sessionId
-        if (typeof reviewer === 'string' && reviewer === event.payload?.bySessionId) request(reviewer, issueId, reviewerDone)
+        if (typeof reviewer === 'string' && reviewer === event.payload?.bySessionId) {
+          request(reviewer, issueId, issue => issue?.reviewRequest?.sessionId !== reviewer)
+        }
       }
       // A newer PR commit supersedes the old MR reviewer session.
       if (type === 'issue.mr_review_requested') {

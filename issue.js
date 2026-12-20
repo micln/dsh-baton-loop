@@ -358,8 +358,9 @@ function foldIssueBase(issue, event) {
         seq: event.seq,
       },
     ]
-    const state = payload.state !== undefined && canTransition(ISSUE_TRANSITIONS, issue.state, payload.state)
-      ? payload.state
+    const requested = LEGACY_ISSUE_STATES[payload.state] ?? payload.state
+    const state = requested !== undefined && canTransition(ISSUE_TRANSITIONS, issue.state, requested)
+      ? requested
       : issue.state
     // Moving out of `accepted` invalidates the verdict (a human comment reopens
     // the requirement); the event log still records when it happened.
@@ -481,6 +482,9 @@ function foldIssueBase(issue, event) {
       submittedBy: payload.by ?? null,
       // A new submission is a new thing to review.
       machineReview: null,
+      // A reviewer opened for an earlier submission is stale. Its session is
+      // retired from the event payload; the tombstone check refuses late input.
+      reviewRequest: null,
       updatedAt: ts,
     }
   }
@@ -506,6 +510,7 @@ function foldIssueBase(issue, event) {
       // A rejection keeps its note on the progress record (latest one only).
       ...(accept ? {} : { progress: rejectionProgress(issue, payload, ts) }),
       ...(payload.machine === true ? { machineReview: machineReviewOf(payload, ts) } : {}),
+      reviewRequest: null,
       updatedAt: ts,
     }
   }
@@ -545,7 +550,7 @@ function foldIssueBase(issue, event) {
   // the state stays `awaiting_acceptance`.
   if (type === 'issue.machine_reviewed') {
     if (issue.state !== 'awaiting_acceptance') return issue
-    return { ...issue, machineReview: machineReviewOf(payload, ts), updatedAt: ts }
+    return { ...issue, machineReview: machineReviewOf(payload, ts), reviewRequest: null, updatedAt: ts }
   }
   // Closing is how a stuck requirement releases its agent's slot: without it an
   // in-progress requirement that never gets submitted blocks the queue forever.
@@ -553,6 +558,7 @@ function foldIssueBase(issue, event) {
     if (!canTransition(ISSUE_TRANSITIONS, issue.state, 'closed')) return issue
     return {
       ...issue,
+      reviewRequest: null,
       state: 'closed',
       closedBy: payload.by ?? 'human',
       closedAt: ts,

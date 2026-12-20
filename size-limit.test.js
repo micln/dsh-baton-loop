@@ -52,7 +52,9 @@ const LEGACY = {
   // drawer, its workspace-default lookup and the old-host argument fallback.
   // 7336 (same day) is the UI refresh pass: a shared roleDraftOf builder and
   // the first-bot auto-selection that replaces the blank editor on a fresh tab.
-  'client.js': 7336,
+  // 6959 (2026-12-20) after moving the wire descriptor mirror to the pure-data
+  // client.spec.js chunk (loaded before $mount) and adding dead-letter details.
+  'client.js': 6959,
 }
 
 const dir = new URL('.', import.meta.url)

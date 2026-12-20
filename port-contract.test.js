@@ -9,13 +9,22 @@ import { createDshHost } from './host-dsh.js'
 // changing its promise means adding/changing a case here first.
 
 /** The DSH service shape the adapter consumes, minus everything irrelevant. */
-function createContractDshContext({ systemPrompt = true } = {}) {
+function createContractDshContext({ systemPrompt = true, full = false } = {}) {
   const agents = new Map()
   const eventsBySession = new Map()
+  const sessionsById = new Map()
+  const routes = []
   const createdListeners = []
   const disposedListeners = []
   const definitions = []
   const registry = { list: () => [], async create(path) { throw new Error(`cannot create workspace ${path}`) } }
+  const baseSkills = [{ name: 'base-skill', description: 'Base skill' }]
+  const scopedSkills = [{ name: 'scoped-skill', description: 'Scoped skill' }]
+  const skillService = full ? {
+    list: async ({ scope }) => typeof scope === 'string' ? [...baseSkills, ...scopedSkills] : baseSkills,
+    register: () => () => {},
+  } : undefined
+  const webServer = full ? { register(route) { routes.push(route); return () => {} } } : undefined
 
   function makeRaw(sessionId, meta = {}, agentOptions = {}) {
     const sections = new Map()
@@ -30,6 +39,7 @@ function createContractDshContext({ systemPrompt = true } = {}) {
       ctx: {
         tools: { restrict: () => () => {} },
         get(name) {
+          if (name === 'skills' && skillService !== undefined) return skillService
           if (name !== 'systemPrompt' || !systemPrompt) return undefined
           return {
             section(section) {
@@ -78,16 +88,24 @@ function createContractDshContext({ systemPrompt = true } = {}) {
       list: () => [...agents.values()],
       async create({ sessionId, meta, agentOptions }) {
         const raw = makeRaw(sessionId, meta, agentOptions)
+        sessionsById.set(sessionId, { id: sessionId, agentPreset: meta.agentPreset })
         agents.set(sessionId, raw)
         for (const listener of createdListeners) listener({ agent: raw })
         return rawHandle(raw)
       },
-      async resume() { throw new Error('resume is not exercised by the contract') },
+      async resume({ resumeSessionId, agentOptions, setup }) {
+        const recorded = sessionsById.get(resumeSessionId)
+        if (recorded === undefined) throw new Error(`cannot resume ${resumeSessionId}: session not found`)
+        const raw = makeRaw(resumeSessionId, { cwd: '/project', agentPreset: recorded.agentPreset }, agentOptions)
+        if (typeof setup === 'function') await setup(raw.ctx)
+        agents.set(resumeSessionId, raw)
+        return rawHandle(raw)
+      },
     },
     sessions: { flush: async () => true },
     tools: {
       register: definition => { definitions.push(definition) },
-      getAll: () => definitions,
+      getAll: scope => full && typeof scope === 'string' ? [...definitions, { name: 'scoped_tool' }] : definitions,
     },
     effect: () => {}, provide: () => {}, set: () => {}, plugin: async () => ({}), inject: () => ({ dispose() {} }),
     get(name) {
@@ -95,12 +113,24 @@ function createContractDshContext({ systemPrompt = true } = {}) {
         case 'agentDefaultModel': return { currentSelection: () => ({ provider: 'contract', model: 'contract-1' }) }
         case 'agentPresets': return {
           list: async () => [{ id: 'standard', name: 'Standard' }, { id: 'mini', name: 'Mini' }],
-          mount: async () => {},
-          select: async (raw, preset) => { raw.session.header.agentPreset = preset },
+          mount: async (agentCtx, preset) => { agentCtx.mountedPreset = preset },
+          select: async (raw, preset) => { raw.session.header.agentPreset = preset; sessionsById.set(raw.id, { id: raw.id, agentPreset: preset }) },
+          ...(full ? {
+            acquireScope: async preset => ({
+              key: typeof preset === 'string' && preset !== '' ? `scope:${preset}` : undefined,
+              [Symbol.asyncDispose]: async () => {},
+            }),
+          } : {}),
         }
         case 'sessionQuery': return {
-          readSession: async id => ({ session: { id, agentPreset: 'standard' }, events: eventsBySession.get(id) ?? [] }),
+          readSession: async id => ({ session: sessionsById.get(id) ?? { id, agentPreset: undefined }, events: eventsBySession.get(id) ?? [] }),
         }
+        case 'llm': return full ? {
+          listProviders: () => [{ id: 'provider-a', name: 'Provider A' }],
+          listModels: async id => id === 'provider-a' ? [{ id: 'model-a', name: 'Model A' }] : [],
+        } : undefined
+        case 'webServer': return webServer
+        case 'skills': return skillService
         case 'workspaceRegistry': return registry
         case 'systemPrompt': return systemPrompt ? { section: () => () => {} } : undefined
         default: return undefined
@@ -114,6 +144,7 @@ function createContractDshContext({ systemPrompt = true } = {}) {
   }
   /** Test-only probe: the live system prompt sections of one session. */
   ctx.systemPromptSections = id => [...(agents.get(id)?.systemPromptSections?.values() ?? [])].map(section => ({ ...section }))
+  ctx.routes = routes
   return ctx
 }
 
@@ -165,6 +196,18 @@ function contract(label, makeHost) {
     assert.equal(host.agentRuntime.get('s4'), undefined)
     assert.ok(!host.agentRuntime.list().includes(created.agent))
     assert.deepEqual(disposed, ['s4'])
+  })
+
+  test(`${label}: resume restores a disposed session's preset and new model options`, async () => {
+    const { host } = await makeHost()
+    const created = await host.agentRuntime.create({ sessionId: 's-resume', meta: { cwd: '/project', agentPreset: 'standard' }, agentOptions: { provider: 'p', model: 'm' } })
+    await created.dispose()
+    const resumed = await host.agentRuntime.resume({ sessionId: 's-resume', agentOptions: { provider: 'p2', model: 'm2' } })
+    assert.equal(resumed.agent.id, 's-resume')
+    assert.deepEqual(resumed.agent.info(), { preset: 'standard', cwd: '/project' })
+    assert.deepEqual(resumed.agent.creationModel(), { provider: 'p2', model: 'm2' })
+    assert.equal(host.agentRuntime.get('s-resume'), resumed.agent)
+    await resumed.dispose()
   })
 
   test(`${label}: defaultModel / presets / selectPreset / sessionModel`, async () => {
@@ -227,14 +270,64 @@ function contract(label, makeHost) {
   })
 }
 
-contract('host-memory', async () => {
-  const host = createMemoryHost({ defaultModel: { provider: 'contract', model: 'contract-1' } })
-  return { host, sectionsOf: id => host.systemPromptSections(id) }
+contract('host-memory', async (options = {}) => {
+  const webServer = options.full ? { routes: [], register(route) { this.routes.push(route); return () => {} } } : undefined
+  const host = createMemoryHost({
+    defaultModel: { provider: 'contract', model: 'contract-1' },
+    ...(options.full ? {
+      models: [{ id: 'provider-a', name: 'Provider A', models: [{ id: 'model-a', name: 'Model A' }] }],
+      skills: [{ name: 'base-skill', description: 'Base skill' }],
+      presetSkills: [{ name: 'scoped-skill', description: 'Scoped skill' }],
+      presetTools: ['scoped_tool'],
+      webServer,
+    } : {}),
+  })
+  return { host, routes: webServer?.routes, sectionsOf: id => host.systemPromptSections(id) }
 })
-contract('host-dsh adapter', async () => {
-  const ctx = createContractDshContext()
-  return { host: createDshHost(ctx), sectionsOf: id => ctx.systemPromptSections(id) }
+contract('host-dsh adapter', async (options = {}) => {
+  const ctx = createContractDshContext(options.full ? { full: true } : {})
+  return { host: createDshHost(ctx), routes: ctx.routes, sectionsOf: id => ctx.systemPromptSections(id) }
 })
+
+for (const [label, makeHost] of [
+  ['host-memory', async options => {
+    const webServer = { routes: [], register(route) { this.routes.push(route); return () => {} } }
+    const host = createMemoryHost({
+      defaultModel: { provider: 'contract', model: 'contract-1' },
+      models: [{ id: 'provider-a', name: 'Provider A', models: [{ id: 'model-a', name: 'Model A' }] }],
+      skills: [{ name: 'base-skill', description: 'Base skill' }],
+      presetSkills: [{ name: 'scoped-skill', description: 'Scoped skill' }],
+      presetTools: ['scoped_tool'],
+      webServer,
+    })
+    return { host, routes: webServer.routes }
+  }],
+  ['host-dsh adapter', async () => {
+    const ctx = createContractDshContext({ full: true })
+    return { host: createDshHost(ctx), routes: ctx.routes }
+  }],
+]) {
+  test(`${label}: model catalog, preset-scoped skills/tools and http.register`, async () => {
+    const { host, routes } = await makeHost()
+    assert.equal(host.models.available(), true)
+    assert.deepEqual(host.models.providers().map(provider => provider.id), ['provider-a'])
+    assert.deepEqual(await host.models.list('provider-a'), [{ id: 'model-a', name: 'Model A' }])
+    assert.equal(host.http.available(), true)
+    const route = { path: '/contract', auth: 'anonymous', handler() {} }
+    assert.equal(host.http.register(route), true)
+    assert.equal(routes.length, 1)
+    assert.equal(routes[0], route)
+    host.toolPolicy.register({ name: 'global_tool', description: '', parameters: {}, execute() {} })
+    assert.deepEqual(await host.toolPolicy.catalogNames(undefined), ['global_tool'])
+    assert.deepEqual(await host.toolPolicy.catalogNames('standard'), ['global_tool', 'scoped_tool'])
+    assert.deepEqual((await host.toolPolicy.skillCatalog(['/project'], 'standard')).map(skill => skill.name), ['base-skill', 'scoped-skill'])
+    const created = await host.agentRuntime.create({ sessionId: 's-full', meta: { cwd: '/project', agentPreset: 'standard' }, agentOptions: { provider: 'p', model: 'm' } })
+    assert.equal(created.agent.skillsAvailable(), true)
+    assert.ok((await created.agent.listSkills('/project')).map(skill => skill.name).includes('base-skill'))
+    const dispose = created.agent.hideSkill({ name: 'base-skill', description: '', content: '', invocation: {} })
+    dispose()
+  })
+}
 
 test('both hosts: a missing systemPrompt capability degrades to unavailable', async () => {
   const memory = createMemoryHost({ defaultModel: { provider: 'contract', model: 'contract-1' }, systemPrompt: false })

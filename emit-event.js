@@ -13,6 +13,7 @@ import { realpathSync } from 'node:fs'
 import { sep } from 'node:path'
 import { eventIdOf, normalizeEvent } from './bus.js'
 import { foldIssue, foldTask } from './issue.js'
+import { validateRecord } from './project-files.js'
 
 /**
  * @param {object} deps
@@ -76,6 +77,39 @@ async function emitSerial(input, expectedIssue, expectedAutoAssignment) {
   const intentKey = `projectWrite-${createHash('sha256').update(project.workspace.path).digest('hex')}`
   const info = { eventId: sharedId, localEventId: checked.event.id, type: input.type, subject: input.subject ?? null, createdAt: Date.now() }
   const intent = { ...info, kind: 'projectWrite', version: 1, root: project.workspace.path }
+  // Preflight everything that will be written before the project intent is
+  // created. A malformed id or record must fail this request cleanly instead of
+  // leaving an intent + partial event that quarantines the whole project.
+  const { cwd: _cwd, workspacePath: _workspacePath, workspaceId: _workspaceId, workspaceTitle: _workspaceTitle, ...portablePayload } = checked.event.payload
+  const shared = { ...checked.event, id: sharedId, payload: portablePayload }
+  delete shared.seq
+  for (const field of ['causationId', 'correlationId']) {
+    const reference = shared[field]
+    if (reference !== undefined) {
+      const mapped = runtime.store.get('meta', `sharedEvent:${reference}`)?.value
+      if (mapped) shared[field] = mapped
+      else { delete shared[field]; shared[`unresolved${field[0].toUpperCase()}${field.slice(1)}`] = reference }
+    }
+  }
+  validateRecord('events', sharedId, shared)
+  const augmented = { ...checked.event, payload: { ...payload, workspaceId: project.workspace.id, workspaceTitle: project.workspace.title, workspacePath: project.workspace.path } }
+  let nextIssue
+  if (issueId && (input.type.startsWith('issue.') || input.type === 'task.dispatched')) {
+    const next = foldIssue(issue, augmented)
+    if (next !== undefined && next !== issue) {
+      const { workspaceId, workspaceTitle, workspacePath, cwd, ...portable } = next
+      portable.comments = portable.comments.map(({ seq, ...comment }) => comment)
+      nextIssue = validateRecord('issues', issueId, portable)
+    }
+  }
+  let nextTask
+  if (taskId && input.type.startsWith('task.')) {
+    const next = foldTask(task, augmented)
+    if (next !== undefined && next !== task) {
+      const { workspaceId, workspaceTitle, workspacePath, cwd, ...portable } = next
+      nextTask = validateRecord('tasks', taskId, portable)
+    }
+  }
   runtime.store.put('meta', intentKey, { value: intent })
   if (!await runtime.store.flush()) throw new Error(`cannot persist project write intent: ${runtime.store.lastWriteError}`)
   let stage = 'project intent'
@@ -83,35 +117,14 @@ async function emitSerial(input, expectedIssue, expectedAutoAssignment) {
     if (!projectAvailable({ workspacePath: project.workspace.path })) throw new Error('project ownership lost before write')
     const token = project.files.beginIntent(info)
     stage = 'event'
-    const { cwd: _cwd, workspacePath: _workspacePath, workspaceId: _workspaceId, workspaceTitle: _workspaceTitle, ...portablePayload } = checked.event.payload
-    const shared = { ...checked.event, id: sharedId, payload: portablePayload }
-    delete shared.seq
-    for (const field of ['causationId', 'correlationId']) {
-      const reference = shared[field]
-      if (reference !== undefined) {
-        const mapped = runtime.store.get('meta', `sharedEvent:${reference}`)?.value
-        if (mapped) shared[field] = mapped
-        else { delete shared[field]; shared[`unresolved${field[0].toUpperCase()}${field.slice(1)}`] = reference }
-      }
-    }
     project.files.write('events', sharedId, shared)
-    const augmented = { ...checked.event, payload: { ...payload, workspaceId: project.workspace.id, workspaceTitle: project.workspace.title, workspacePath: project.workspace.path } }
-    if (issueId && (input.type.startsWith('issue.') || input.type === 'task.dispatched')) {
-      const next = foldIssue(issue, augmented)
-      if (next !== undefined && next !== issue) {
-        stage = 'issue'
-        const { workspaceId, workspaceTitle, workspacePath, cwd, ...portable } = next
-        portable.comments = portable.comments.map(({ seq, ...comment }) => comment)
-        project.files.write('issues', issueId, portable)
-      }
+    if (nextIssue !== undefined) {
+      stage = 'issue'
+      project.files.write('issues', issueId, nextIssue)
     }
-    if (taskId && input.type.startsWith('task.')) {
-      const next = foldTask(task, augmented)
-      if (next !== undefined && next !== task) {
-        stage = 'task'
-        const { workspaceId, workspaceTitle, workspacePath, cwd, ...portable } = next
-        project.files.write('tasks', taskId, portable)
-      }
+    if (nextTask !== undefined) {
+      stage = 'task'
+      project.files.write('tasks', taskId, nextTask)
     }
     stage = 'local queue'
     runtime.domainOwner.verify()

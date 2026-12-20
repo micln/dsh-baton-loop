@@ -8,7 +8,7 @@
 import { randomUUID } from 'node:crypto'
 import { commentEvent, completionEvent, dispatchEvent } from './commands.js'
 import { acceptanceGaps, parseCriteria } from './issue.js'
-import { machineReviewRoute } from './auto-review.js'
+import { machineReviewRoute, reviewerSessionKey } from './auto-review.js'
 import { ciGaps, prOf } from './ci-link.js'
 import { clip, progressPatch, readProgress, PROGRESS_REJECTION_LIMIT } from './progress.js'
 
@@ -41,6 +41,8 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
   }
 
   return {
+    /** Give a requirement a fresh autonomous wake budget (shared by panel/tool paths). */
+    resetWakeBudget,
     /** Assign a requirement to an agent: pool -> ready, then the queue decides when it starts. */
     async assignIssue({ issueId, assignee, by }) {
       const issue = runtime.store.get('issues', issueId)?.issue
@@ -127,22 +129,35 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
       const issue = runtime.store.get('issues', issueId)?.issue
       if (issue === undefined) throw new Error(`no such requirement: ${issueId}`)
       if (issue.state === 'closed') return issue
+      const who = by ?? internal().humanActor
+      const previousReviewerSessionId = issue.reviewRequest?.sessionId
       await emit({
         source: 'workbench',
         type: 'issue.closed',
         dedupeKey: commandKey('issue.closed', issueId),
         partition: `issue:${issueId}`,
         subject: { kind: 'issue', id: issueId },
-        payload: { issueId, by: by ?? 'human', note, summary: '需求已结束' },
+        payload: {
+          issueId,
+          by: who,
+          bySessionId: who === internal().humanActor ? internal().humanActor : undefined,
+          note,
+          ...(typeof previousReviewerSessionId === 'string' && previousReviewerSessionId !== ''
+            ? { previousReviewerSessionId }
+            : {}),
+          summary: '需求已结束',
+        },
       })
       await internal().pumpNow()
       return runtime.store.get('issues', issueId)?.issue
     },
     /** Clear a block: the requirement returns to where it stopped. */
-    async unblockIssue(issueId, note, by) {
+    async unblockIssue(issueId, note, by, bySessionId) {
       const issue = runtime.store.get('issues', issueId)?.issue
       if (issue === undefined) throw new Error(`no such requirement: ${issueId}`)
       if (issue.state !== 'blocked') return issue
+      const who = by ?? internal().humanActor
+      const actorSession = bySessionId ?? (who === internal().humanActor ? internal().humanActor : undefined)
       await resetWakeBudget(issueId)
       await emit({
         source: 'workbench',
@@ -150,7 +165,7 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
         dedupeKey: commandKey('issue.unblocked', issueId),
         partition: `issue:${issueId}`,
         subject: { kind: 'issue', id: issueId },
-        payload: { issueId, by: by ?? 'human', note, summary: '需求已解除阻塞' },
+        payload: { issueId, by: who, bySessionId: actorSession, note, summary: '需求已解除阻塞' },
       })
       await internal().pumpNow()
       return runtime.store.get('issues', issueId)?.issue
@@ -168,14 +183,35 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
       const issue = runtime.store.get('issues', issueId)?.issue
       if (issue === undefined) throw new Error(`no such requirement: ${issueId}`)
       if (verdict !== 'accept' && verdict !== 'reject') throw new Error('verdict must be accept or reject')
-      // Waiting at a stage gate, not for final acceptance: accept advances the stage.
-      if (stageGate?.gated(issue)) return stageGate.decide({ issue, verdict, by, bySessionId, note })
       // A session cannot sign off its own work. Both identities matter: the
       // session the requirement ran in, and the session that submitted it
       // (older snapshots may record a different submitter). Both checks run
       // before the emit so a refused verdict leaves no event and no state change behind.
-      const selfReview = typeof bySessionId === 'string' && bySessionId !== ''
-        && (bySessionId === issue.leadSessionId || bySessionId === issue.submittedBy)
+      const actorSession = bySessionId ?? (by === internal().humanActor ? internal().humanActor : undefined)
+      const selfReview = typeof actorSession === 'string' && actorSession !== ''
+        && actorSession !== internal().humanActor
+        && (actorSession === issue.leadSessionId || actorSession === issue.submittedBy)
+      // A reviewer session opened for an older submission (or for a review that
+      // already ended) is a tombstone. Its late verdict must not become an
+      // independent acceptance of newer work or reopen an accepted requirement.
+      if (!selfReview && typeof bySessionId === 'string' && bySessionId !== '' && bySessionId !== internal().humanActor) {
+        const opened = runtime.store.get('meta', reviewerSessionKey(bySessionId))?.value
+        const current = issue.reviewRequest
+        if (opened !== undefined && (opened.issueId !== issueId || current?.sessionId !== bySessionId
+          || current?.submittedEventId !== opened.submittedEventId)) {
+          throw new Error('stale reviewer: this review session belongs to an older submission; no verdict was recorded')
+        }
+        // A reviewer opened for an earlier submission may have no tombstone in
+        // data written before tombstones existed (or after a legacy upgrade).
+        if (typeof current?.sessionId === 'string' && current.sessionId !== '' && current.sessionId !== bySessionId) {
+          throw new Error('stale reviewer: this review session belongs to an older submission; no verdict was recorded')
+        }
+      }
+      // Waiting at a stage gate, not for final acceptance: accept advances the stage.
+      if (stageGate?.gated(issue)) return stageGate.decide({ issue, verdict, by, bySessionId, note })
+      if (issue.state === 'accepted' || issue.state === 'closed') {
+        throw new Error(`no final review is pending for this requirement (state: ${issue.state}); no verdict was recorded`)
+      }
       if (verdict === 'accept' && selfReview) {
         throw new Error('owning session cannot accept its own requirement; ask another agent or accept it from the panel')
       }
@@ -186,7 +222,7 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
       }
       // The reviewer bot opened for this submission (auto-review.js): with a
       // human keeping the final verdict, its accept is only a pre-review.
-      const { route, machine } = machineReviewRoute({ issue, bySessionId, verdict, humanFinal: knob(issue, 'humanFinalAcceptance') })
+      const { route, machine } = machineReviewRoute({ issue, bySessionId: actorSession, verdict, humanFinal: knob(issue, 'humanFinalAcceptance') })
       // One note, two homes: a rejection's note lands on the progress record
       // (progress.js), an acceptance keeps it on `acceptedNote`, and a reviewer
       // bot's verdict also keeps it on `machineReview`.
@@ -200,7 +236,13 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
             dedupeKey: commandKey('issue.machine_reviewed', issueId),
             partition: `issue:${issueId}`,
             subject: { kind: 'issue', id: issueId },
-            payload: { issueId, verdict, by, bySessionId, reviewerSessionId: bySessionId, note: reviewNote, summary: '机器初审通过，等人终审' },
+            payload: {
+              issueId, verdict, by, bySessionId, reviewerSessionId: bySessionId,
+              ...(typeof issue.reviewRequest?.sessionId === 'string' && issue.reviewRequest.sessionId !== ''
+                ? { previousReviewerSessionId: issue.reviewRequest.sessionId }
+                : {}),
+              note: reviewNote, summary: '机器初审通过，等人终审',
+            },
           })
           await internal().pumpNow({ promote: false })
         } finally {
@@ -224,8 +266,11 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
             issueId,
             verdict,
             by,
-            bySessionId,
+            bySessionId: actorSession,
             reviewerSessionId: bySessionId ?? null,
+            ...(typeof issue.reviewRequest?.sessionId === 'string' && issue.reviewRequest.sessionId !== ''
+              ? { previousReviewerSessionId: issue.reviewRequest.sessionId }
+              : {}),
             // Recorded so the fold can tell an independent verdict from the
             // owner accepting itself, and a human override from a clean accept.
             independent: !selfReview,
@@ -343,6 +388,7 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
       const issue = internal().getIssue(issueId)
       if (issue === undefined) throw new Error(`no such issue: ${issueId}`)
       const who = actor ?? internal().humanActor
+      const actorSession = bySessionId ?? (who === internal().humanActor ? internal().humanActor : undefined)
       // A human speaking again after acceptance is new work, not a note on a
       // finished requirement (issue-2c4f93b9: the board still said "accepted"
       // while the follower session was working and then waiting for an answer).
@@ -359,7 +405,7 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
           issueId,
           body,
           actor: who,
-          bySessionId,
+          bySessionId: actorSession,
           state: reopen ? 'in_progress' : state,
           labels,
           assignee,
@@ -446,6 +492,15 @@ export function createCommands({ runtime, config, emit, commandKey, getRole, lis
       const event = await internal().emit(completionEvent({ taskId, summary, result, bySessionId }))
       await internal().pumpNow()
       return { taskId, eventId: event.event.id, state: internal().getTask(taskId)?.state }
+    },
+    /** Requeue one dead-lettered event (rewinds that subscription; see Bus.retryDeadLetter). */
+    async retryDeadLetter(key) {
+      if (typeof key !== 'string' || key === '') throw new Error('dead letter key is required')
+      const result = runtime.bus.retryDeadLetter(key)
+      if (!result.retried) return result
+      if (!await runtime.store.flush()) throw new Error(`cannot persist dead-letter retry: ${runtime.store.lastWriteError}`)
+      await internal().pumpNow()
+      return result
     },
   }
 }

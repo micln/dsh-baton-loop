@@ -7,6 +7,7 @@
 import { basename } from 'node:path'
 import { buildFlows } from './flows.js'
 import { toPathKey } from './store.js'
+import { eventIdOf } from './bus.js'
 
 /** Page size the event list defaults to; the panel asks for one page at a time. */
 const EVENT_PAGE = 100
@@ -152,7 +153,7 @@ export function createQueries({ agentRuntime, teams, runtime, refreshProjects, l
       refreshProjects()
       const rows = (runtime.store?.entries('issues') ?? []).map(([, row]) => row.issue)
       const filtered = rows
-        .filter(issue => state === undefined || issue.state === state)
+        .filter(issue => state === undefined || issue.state === (state === 'open' ? 'pool' : state === 'done' ? 'accepted' : state))
         .filter(issue => label === undefined || issue.labels.includes(label))
         .filter(issue => workspace === undefined || workspace === null || workspaceIdOf(issue) === workspace)
         .sort((left, right) => right.updatedAt - left.updatedAt)
@@ -352,7 +353,22 @@ export function createQueries({ agentRuntime, teams, runtime, refreshProjects, l
       return rows.slice(0, limit ?? 20)
     },
     deadLetters() {
-      return runtime.bus === undefined ? [] : runtime.bus.deadLetters()
+      if (runtime.bus === undefined) return []
+      return runtime.bus.deadLetters().map(letter => {
+        const match = /^(.+)-(\d+)$/.exec(letter.key)
+        const seq = Number(match?.[2])
+        const event = Number.isSafeInteger(seq) ? runtime.store.get('log', eventIdOf(seq))?.event : undefined
+        return {
+          ...letter,
+          subscriptionId: match?.[1] ?? null,
+          seq: Number.isSafeInteger(seq) ? seq : null,
+          eventId: event?.id ?? null,
+          type: event?.type ?? null,
+          source: event?.source ?? null,
+          partition: event?.partition ?? null,
+          subject: event?.subject ?? null,
+        }
+      })
     },
   }
 

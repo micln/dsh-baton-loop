@@ -4,7 +4,7 @@
 
 A durable event bus, GitHub-style issues with a comment stream, and explicit wake decisions for your DeepSeek Harness agents. A requirement is a relay baton: hand it to an agent, take it back for acceptance.
 
-**Project storage integration is in progress.** The storage model below describes the intended integration; migration and end-to-end verification are not yet complete.
+Project storage under `.baton/` is the default runtime path: versioned state files are authoritative, individual writes are locked and atomic, and a failed write is reported without overwriting the last valid snapshot. Automated tests cover the state, recovery and migration paths; real-host verification and an actual offline migration of your legacy data still depend on your environment (see Status).
 
 English | [中文](README.zh.md)
 
@@ -25,12 +25,14 @@ DSH already knows how to run an agent in a session. It does not know *what* shou
 | `baton_progress_update` | Record an issue's progress: what was tried, what blocks it, what comes next (plus optional notes). Wakes nobody and changes no state; `baton_issue_get` reads it back. |
 | `baton_task_dispatch` | Dispatch a task to a reused session, or open a fresh one on an agent preset or as a bot (a bot id keeps the default preset and applies the bot's prompt and tool policy). |
 | `baton_task_complete` | Close a task; completion returns to the session that dispatched it. |
-| `baton_bus_emit` / `baton_bus_tail` | Emit an arbitrary event onto the bus / read the newest events. |
+| `baton_bus_emit` / `baton_bus_tail` | Emit an external/custom event onto the bus / read the newest events. Built-in lifecycle event types are refused here; use the matching issue/task tools so gates, evidence and provenance are enforced. |
 | Issue board | A full page in the shell (`main` panel) reached from a sidebar row: issue list, comment stream, comment box and wake decisions. |
 | HTTP ingress | `POST /workbench/ingress/generic` and `POST /workbench/ingress/github` (optional HMAC; GitHub signs with `x-hub-signature-256`; request body capped at 256 KiB, larger gets 413). |
 | MCP endpoint | `POST /mcp` (streamable HTTP MCP, Bearer token, off by default; MCP tool names are unprefixed — see [`docs/MCP.md`](docs/MCP.md)). |
 
 The panel, HTTP ingress and MCP endpoint need a host with a web server (the `web` and `desktop` profiles). In a headless profile the bus, the tools, and the storage still work — the plugin is built to install anywhere and degrade quietly.
+
+The issue tools follow the live state machine: `pool`, `ready`, `in_progress`, `blocked`, `awaiting_acceptance`, `accepted`, `closed`. `baton_issue_list` and `baton_issue_comment` also accept the legacy aliases `open` (→ `pool`) and `done` (→ `accepted`); stored states are always the current names. `baton_issue_unblock` resets the issue's automatic wake budget just like unblocking in the panel.
 
 The board is a shell page, not a floating drawer: it registers a `main` panel and a `sidebar.panellist` row under the same id, so clicking the row opens it in the centre column next to the shipped Plugins page. Add `?wbdebug=1` to the app URL to trace where the client half stopped.
 
@@ -70,7 +72,7 @@ node migrate-lean.mjs --project <abs-project> --source <abs-domain-dir> [--sourc
 # repeat with --apply to write .baton/{issues,tasks,events} and the cutover marker (meta/projectStorageV1) in --domain
 ```
 
-The older strict `migration.js` / `strict-import.js` are unfinished drafts and are not used.
+The older strict `migration.js` / `strict-import.js` are unfinished drafts: they are not used and are not included in the npm package. `migrate-lean.mjs` is included.
 
 ## The panel, in one minute
 
@@ -189,6 +191,8 @@ A bot's **prompt** is an agent-scoped system prompt section (`workbench:bot-role
 
 A bot is a named definition, not a DSH session: it has a prompt, concurrency capacity, optional model, a tool policy, and whitelists for **MCP servers** and **skills**. There is no separate capability-description field: the **first line of the prompt** is the one-line summary other bots see in their roster — write what it is good at there, then the instructions on the following lines. The panel's **Bots** tab edits these properties; the **New bot** button sits under the bot list, a bot's **id** is generated (`bot-` plus 8 random base36 characters) and shown as a compact read-only line (requirements and dispatch refer to the bot by this id), and the list badges every bot as **Global** or **Project · <project>**. A new bot is either **global** (stored in the local `baton` storage domain, available everywhere) or **project-level** (stored in `<project>/.baton/bots.json` and travelling with the project); its scope is chosen when it is created and cannot be edited afterwards. Every bot also has a **Disable this bot** switch: disabled bots leave rosters and `baton_bot_list`, cannot be assigned new work and start no new sessions, while sessions already running continue; untick it to bring the bot back. A fresh install seeds a six-bot development squad as global bots — 大总管 `steward`, 产品经理 `pm`, 架构师 `architect`, 开发工程师 `developer`, 测试工程师 `tester`, 审查员 `verifier`. Seed ids avoid common host preset names (`dev`, `reviewer`, …) because a bot wins a name collision with a preset. Historical internal fields and storage keys may still say `role`; they are not a separate bot namespace.
 
+A bot's optional **model** applies to every session opened for that bot — requirement worker sessions, fresh task dispatches and automatic-review sessions. The host model catalog resolves a bare model id or `provider/model`; a configured model that the catalog does not offer makes the session start fail instead of silently using the harness default (the auto-review path records a skip). A blank model follows the harness default or `agentDefaults`.
+
 Every bot's agent-scoped prompt section also carries a compact **roster** of the other bots: `id（name）：summary`, where the summary is the first line of that bot's prompt (clipped to 80 characters). It lists who exists, what each is good at, and points to `baton_bot_list` for the full profile and to `baton_issue_assign` / `baton_task_dispatch` for handing work over. `baton_bot_list` returns each bot's derived `summary`, `prompt`, tool policy, `mcp`/`skills` whitelists, concurrency limit `load`, and the live in-progress count `running`, so a dispatcher can pick by capability and spare capacity. Another bot's edit refreshes your roster on the next wake (the policy apply); a bot never lists itself and disabled bots are left out of the roster and `baton_bot_list`. On hosts without agent-scoped system prompts the first-wake fallback still carries only the bot's own prompt — the roster is reachable there only through `baton_bot_list`.
 
 A bot can have an avatar (one emoji or character); otherwise its name's first character is used. The editor offers a palette, and the avatar's hover/focus card shows the bot's details. Tools, MCP servers and Skills are tick grids in the editor, all ticked by default: untick an item to remove it from that bot's sessions. On DSH 0.3 a preset mounts its own local tools and skill providers in the preset scope, so the catalog reads the merged **global + wake preset** view (the tool grid is no longer blank). The tool policy card has a search box to filter tools by name; a failed restriction means Baton does not wake the session, but a failed host creation hook cannot prove independent external calls to that session are blocked.
@@ -199,8 +203,6 @@ A bot can have an avatar (one emoji or character); otherwise its name's first ch
 - **Older bots**: a bot without these fields stays unrestricted (everything available). `mcp` / `skills` are whitelist arrays: `null`/absent means all, an empty array allows none. A legacy `allow` / `deny` list may still name MCP tools: those names are ignored now (the MCP server selection wins) and are dropped the next time the tool ticks are edited. `baton_bot_save` and the `botSave`/`roleSave` RPCs accept the same selection (the RPC takes JSON array strings; an empty string means all).
 - If applying the tool, MCP or skills policy fails, Baton does not wake the session. A failed host creation hook does not prove that independent external calls to that session are blocked. When an older host does not know the new MCP/skills arguments, the panel refuses to silently drop a changed selection and asks you to restart DSH before saving.
 The bot tools are `baton_bot_list`, `baton_bot_save`, and `baton_bot_bind`; binding takes `sessionId` and optional `botId`. `baton_bot_list` returns the enabled bots with a derived `summary` (the prompt's first line), `scope`/`workspaceTitle`, capabilities and current load — it is the place to check capabilities before assigning work. `baton_bot_save` accepts an optional `disabled` flag; the `botSave`/`roleSave` RPCs also carry `disabled`, `scope` and `workspace` (old hosts that reject the new arguments keep working through a fallback unless the user actually chose a project scope or disabled state, which then asks for a DSH restart).
-
-A fresh install seeds two bots: `steward` (the dispatcher; automatic assignment takes the first bot) and `verifier` (the independent reviewer that re-checks acceptance criteria and re-runs commands when needed). Their prompts start with a one-line capability summary, followed by the full instructions.
 
 A delivered decision reads `#seq event type · level → target`: the level is a phrase ("producer named the session", "task completion", "requirement session", "rule", "unrouted"), the event type says which step it was (requirement created, assigned, started, submitted…), and the target is the session title — or "unknown session" when the decision carries no session id, never an empty shell. A suppressed one shows `#seq event type` and a "blocked: gate" pill naming the gate that stopped it (cascade depth, quiet hours, budget, concurrent wakes, the session waking itself, or nothing matched), plus a plain-words outcome where one exists, e.g. "→ nothing could be woken: no follower session or matching rule yet". These sequence numbers are local; wake counts and their display need verification after the storage integration.
 
@@ -237,7 +239,7 @@ Agents use the tools; humans use the panel (or the tools, in a headless profile)
 1. An agent opens an issue: `baton_issue_create` with a title and body.
 2. A human comments in the panel. The comment is an `issue.commented` event. The consumer decides: an issue with a primary session wakes that session; an issue without one records an unrouted decision and wakes nobody.
 3. The woken agent reads the comment (`baton_issue_get`), dispatches work (`baton_task_dispatch`), and reports back (`baton_task_complete`).
-4. Every wake, every suppression, and every dead letter stays visible in the decision log.
+4. Every wake and every suppression stays visible in the decision log. A dead letter is listed in the **Events** tab with its event type, sequence, subscription, attempt count and last error; **Retry from this event** requeues that subscription from the event (later events may also be replayed; wake intents keep delivered wakes idempotent).
 
 ### Waking on a timer
 
@@ -245,9 +247,9 @@ The bus has no scheduler of its own on purpose: DSH already schedules, and a sec
 timer would only race it. Two recipes cover both kinds of timed wake.
 
 1. **Inside DSH** — a schedule task delivers its prompt to a session; that turn calls
-   `baton_bus_emit` (optionally with `payload.wake` to name the destination) and the
-   event enters the bus like any other. The task's own session can be the judge:
-   let it decide whether the event deserves a wake.
+   `baton_bus_emit` with an `external.received` or custom event type and the event
+   enters the bus like any other. A matching rule decides whether and where it wakes;
+   the task's own session can also be the judge.
 2. **Outside DSH** — `launchd`/`cron` posts to `POST /workbench/ingress/generic`.
    The route only normalizes and appends; the decision still happens in the bus.
 
@@ -273,7 +275,7 @@ MCP tool names are unprefixed (`issue_create`, `issue_comment`, …) and come fr
 
 ### Configuration
 
-Machine-local state (bus log, cursors, bots, global settings) lives in the host's `baton` storage domain; project business data lives in `<project>/.baton/`. `config.strictStoragePath` is an optional, unfinished alternative backend.
+Machine-local state (bus log, cursors, bots, global settings) lives in the host's `baton` storage domain; project business data lives in `<project>/.baton/`. The default backend takes a cross-process owner lock at `$DSH_HOME/storages/baton.lock` (or `config.domainLockPath`) before opening; a second live instance against the same domain fails its boot with `domain already owned`. `config.strictStoragePath` is an optional experimental backend with its own initialized directory and `owner.lock`; it is not needed for normal use.
 
 ```yaml
 workbench:
@@ -323,6 +325,8 @@ rules:
     wake: { mode: reuse, sessionId: session-abc }
 ```
 
+Both `rules` and the older `rulesSeed` are accepted (a non-empty `rulesSeed` wins). `config.rules` is read at boot only when the stored `rules` table is empty; after that, stored rules win. `when` supports `source`, `type`, `typePrefix`, `partition`, `partitionPrefix` and `label`. `partition` is an exact match unless it ends in `*`, which matches a prefix. `wake` is an alias of `then` and takes the same `{ mode, sessionId?, preset? }` action.
+
 ## Development
 
 ```sh
@@ -330,17 +334,19 @@ npm test          # node --test, no network, no install needed
 npm pack --dry-run
 ```
 
-Layout: `index.js` (host plugin: wiring, boot/dispose and the outward api) with its parts in `dispatch-loop.js` (bus pump and dispatch: ordered wake starts with background concurrent settles), `emit-event.js` (single event write path), `projects.js` (`.baton/` snapshots), `settings-api.js`, `roles.js`, `queue.js`, `liveness.js`, `agent-sessions.js`, `wake.js` / `wake-message.js`, `queries.js`, `commands-api.js`, `ingress-http.js`, `plugin-config.js`, `restart.js`; `workspace-sync.js` (keeps sessions grouped under the workspace that owns their cwd), `bus.js` (envelope, claim/lease, contiguous cursors, dead letters), `policy.js` (decision chain + gates), `issue.js` (issue/task state-machine helpers), `flows.js` (state/event model definitions: states, events, triggers, consumers, designed moves), `store.js` (storage-domain tables with a synchronous shadow), `tools.js` + `tools-progress.js` + `tools-ci.js` (the eighteen tools), `ci-link.js` (CI/PR linking and the CI gate), `mr-link.js` (MR comment and new-commit review linking), `mr-watch.js` (MR auto-discovery via the local gh/glab/gt CLI), `progress.js` (issue progress records), `commands.js` (payload builders shared by tools and panel), `service.js` + `wire.js` + `typert.js` (the Remote surface), `client.js` (browser bundle).
+Layout: `index.js` (host plugin: wiring, boot/dispose and the outward api) with its parts in `dispatch-loop.js` (bus pump and dispatch: ordered wake starts with background concurrent settles), `emit-event.js` (single event write path), `projects.js` (`.baton/` snapshots), `settings-api.js`, `roles.js`, `queue.js`, `liveness.js`, `agent-sessions.js`, `wake.js` / `wake-message.js`, `queries.js`, `commands-api.js`, `ingress-http.js`, `plugin-config.js`, `restart.js`; `workspace-sync.js` (keeps sessions grouped under the workspace that owns their cwd), `bus.js` (envelope, claim/lease, contiguous cursors, dead letters and retry), `raw-events.js` (guard against lifecycle injection through raw entry points), `policy.js` (decision chain + gates), `issue.js` (issue/task state-machine helpers), `flows.js` (state/event model definitions: states, events, triggers, consumers, designed moves), `store.js` (storage-domain tables with a synchronous shadow), `tools.js` + `tools-progress.js` + `tools-ci.js` (the nineteen tools), `ci-link.js` (CI/PR linking and the CI gate), `mr-link.js` (MR comment and new-commit review linking), `mr-watch.js` (MR auto-discovery via the local gh/glab/gt CLI), `progress.js` (issue progress records), `commands.js` (payload builders shared by tools and panel), `service.js` + `wire.js` + `typert.js` (the Remote surface), `client.js` (browser bundle) with pure-data chunks `client.spec.js`, `client.dicts.js` and `client.styles.js`, and `migrate-lean.mjs` (offline legacy migration).
 
 The architecture has three layers: **core** (`bus/policy/issue/flows/stages/progress/settings/project-files/...`; imports only `node:*` and other core modules) → **ports** ([`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §2: agentRuntime, toolPolicy, workspaces+sessions, models, http, storage; `port-contract.test.js` pins their shared semantics) → **adapters** (`host-dsh.js` is the only DSH adapter, `index.js` is the composition root, `client*.js` is the DSH client shell). Host calls are allowed only in `arch-boundary.test.js`'s `ALLOWED` list; a core module that mentions `ctx` or a DSH service name fails the test. `ALLOWED` is a ratchet — it may only shrink. The goal is that another harness or a standalone app replaces adapters and the composition root, never the core.
 
 `WB_DEBUG=1` writes a boot trace to `/tmp/wb-workbench-debug.log`.
 
+The client chunks are pure data fetched with `require.async` after `client.js` loads. Because the host hashes only the main client file, editing a chunk needs a main-bundle revision bump to take effect: run `npm run watch:client` while developing, or `touch client.js` after the edit. The browser must then reload the page; a host restart is not required. `npm run watch:client` watches `client.*.js` chunks and touches `client.js` after a short debounce.
+
 Editing the host half (`wire.js`, `index.js`) only takes effect after a restart, and a `dsh web` started from a terminal has no supervisor, so the panel can relaunch its own host: turn on **Settings → Development mode** and a **Restart DSH** button appears next to Refresh — no file edit, no restart of the running host (the switch is a global setting). The same key can be set as `devMode: true` in the workbench entry's config; prefer the Settings page to avoid editing the profile by hand. On unload, the plugin waits for in-flight operations and closes its storage domain so its name can be reused on reload. This does not guarantee that other plugins or host configuration reloads succeed. It spawns a detached shim that waits for the old process to release the port, relaunches the same command line, and the page reloads onto the new process. Off by default — the button is a development switch, not a property of a local install (linked installs are the normal case). Two boundaries: the new process stops writing to the old terminal, and a failed relaunch does not roll back — restart by hand.
 
 ## Status
 
-The project-storage and bot terminology integration is in progress; its migration, recovery, concurrent-edit and end-to-end behavior must be verified before release. Earlier host/browser experiments covered the previous implementation and do not establish the new storage guarantees. See `AGENTS.md` for historical evidence and remaining gaps.
+The default project-storage path, recovery, concurrent-edit guards, migration script and RPC contracts have automated coverage (`npm test` includes the full suite, including architecture and port-contract tests). Real-host smoke runs are environment-dependent: on the previously tested DSH 0.3.0-rc.4 install the smoke stopped at the host-side client-module 404, and real LLM/webhook sessions, Windows strict storage and the older draft migrations were not re-verified in this round. See `AGENTS.md` and `docs/VALIDATION.md` for the evidence trail and remaining gaps.
 
 ## Uninstall
 

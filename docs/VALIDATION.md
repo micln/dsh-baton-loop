@@ -3,6 +3,15 @@
 从 `AGENTS.md` 拆出（2026-11-22，AGENTS.md 已顶到宿主 65536 字节注入预算）。内容与拆分前逐字一致；
 结论的时效性以小节标题里的日期为准，最新一条在最上面。**未验证项不要当成已完成。**
 
+**最新一条（优先看）：2026-12-20 16 项审计修复（master）**
+
+| 项目 | 结果 |
+|---|---|
+| 单测 | 全量 `npm test`（master，Typert peer 可用）**975 tests / 975 pass / 0 skipped / 0 fail**（新增 `project-recovery.test.js`、`role-model.test.js`、`domain-lock-default.test.js`、`dead-letters.test.js`、`chunk-watch.test.js`；补强 `plugin-auto-review`、`tool-command.integration`、`ingress-http`、`wake-budget`、`policy`、`plugin-roles-wake`、`plugin-settings-restart`、`service`、`bus`、`store-write`、`port-contract`、`strict-runtime.integration`、`role-load`、`events-tab` 等） |
+| 静态/打包 | `node --check client.js`、`node --check client.spec.js` 通过；`git diff --check` 无输出；`npm pack --dry-run` **68 files**，含 `raw-events.js`、`client.spec.js`、`migrate-lean.mjs`、`scripts/watch-client-chunks.mjs`，不含只供测试的 `migration.js` / `strict-import.js`；`client.js` 6959 行（LEGACY 7336→6959）、`client.spec.js` 497 行；`client.dicts.js` 787、`client.styles.js` 783（<800） |
+| 已由自动化覆盖 | raw 入口拦内置生命周期与 human 预算伪造；旧审查员 tombstone/current reviewRequest/终态守卫；Bus.seq 修复与孤儿 dedupe；项目事件预检与 clean refresh 清除 quarantine；config.rules/when.partition/wake 与 bot.model worker 应用；issue state schema/别名；unblock 预算重置；roleSave 空并发与全局设置清空；role disposer 释放与 boot 补挂；client ErrorBoundary 包装；死信列表/重试（bus/service/wire/API/Events UI 树）；Service↔wire 41 方法契约；默认路径 domain 锁第二实例拒绝；port-contract resume/models/preset scope/http.register；client.spec chunk watcher |
+| 未验证 | `node scripts/host-smoke.mjs` 本轮未重跑（此前 DSH 0.3.0-rc.4 已知 `client module /plugins/events` 404 基线）；真实 LLM worker 按 bot.model 运行、真实 webhook、desktop profile、Windows 严格存储、真实浏览器点击死信重试按钮；`strictStoragePath` 仍是可选实验性后端；死信重试会重放该事件之后的事件（wake intent/delivered 幂等兜底）；规则只在 stored `rules` 表为空时播种 |
+
 **最新一条（优先看）：全页面视觉刷新（2026-12-19，分支 `feat/ui-refresh`）**
 
 | 项目 | 结果 |

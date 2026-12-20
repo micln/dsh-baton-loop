@@ -13,13 +13,13 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto'
-import { lstatSync, readFileSync, realpathSync } from 'node:fs'
-import { sep } from 'node:path'
-import { hostname, userInfo } from 'node:os'
+import { lstatSync, mkdirSync, readFileSync, realpathSync } from 'node:fs'
+import { join, sep } from 'node:path'
+import { homedir, hostname, userInfo } from 'node:os'
 import { acquireDomainOwner } from './domain-owner.js'
 import { createStrictStorageDomain } from './strict-storage.js'
 import { Bus, eventIdOf, normalizeEvent, fallbackDedupeKey } from './bus.js'
-import { openStore, Mutex } from './store.js'
+import { openStore, Mutex, WORKBENCH_DOMAIN } from './store.js'
 import { parseQuietHours } from './policy.js'
 import { foldIssue, foldTask, commentTail, canTransition, ISSUE_STATES, ISSUE_TRANSITIONS } from './issue.js'
 import { createWorkspaceSync } from './workspace-sync.js'
@@ -77,6 +77,21 @@ const PACKAGE_VERSION = (() => {
 function trace(message) {
   if (process.env.WB_DEBUG !== '1') return
   try { appendFileSync('/tmp/wb-workbench-debug.log', `${new Date().toISOString()} ${message}\n`) } catch {}
+}
+
+/**
+ * The default backend is the host's `baton` storage domain, whose files live
+ * under `$DSH_HOME/storages`. Guard that shared machine-local state with the
+ * same cross-process owner lock the strict backend uses, so two DSH profiles
+ * (desktop + web) cannot both drive the same log and claim leases.
+ */
+function defaultDomainLockPath() {
+  const home = typeof process.env.DSH_HOME === 'string' && process.env.DSH_HOME !== ''
+    ? process.env.DSH_HOME
+    : join(homedir(), '.dsh')
+  const parent = join(home, 'storages')
+  mkdirSync(parent, { recursive: true })
+  return join(realpathSync(parent), `${WORKBENCH_DOMAIN.name}.lock`)
 }
 
 export function apply(ctx, rawConfig, testBackend) {
@@ -221,7 +236,7 @@ export function apply(ctx, rawConfig, testBackend) {
     }
   }
 
-  const { listRoles, getRole, saveRole, seedRoles, deleteRole, roleOf, bindRole, applyRolePolicy, applyRoleSkills } = createRoles({
+  const { listRoles, getRole, saveRole, seedRoles, deleteRole, roleOf, bindRole, applyRolePolicy, applyRoleSkills, releaseRolePolicies } = createRoles({
     // Read through the config object: applyGlobalSettings() folds the stored
     // Settings value into it after boot, and a bot saved later must see the
     // current default instead of the value frozen at construction time.
@@ -248,7 +263,7 @@ export function apply(ctx, rawConfig, testBackend) {
   }
 
   const { reuseAgent, agentOptionsFor, createAgent, mountPreset, discardAgent } = createAgentSessions({
-    agentRuntime: host.agentRuntime, runtime, config, trace, retirement, knob, workspaceSync,
+    agentRuntime: host.agentRuntime, models: host.models, getRole, roleOf, runtime, config, trace, retirement, knob, workspaceSync,
   })
 
   /**
@@ -460,6 +475,7 @@ export function apply(ctx, rawConfig, testBackend) {
         await pumpLoop?.whenIdle?.()
         if (runtime.pumpPromise !== undefined) await Promise.allSettled([runtime.pumpPromise])
         if (runtime.store && !await runtime.store.flush()) throw new Error(`cannot flush before project owner release: ${runtime.store.lastWriteError}`)
+        releaseRolePolicies()
         const errors = []
         for (const files of runtime.projectOwners.values()) {
           try { files.releaseProjectOwner() } catch (error) { errors.push(error?.message ?? String(error)) }
@@ -513,8 +529,8 @@ export function apply(ctx, rawConfig, testBackend) {
         // Default: the host's own `baton` storage domain holds machine-local state
         // (bus log, cursors, bots, settings). Project business data lives in
         // `<project>/.baton/` and is protected by its own project owner lock.
+        runtime.domainOwner = acquireDomainOwner(config.domainLockPath ?? defaultDomainLockPath())
         runtime.store = await openStore(host.storage)
-        runtime.domainOwner = { verify: () => true, release: () => {} }
       } else {
         const checkImportIntent = () => {
           try { lstatSync(`${config.strictStoragePath}.strict-import-intent.json`) } catch (error) {
@@ -532,7 +548,6 @@ export function apply(ctx, rawConfig, testBackend) {
       if (runtime.disposed) return
       trace('boot:store-open')
       if (runtime.store.get('meta', 'projectStorageMigration') !== undefined) throw new Error('offline project migration is incomplete; inspect and recover before starting')
-      if (runtime.store.entries('meta').some(([, row]) => row?.value?.kind === 'projectWrite')) throw new Error('incomplete project write requires manual inspection and recovery before starting')
       let marker = runtime.store.get('meta', 'projectStorageV1')?.value
       if (marker === undefined) {
         const legacy = ['log', 'issues', 'tasks', 'dead', 'cursors', 'dedupe', 'claims'].some(table => runtime.store.entries(table).length > 0) || (runtime.store.get('meta', 'seq')?.value ?? 0) !== 0
@@ -543,7 +558,9 @@ export function apply(ctx, rawConfig, testBackend) {
       }
       if (marker?.version !== 1 || marker.legacyCutover !== true || !Number.isSafeInteger(marker.cutoffSeq) || marker.cutoffSeq < 0) throw new Error('invalid project storage cutover marker')
       runtime.cutoffSeq = marker.cutoffSeq
-      runtime.bus = new Bus(runtime.store, { maxDepth: config.maxDepth, owner: 'workbench' })
+      runtime.bus = new Bus(runtime.store, { maxDepth: config.maxDepth, owner: `workbench-${process.pid}-${randomUUID()}` })
+      runtime.bus.repair()
+      if (!await runtime.store.flush()) throw new Error(`cannot persist event log repair: ${runtime.store.lastWriteError}`)
       seedRoles()
       // Stored settings outlive the profile config and must be live before the
       // first pump reads a budget or a queue limit.
@@ -574,6 +591,16 @@ export function apply(ctx, rawConfig, testBackend) {
         // window for sessions opened and woken by something outside Baton.
         void applyRoleSkills(sessionId)
       })
+      // Reapply persisted bindings to sessions that were already alive when the
+      // plugin loaded (hot reload / disable then re-enable). The old instance
+      // released its in-memory effects on unload, so restore them here.
+      for (const agent of host.agentRuntime.list()) {
+        const sessionId = agent?.id
+        if (typeof sessionId !== 'string' || roleOf(sessionId) === null) continue
+        const policy = applyRolePolicy(sessionId)
+        if (policy === 'failed') trace(`role boot reapply failed ${sessionId}`)
+        void applyRoleSkills(sessionId)
+      }
       setupIngress()
       trace('boot:ingress')
       const definitions = buildTools(api)

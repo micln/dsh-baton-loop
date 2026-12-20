@@ -4,7 +4,7 @@
 
 ## 存储位置与改名（2026-11-21）
 
-项目存储设计见 `docs/superpowers/specs/2026-11-21-baton-project-storage-design.md`；集成仍在进行，以下是目标和维护边界，不是已完成验证的承诺。
+项目存储设计见 `docs/superpowers/specs/2026-11-21-baton-project-storage-design.md`；项目存储已是默认运行路径，自动化测试覆盖状态、恢复、并发保护与迁移脚本。以下是维护边界，不是对任意真实环境迁移结果的承诺。
 
 - `<workspace>/.baton/issues/<id>.json`、`<workspace>/.baton/tasks/<id>.json` 是版本化业务状态事实源；`<workspace>/.baton/events/<id>.json` 是历史，不得回放成状态或唤醒。共享事件标识不能依赖本机 seq。`.baton/settings.json` 是项目设置覆盖层。`.baton/bots.json`（`{version:1,bots:[…]}`）是**项目级机器人**定义（2026-12-19 起）：随项目共享，`bot-store.js` 用同 settings 的单文件锁 + sha256 revision + 备份 + 临时文件原子替换 + 回读；全局机器人在本机 `baton` storage domain 的 `rules` 表。
 - 全局机器人和全局设置保留在本机 `baton` storage domain；项目级机器人保存在项目自己的 `.baton/bots.json`；完整宿主会话、游标、租约、去重、决策及其他运行态不随项目共享。浏览器偏好和草稿在本机 localStorage。
@@ -12,8 +12,8 @@
 - 同级临时文件、锁、备份、原子替换与回读只作用于相应单文件，不是跨文件事务；锁只协调合作写入者，外部编辑器或 Git 可能在检查与 rename 之间竞态。手工编辑和 Git 操作期间暂停项目写入；失败要报告可能的局部提交，供人工检查恢复。项目设置 RPC 使用包含项目文件 revision 和全局设置摘要的 revision 检测陈旧表单，发生冲突应重新读取；它不能排除不遵守协议的外部写入者竞态。
 - 项目文件更新可能在 `.baton/` 内留下包含旧敏感内容的备份，也可能出现锁和临时文件。迁移后的历史事件可能在 payload 或 subject 中保留旧机器路径；通过 Git 共享前审查项目文件的隐私内容，按需忽略备份、锁及临时文件，不要删除恢复所需数据。
 - 会话来源可用 `user@hostname#agentName` 标记，可能随 Git 公开，不是安全身份；旧来源未知。不可用时提示并沿用原会话恢复策略，不自动创建替代会话。
-- 默认启动：未配置 `config.strictStoragePath` 时用宿主 `ctx.storageDomain`（`inject` 含 `storageDomain`）打开 `baton` 域，不再需要 `domainLockPath`（无域级文件锁，宿主域本身单次打开）；项目目录仍有 `.baton/owner.lock`。`strictStoragePath` 是可选、未完成的替代后端，`strict-storage.js`/`domain-owner.js` 仅它使用。Git 部分同步相关状态/事件不安全；手工编辑或同步期间应停写。
-- 迁移（2026-11-21 二八原则）：`migrate-lean.mjs` 离线导入指定项目（见 README），不能归属的记录跳过；`migration.js` / `strict-import.js` 是未完成严格草稿，不使用。已迁移 `dsh-suite` 项目（31 issue / 7 task / 279 event），旧域已备份为 `<域>.pre-project-<时间戳>`，`baton` 域写入了 `meta/projectStorageV1` 切换标记。其他项目（`data/automation`、`dsh-mcp-autoload`）、4 条无 issue 的 task、1 条死信 `dispatch-209`、无法归属的事件未迁移，保留在旧域备份中。真实宿主联调尚未做。
+- 默认启动：未配置 `config.strictStoragePath` 时用宿主 `ctx.storageDomain`（`inject` 含 `storageDomain`）打开 `baton` 域，并在打开前用 `acquireDomainOwner` 取得跨进程锁：默认 `$DSH_HOME/storages/baton.lock`，可用 `config.domainLockPath` 覆盖。同一域上的第二个存活实例会启动失败（`domain already owned`），不会同时推进 seq/claim。项目目录仍有 `.baton/owner.lock`。`strictStoragePath` 是可选实验性后端（目录需离线初始化），使用自己的 `owner.lock`；`strict-storage.js`/`domain-owner.js` 同时服务默认与严格后端的锁。Git 部分同步相关状态/事件不安全；手工编辑或同步期间应停写。
+- 迁移（2026-11-21 二八原则）：`migrate-lean.mjs` 离线导入指定项目（见 README，随 npm 包发布），不能归属的记录跳过；`migration.js` / `strict-import.js` 是未完成严格草稿，不使用，也不在 `package.json.files` 中。已迁移 `dsh-suite` 项目（31 issue / 7 task / 279 event），旧域已备份为 `<域>.pre-project-<时间戳>`，`baton` 域写入了 `meta/projectStorageV1` 切换标记。其他项目（`data/automation`、`dsh-mcp-autoload`）、4 条无 issue 的 task、1 条死信 `dispatch-209`、无法归属的事件未迁移，保留在旧域备份中。本轮未重做真实宿主迁移联调。
 
 ## 项目归属（分项目）
 

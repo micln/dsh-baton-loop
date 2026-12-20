@@ -753,6 +753,9 @@ details.wb-loop>summary.wb-section-title{font-size:var(--wb-meta);line-height:va
 .wb-detail-head{border-bottom-color:var(--wb-line-soft)}
 .wb-detail-foot{border-top-color:var(--wb-line-soft)}
 .wb-drawer-head,.wb-drawer-foot{border-color:var(--wb-line-soft)}
+.wb-deadletters{flex:none;padding:0 16px 8px;max-height:220px;overflow:auto}
+.wb-deadletters .wb-callout{margin-bottom:6px;align-items:center}
+.wb-deadletter{flex:1;min-width:0}
 `
     }
 

@@ -29,6 +29,15 @@ export function sessionModelKey(sessionId) {
   return `sessionModel_${sessionId}`
 }
 
+/**
+ * Meta key for a reviewer session this plugin opened. The record is kept after
+ * the review ends as a tombstone: a late verdict from that session must be
+ * rejected rather than treated as an independent acceptance of newer work.
+ */
+export function reviewerSessionKey(sessionId) {
+  return `reviewerSession:${sessionId}`
+}
+
 /** The configured reviewer bot id, or null when the feature is off. */
 export function reviewerIdOf(value) {
   if (typeof value !== 'string') return null
@@ -46,6 +55,33 @@ export function reviewStillWanted(issue, event) {
 /** Same provider and model; reasoning effort does not make a different reviewer. */
 export function sameModel(left, right) {
   return left != null && right != null && left.provider === right.provider && left.model === right.model
+}
+
+/**
+ * Resolve a bot's configured model string (a bare model id or provider/model)
+ * against the host's model catalog. Shared by reviewer sessions and worker
+ * sessions so both honour the same bot.model setting and error wording.
+ * @returns `{ selection, pinned, error? }`; an empty bot model falls back to
+ * the session's default without pinning.
+ */
+export async function resolveBotModel(role, models, base, trace = () => {}) {
+  const fallback = base?.provider && base?.model ? { provider: base.provider, model: base.model } : null
+  if (typeof role?.model !== 'string' || role.model === '') return { selection: fallback, pinned: false }
+  if (!models.available()) {
+    return { selection: null, pinned: false, error: `bot model ${role.model}: llm service unavailable` }
+  }
+  const providers = models.providers().sort((a, b) => (a.id === fallback?.provider ? -1 : 0) - (b.id === fallback?.provider ? -1 : 0))
+  const slash = role.model.indexOf('/')
+  for (const provider of providers) {
+    try {
+      const offered = await models.list(provider.id)
+      if (offered.some(model => model.id === role.model)) return { selection: { provider: provider.id, model: role.model }, pinned: true }
+      if (slash > 0 && provider.id === role.model.slice(0, slash) && offered.some(model => model.id === role.model.slice(slash + 1))) {
+        return { selection: { provider: provider.id, model: role.model.slice(slash + 1) }, pinned: true }
+      }
+    } catch (error) { trace(`bot-model:models ${provider.id}: ${error?.message ?? error}`) }
+  }
+  return { selection: null, pinned: false, error: `bot model ${role.model} is not offered by any provider` }
 }
 
 /**
@@ -145,24 +181,7 @@ export function createAutoReview({ agentRuntime, models, runtime, trace, emit, k
    * @returns `{ selection, pinned, error? }`; `selection` null = unknown.
    */
   async function reviewerModel(role) {
-    const base = agentOptionsFor()
-    const fallback = base?.provider && base?.model ? { provider: base.provider, model: base.model } : null
-    if (typeof role.model !== 'string' || role.model === '') return { selection: fallback, pinned: false }
-    if (!models.available()) {
-      return { selection: null, pinned: false, error: `bot model ${role.model}: llm service unavailable` }
-    }
-    const providers = models.providers().sort((a, b) => (a.id === fallback?.provider ? -1 : 0) - (b.id === fallback?.provider ? -1 : 0))
-    const slash = role.model.indexOf('/')
-    for (const provider of providers) {
-      try {
-        const offered = await models.list(provider.id)
-        if (offered.some(model => model.id === role.model)) return { selection: { provider: provider.id, model: role.model }, pinned: true }
-        if (slash > 0 && provider.id === role.model.slice(0, slash) && offered.some(model => model.id === role.model.slice(slash + 1))) {
-          return { selection: { provider: provider.id, model: role.model.slice(slash + 1) }, pinned: true }
-        }
-      } catch (error) { trace(`review:models ${provider.id}: ${error?.message ?? error}`) }
-    }
-    return { selection: null, pinned: false, error: `bot model ${role.model} is not offered by any provider` }
+    return resolveBotModel(role, models, agentOptionsFor(), trace)
   }
 
   /** Follower sessions whose model the reviewer must differ from. */
@@ -217,6 +236,9 @@ export function createAutoReview({ agentRuntime, models, runtime, trace, emit, k
     // binding when it builds the first message and applies the tool policy.
     bindRole(sessionId, roleId)
     if (reviewer.pinned) runtime.store.put('meta', sessionModelKey(sessionId), { value: reviewer.selection })
+    runtime.store.put('meta', reviewerSessionKey(sessionId), {
+      value: { issueId: issue.id, submittedEventId: submitted.id, at: Date.now() },
+    })
     let result
     try {
       result = await emit({
@@ -240,6 +262,7 @@ export function createAutoReview({ agentRuntime, models, runtime, trace, emit, k
     if (result?.duplicate === true || result?.skipped === true || result?.failed !== undefined) {
       try { bindRole(sessionId, null) } catch { /* the original outcome is what matters */ }
       runtime.store.del('meta', sessionModelKey(sessionId))
+      runtime.store.del('meta', reviewerSessionKey(sessionId))
       if (result?.failed !== undefined) throw result.failed
       return
     }

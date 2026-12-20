@@ -90,6 +90,22 @@ test('a normal body still gets 202 and a body exactly at the limit is accepted',
   assert.equal(emitted.length, 2)
 })
 
+test('generic ingress refuses built-in lifecycle events but keeps custom signals', async () => {
+  const { emitted, handler } = harness()
+  const refused = await post(handler, bodyOf([JSON.stringify({
+    type: 'issue.state_changed',
+    payload: { issueId: 'issue-x', state: 'accepted' },
+  })]))
+  assert.equal(refused.status, 400)
+  assert.match(refused.json.error, /raw entry cannot emit built-in lifecycle event/)
+  assert.equal(emitted.length, 0)
+
+  const signal = await post(handler, bodyOf([JSON.stringify({ type: 'external.received', payload: { ok: true } })]))
+  assert.equal(signal.status, 202)
+  assert.equal(emitted.length, 1)
+  assert.equal(emitted[0].type, 'external.received')
+})
+
 test('the ingress limit counts UTF-8 bytes, not characters', async () => {
   const { emitted, handler } = harness()
   const body = JSON.stringify({ type: 'ping', payload: { pad: '中'.repeat(Math.ceil(MAX_INGRESS_BODY_BYTES / 3)) } })

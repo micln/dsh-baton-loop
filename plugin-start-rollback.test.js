@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test, boot, MAIN, fakeAgent, fakeWorkspaceRegistry, fixture } from './plugin-fixture.js'
@@ -241,13 +242,15 @@ test('a quarantined project write keeps the created session and stops automatic 
   assert.equal(created.length, 1)
 
   // Repair the project (remove the intent the failed write left behind). The
-  // requirement stops for a human instead of creating a second session.
+  // next refresh clears the quarantine by itself; the requirement stops for a
+  // human instead of creating a second session.
   rmSync(join(projectDir, '.baton', 'intent.json'), { force: true })
-  project.partialError = undefined
-  project.error = undefined
   project.files.write = write
   await api.pumpNow()
 
+  assert.equal(project.error, undefined, 'a clean project no longer stays quarantined')
+  assert.equal(api.runtime.store.get('meta', `projectWrite-${createHash('sha256').update(project.workspace.path).digest('hex')}`), undefined,
+    'the local write intent was cleared after the operator repair')
   const stopped = api.getIssue(issueId)
   assert.equal(stopped.state, 'blocked')
   assert.match(stopped.blockedReason, /状态不明确，需人工检查/)

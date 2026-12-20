@@ -208,6 +208,38 @@ export class Bus {
   }
 
   /**
+   * Repair bookkeeping after a crash between the separate table writes of an
+   * append (the storage port has no transaction):
+   * - a durable `meta/seq` behind the highest stored event would hand out an
+   *   event id that already exists and overwrite the log;
+   * - a dedupe row whose log event never landed would turn every retry into
+   *   `duplicate: true` with no event.
+   * Missing log rows are dropped from dedupe so a producer can retry cleanly.
+   * A sequence saved ahead of the log is harmless (only creates a gap).
+   */
+  repair() {
+    let highest = 0
+    for (const [, row] of this.store.entries('log')) {
+      const seq = row?.event?.seq
+      if (Number.isSafeInteger(seq) && seq > highest) highest = seq
+    }
+    const stored = this.store.get('meta', 'seq')?.value
+    const current = Number.isSafeInteger(stored) && stored >= 0 ? stored : 0
+    if (current < highest) this.store.put('meta', 'seq', { value: highest })
+    let removed = 0
+    for (const [key, row] of this.store.entries('dedupe')) {
+      const seq = row?.seq
+      const event = Number.isSafeInteger(seq) ? this.store.get('log', eventIdOf(seq))?.event : undefined
+      if (event === undefined) {
+        this.store.del('dedupe', key)
+        removed += 1
+      }
+    }
+    if (current < highest || removed > 0) this.logIndex = undefined
+    return { seq: Math.max(current, highest), removed }
+  }
+
+  /**
    * Append one event. Idempotent by `dedupeKey`: the same key returns the
    * event already stored, with `duplicate: true`.
    * @param input - producer event.
@@ -220,7 +252,12 @@ export class Bus {
     const seen = this.store.get('dedupe', dedupeProbe)
     if (seen !== undefined) {
       const stored = this.store.get('log', eventIdOf(seen.seq))
-      return { event: stored?.event, duplicate: true, errors: [] }
+      if (stored?.event !== undefined && stored.event.dedupeKey === dedupeProbe) {
+        return { event: stored.event, duplicate: true, errors: [] }
+      }
+      // A dedupe row without its event is a leftover from a partial write.
+      // Let the producer append again instead of swallowing the event.
+      this.store.del('dedupe', dedupeProbe)
     }
 
     const previousVersion = this.store.get('meta', 'seq')?.value ?? 0
@@ -480,5 +517,25 @@ export class Bus {
     return this.store.entries('dead')
       .filter(([, row]) => row.attempts >= MAX_ATTEMPTS)
       .map(([key, row]) => ({ key, ...row }))
+  }
+
+  /**
+   * Put one dead-lettered subscription/event pair back in front of the pump by
+   * rewinding that subscription's cursor to the event's predecessor. Events
+   * after it may be replayed too (the bus has no per-event replay channel yet);
+   * wake intents keep already-delivered wakes from running twice.
+   */
+  retryDeadLetter(key) {
+    const row = typeof key === 'string' ? this.store.get('dead', key) : undefined
+    if (row === undefined || row.attempts < MAX_ATTEMPTS) return { retried: false }
+    const match = /^(.+)-(\d+)$/.exec(key)
+    const seq = Number(match?.[2])
+    if (!match || !Number.isSafeInteger(seq) || seq < 1) throw new Error(`invalid dead letter key: ${key}`)
+    const subscriptionId = match[1]
+    this.store.del('dead', key)
+    this.store.del('claims', key)
+    this.completed?.delete(subscriptionId)
+    if (seq - 1 < this.cursorOf(subscriptionId)) this.store.put('cursors', subscriptionId, { seq: seq - 1 })
+    return { retried: true, subscriptionId, seq }
   }
 }

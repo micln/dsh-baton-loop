@@ -30,7 +30,7 @@
 
 ## 不推进、不唤醒、不复活
 
-- `policy.js` 的 `NO_WAKE_CASES` 有 `progress`（`issue.progress` → `mode: none`，reason `progress record update`）。`updateProgress` 自己构造 payload，不带 `wake`，所以不会走 L-target。（`baton_bus_emit` 能注入任意事件，那是通用入口本来的能力，不在本功能保护范围内。）
+- `policy.js` 的 `NO_WAKE_CASES` 有 `progress`（`issue.progress` → `mode: none`，reason `progress record update`）。`updateProgress` 自己构造 payload，不带 `wake`，所以不会走 L-target。`baton_bus_emit` 不能注入内置的 `issue.progress`（只接受 `external.received` 或自定义类型），所以不能借通用入口绕过这个 no-wake 规则。
 - `updateProgress` 照 `addComment`：emit 前 `runtime.suppressPromotions += 1`，之后 `pumpNow({ promote: false })`，所以这次写入触发的泵不会自动认领、按队列启动或续跑停滞需求（硬约束 6 的同一机制）。
 - **折叠不改 `state`，也不改需求的 `updatedAt`**（只改 `progress.updatedAt`）。原因：`liveness.js` 用 `issue.blockedAt == null && issue.updatedAt >= gaveUp.at` 判断「人已解除阻塞、可以重新给续跑预算」，`queue.js` 的启动重试同理；进度写入若顶 `updatedAt`，一条已判死但 blocked 还没落地的需求会被当成已解除而复活。停滞冷却也读 `updatedAt`，进度不该推迟或提前续跑。
 

@@ -146,6 +146,56 @@ test('the reviewer session is retired after its verdict', async () => {
   assert.equal(api.runtime.status.lastRetire?.sessionId, reviewer)
 })
 
+test('a superseded reviewer cannot decide a newer submission', async () => {
+  const { api, tools, issueId, lead } = await submitted({ config: { autoReviewer: 'verifier' } })
+  const r1 = api.getIssue(issueId).reviewRequest.sessionId
+  await api.reviewIssue({ issueId, verdict: 'reject', by: 'human', note: 'redo' })
+  assert.equal(api.getIssue(issueId).state, 'in_progress')
+  await callTool(tools, 'baton_issue_submit', { issueId, summary: 'v2', evidence: EVIDENCE }, fakeAgent(lead))
+  await api.pumpNow()
+  const current = api.getIssue(issueId)
+  assert.equal(current.state, 'awaiting_acceptance')
+  const r2 = current.reviewRequest.sessionId
+  assert.notEqual(r2, r1)
+
+  for (const verdict of ['accept', 'reject']) {
+    await assert.rejects(
+      callTool(tools, 'baton_issue_review', { issueId, verdict }, fakeAgent(r1)),
+      /stale reviewer: this review session belongs to an older submission/,
+    )
+  }
+  assert.equal(api.getIssue(issueId).state, 'awaiting_acceptance', 'the late verdict changed nothing')
+  await callTool(tools, 'baton_issue_review', { issueId, verdict: 'accept' }, fakeAgent(r2))
+  assert.equal(api.getIssue(issueId).machineReview.reviewerSessionId, r2)
+})
+
+test('a legacy reviewer without a tombstone is still stale when a newer review is pending', async () => {
+  const { api, tools, issueId, lead } = await submitted({ config: { autoReviewer: 'verifier' } })
+  const r1 = api.getIssue(issueId).reviewRequest.sessionId
+  const key = api.runtime.store.entries('meta').find(([name, row]) => name.startsWith('reviewerSession') && row.value?.issueId === issueId)?.[0]
+  assert.ok(key)
+  api.runtime.store.del('meta', key)
+  await api.reviewIssue({ issueId, verdict: 'reject', by: 'human', note: 'redo' })
+  await callTool(tools, 'baton_issue_submit', { issueId, summary: 'v2', evidence: EVIDENCE }, fakeAgent(lead))
+  await api.pumpNow()
+  assert.equal(api.getIssue(issueId).reviewRequest.sessionId !== r1, true)
+  await assert.rejects(
+    callTool(tools, 'baton_issue_review', { issueId, verdict: 'accept' }, fakeAgent(r1)),
+    /stale reviewer: this review session belongs to an older submission/,
+  )
+})
+
+test('a verdict on a requirement that is not awaiting acceptance is refused', async () => {
+  const { api, tools, issueId } = await submitted({ config: { autoReviewer: 'verifier' } })
+  await api.reviewIssue({ issueId, verdict: 'accept', by: 'human', note: 'ok' })
+  assert.equal(api.getIssue(issueId).state, 'accepted')
+  await assert.rejects(
+    callTool(tools, 'baton_issue_review', { issueId, verdict: 'accept' }, fakeAgent('late-reviewer')),
+    /no final review is pending/,
+  )
+  assert.equal(api.getIssue(issueId).state, 'accepted')
+})
+
 test('reviewerDifferentModel: the same effective model skips the review and records why', async () => {
   const calls = []
   const previousFetch = globalThis.fetch

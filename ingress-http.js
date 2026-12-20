@@ -8,6 +8,7 @@
 import { resolveSecret, signatureHeaderFor, signatureMatches } from './ingress.js'
 import { githubPayload } from './ci-link.js'
 import { mrGithubPayload } from './mr-link.js'
+import { assertRawEventType } from './raw-events.js'
 
 /** Hard cap on one ingress request body; anonymous routes must not buffer unbounded input. */
 export const MAX_INGRESS_BODY_BYTES = 256 * 1024
@@ -120,9 +121,10 @@ async function ingest(source, settings, request, response) {
     ? (githubPayload(headers['x-github-event'], parsed) ?? mrGithubPayload(headers['x-github-event'], parsed))
     : undefined
   try {
+    const type = assertRawEventType(typeof parsed.type === 'string' ? parsed.type : 'external.received')
     const result = await emit({
       source,
-      type: typeof parsed.type === 'string' ? parsed.type : 'external.received',
+      type,
       partition: typeof parsed.partition === 'string' ? parsed.partition : `external:${source}`,
       dedupeKey: parsed.dedupeKey ?? headers['x-github-delivery'] ?? headers['x-request-id'],
       subject: parsed.subject,

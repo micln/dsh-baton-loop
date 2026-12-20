@@ -139,6 +139,17 @@ test('three failed attempts move a pair to the dead letter and advance its curso
   assert.match(bus.deadLetters()[0].lastError, /boom/)
 })
 
+test('retrying a dead letter requeues its subscription from that event', () => {
+  const bus = newBus()
+  const event = bus.append({ ...base, dedupeKey: 'retry-dead' }).event
+  for (let attempt = 0; attempt < MAX_ATTEMPTS; attempt += 1) bus.fail('dispatch', event.seq, 'boom')
+  const key = bus.deadLetters()[0].key
+  assert.deepEqual(bus.retryDeadLetter(key), { retried: true, subscriptionId: 'dispatch', seq: event.seq })
+  assert.equal(bus.cursorOf('dispatch'), event.seq - 1)
+  assert.equal(bus.deadLetters().length, 0)
+  assert.deepEqual(bus.retryDeadLetter(key), { retried: false })
+})
+
 test('a pair that succeeds after one or two failures clears its stale retry count', () => {
   for (const failures of [1, 2]) {
     const bus = newBus()
@@ -478,4 +489,29 @@ test('a 5000-event log is scanned once, not once per since or hasAfter', () => {
   assert.equal(store.counts.log, 1, 'no warm read rescanned the log')
   assert.equal(bus.hasAfter(5000), false)
   assert.equal(store.counts.log, 1)
+})
+
+test('repair lifts a lagging seq and drops dedupe rows without a log event', () => {
+  const store = memoryStore()
+  store.put('log', eventIdOf(5), { event: { id: eventIdOf(5), seq: 5, dedupeKey: 'kept', source: 'test', type: 'ping', partition: 'p' } })
+  store.put('dedupe', 'kept', { seq: 5 })
+  store.put('dedupe', 'orphan', { seq: 9 })
+  store.put('meta', 'seq', { value: 1 })
+  const bus = new Bus(store, { maxDepth: 3, now: () => 1 })
+  const report = bus.repair()
+  assert.deepEqual(report, { seq: 5, removed: 1 })
+  assert.equal(store.get('meta', 'seq').value, 5)
+  assert.equal(store.get('dedupe', 'orphan'), undefined)
+  assert.deepEqual(store.get('dedupe', 'kept'), { seq: 5 })
+  assert.equal(bus.append({ ...base, dedupeKey: 'next' }).event.seq, 6)
+})
+
+test('a duplicate lookup ignores a dedupe row whose log event is missing', () => {
+  const store = memoryStore()
+  store.put('dedupe', 'orphan', { seq: 3 })
+  const bus = new Bus(store, { maxDepth: 3, now: () => 1 })
+  const result = bus.append({ ...base, dedupeKey: 'orphan' })
+  assert.equal(result.duplicate, false)
+  assert.equal(result.event.seq, 1)
+  assert.equal(store.get('dedupe', 'orphan').seq, 1)
 })

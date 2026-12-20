@@ -92,7 +92,7 @@ stateDiagram-v2
 | id | 名称 | 说明 |
 |---|---|---|
 | `panel` | 面板 | 人的操作：建单、指派、评论、验收、解除阻塞、结束、改正文 |
-| `agent` | Agent 工具 | `baton_*` 工具调用；`baton_bus_emit` 可注入任意事件类型 |
+| `agent` | Agent 工具 | `baton_*` 工具调用；`baton_bus_emit` 只接受 `external.received` 或自定义（非内置）事件类型，内置生命周期事件必须走对应业务工具 |
 | `queue` | 队列泵 | 自动认领、按容量启动、启动重试耗尽后转受阻 |
 | `sweep` | 存活巡检 | 心跳巡检：停滞需求 / 子任务在原会话续跑，达上限自动停止 |
 | `ingress` | HTTP 入口 | 带签名的 webhook 或脚本；默认类型 `external.received` |
@@ -131,7 +131,7 @@ flowchart LR
 
 ## 6. 事件（29）
 
-「直发」列只列会**主动**产生该类型的触发点；任何类型都可以由通用入口（`baton_bus_emit` / HTTP ingress）注入。
+「直发」列只列会**主动**产生该类型的触发点。内置生命周期事件只能由对应业务入口产生；`baton_bus_emit` 与 HTTP ingress 只允许 `external.received` 和自定义（非内置）类型，尝试注入内置事件会被拒绝。
 
 | 事件 | 含义 | 直发 | 消费方 | 唤醒去向 | 状态影响 |
 |---|---|---|---|---|---|

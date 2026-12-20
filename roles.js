@@ -478,6 +478,7 @@ function applyRolePolicy(sessionId) {
    * hides it from `/skill` completion — without touching other bots' sessions.
    */
   async function applyRoleSkillsNow(sessionId) {
+    if (released || runtime.disposed) return 'unbound'
     const roleId = roleOf(sessionId)
     const role = roleId === null ? undefined : getRole(roleId)
     const record = runtime.roleApplies.get(sessionId)
@@ -549,6 +550,7 @@ function applyRolePolicy(sessionId) {
   // Serialize per-session skill application: bind/save kick it in the background
   // while the wake path awaits it, and interleaved hides would otherwise leak.
   const skillChains = new Map()
+  let released = false
   function applyRoleSkills(sessionId) {
     const prior = skillChains.get(sessionId) ?? Promise.resolve()
     const next = prior.catch(() => undefined).then(() => applyRoleSkillsNow(sessionId)).catch(error => {
@@ -567,5 +569,30 @@ function applyRolePolicy(sessionId) {
     return next
   }
 
-  return { listRoles, getRole, normalizeAvatar, saveRole, seedRoles, deleteRole, roleOf, bindRole, applyRolePolicy, applyRoleSkills }
+  /**
+   * Release every in-memory policy effect this plugin installed on live
+   * sessions. The bindings stay in the store so a newly loaded plugin instance
+   * can reapply them; the old effects must not survive as unmanaged state.
+   */
+  function releaseRolePolicies() {
+    const errors = []
+    for (const [sessionId, record] of runtime.roleApplies) {
+      const disposers = [record?.dispose, record?.promptDispose, ...(record?.skillDisposers ?? [])]
+      for (const dispose of disposers) {
+        if (typeof dispose !== 'function') continue
+        try { dispose() } catch (error) { errors.push(`${sessionId}: ${error?.message ?? String(error)}`) }
+      }
+      if (record) {
+        record.dispose = undefined
+        record.promptDispose = undefined
+        record.skillDisposers = []
+      }
+    }
+    runtime.roleApplies.clear()
+    released = true
+    for (const message of errors) trace(`role release failed: ${message}`)
+    return errors
+  }
+
+  return { listRoles, getRole, normalizeAvatar, saveRole, seedRoles, deleteRole, roleOf, bindRole, applyRolePolicy, applyRoleSkills, releaseRolePolicies }
 }

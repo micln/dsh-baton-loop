@@ -4,7 +4,7 @@
 
 需求像接力棒：交出去、再交回来验收。为 DeepSeek Harness 的 agent 补上「谁该被唤醒、谁在等结果」这一层：持久事件总线、带评论流的 GitHub 式 issue、以及显式的唤醒决策。
 
-**项目存储集成仍在进行。** 下文的存储模型描述集成目标；迁移与端到端验证尚未完成。
+项目数据默认存放在 `.baton/`：版本化状态文件是事实源，单文件写入带锁且原子替换，失败会报告而不会覆盖上一次有效快照。自动化测试覆盖状态、恢复和迁移路径；真实宿主验证与实际迁移旧数据仍取决于你的环境（见「状态」）。
 
 [English](README.md) | 中文
 
@@ -25,12 +25,14 @@ DSH 已经知道怎么在会话里跑一个 agent，但不知道**什么事件�
 | `baton_progress_update` | 记录需求进度：试过什么、卡在哪、下一步（可附备注）；不唤醒、不改状态，`baton_issue_get` 读回。 |
 | `baton_task_dispatch` | 派任务：复用某个会话，或按宿主预设 / 机器人 id 开新会话（机器人 id 用默认预设，并套用它的提示词与工具策略）。 |
 | `baton_task_complete` | 结束任务；完成结果回到派发它的会话。 |
-| `baton_bus_emit` / `baton_bus_tail` | 往总线发任意事件 / 读最新事件。 |
+| `baton_bus_emit` / `baton_bus_tail` | 往总线发外部/自定义事件 / 读最新事件。内置生命周期事件类型会被拒绝；请用对应 issue/task 工具，让闸门、证据与来源校验生效。 |
 | issue 看板 | 壳里的整页（`main` 面板），侧栏一行进入：issue 列表、Markdown 正文、评论与唤醒决策合并的活动流、置底评论框。 |
 | HTTP 入口 | `POST /workbench/ingress/generic`、`POST /workbench/ingress/github`（可选 HMAC；请求体上限 256 KiB，超限返回 413）。 |
 | MCP 端点 | `POST /mcp`（Streamable HTTP MCP，Bearer token，默认关闭；MCP 工具名不带前缀，见 [`docs/MCP.md`](docs/MCP.md)）。 |
 
 面板、HTTP 入口与 MCP 端点需要带 web server 的宿主（`web` / `desktop` profile）。headless profile 下面板不出现，总线、工具、存储照常工作——插件按「装到哪都能跑、缺能力就安静降级」写的。
+
+issue 工具使用现行状态机：`pool`、`ready`、`in_progress`、`blocked`、`awaiting_acceptance`、`accepted`、`closed`。`baton_issue_list` 与 `baton_issue_comment` 也接受旧别名 `open`（→ `pool`）和 `done`（→ `accepted`）；存储里的状态始终是现行名称。`baton_issue_unblock` 与面板解除阻塞一样会重置需求的自动唤醒预算。
 
 看板是壳里的整页，不是浮层抽屉：插件注册一个 `main` 面板和一行 `sidebar.panellist`（同一个 id），点这行就在中间栏打开，和宿主自带的「插件」页并列。给 URL 加 `?wbdebug=1` 可以看到 client 半卡在哪一步。
 
@@ -67,7 +69,7 @@ node migrate-lean.mjs --project <项目绝对路径> --source <域目录> [--sou
 # 加 --apply 才写入 .baton/{issues,tasks,events}，并在 --domain 下写切换标记（meta/projectStorageV1）
 ```
 
-早先的严格版 `migration.js` / `strict-import.js` 是未完成草稿，当前不使用。
+早先的严格版 `migration.js` / `strict-import.js` 是未完成草稿，当前不使用，也不随 npm 包发布；`migrate-lean.mjs` 已包含在包内。
 
 ## 面板怎么用（一分钟）
 
@@ -187,6 +189,8 @@ GitHub webhook 的 `issue_comment`（仅 PR 评论）、`pull_request_review_com
 
 机器人（bot）是具名定义，不是 DSH 会话：它包含提示词、并发容量、可选模型、工具策略，以及可用的 **MCP 服务器**和 **skills** 白名单，可在面板「机器人」页编辑；「新建机器人」按钮就在机器人列表下面，列表给每个机器人标出「全局」或「项目 · <项目名>」，**id** 自动生成（`bot-` 加 8 位随机 base36 字符）并以只读的紧凑一行显示（需求和派单用它指代机器人）。新建时可选择**系统全局**（存在本机 `baton` 存储域，所有项目可用）或**项目级**（存在 `<项目>/.baton/bots.json`，随项目走）；归属创建后不可改。每个机器人还有一个「禁用此机器人」勾选：禁用后不进名册和 `baton_bot_list`、不能被指派新工作、不再开始新会话（已在进行的会话继续），取消勾选即可恢复。首次安装会把一支六人研发小队预置为全局机器人：大总管 `steward`、产品经理 `pm`、架构师 `architect`、开发工程师 `developer`、测试工程师 `tester`、审查员 `verifier`（种子 id 避开宿主常见预设名如 `dev`、`reviewer`，因为机器人优先于同名预设）。没有单独的能力说明字段：**提示词第一行**就是其他机器人名册里看到的一句话简介——把「擅长什么」写在第一行，后续行再写详细指令。历史内部字段和存储键可能仍叫 `role`，它们不是另一套机器人命名空间。
 
+机器人的可选**模型**会应用到为该机器人打开的每个会话：需求的工作会话、fresh task 派发和自动审查会话。宿主模型目录会解析裸模型 id 或 `provider/model`；配置的模型不在目录里时，会话启动会失败，而不是悄悄回退到宿主默认模型（自动审查路径会记录一次跳过）。模型留空则沿用宿主默认模型或 `agentDefaults`。
+
 机器人的**提示词**在支持该能力的宿主上是 agent 作用域的 system prompt section（`workbench:bot-role`）：绑定、保存或解绑机器人时随工具策略一起重新应用，改提示词对已绑定会话的下一回合就生效；旧宿主没有这个服务时回退为「绑定后第一次唤醒」的 user 消息前缀，只注入一次。
 
 每个机器人的这个 system prompt section 里还带一份精简的**其他机器人的名册**：`id（名称）：摘要`，摘要是该机器人提示词的第一行（超过 80 字截断）。它列出谁存在、各自擅长什么，并提示用 `baton_bot_list` 看完整资料、用 `baton_issue_assign` / `baton_task_dispatch` 派活。`baton_bot_list` 返回每个机器人的派生 `summary`、`prompt`、工具策略、`mcp`/`skills` 白名单、并发上限 `load` 以及当前进行中的需求数 `running`，调度者可以按能力和余量挑人。别的机器人改动后，你的名册在下一次唤醒（重新应用策略）时刷新；名册不含机器人自己，也不含被禁用的机器人（`baton_bot_list` 同样不返回它们）。旧宿主没有 agent 作用域 system prompt 时，首唤回退仍只带该机器人自己的提示词——名册只能通过 `baton_bot_list` 查看。
@@ -201,7 +205,6 @@ GitHub webhook 的 `issue_comment`（仅 PR 评论）、`pull_request_review_com
 
 机器人工具为 `baton_bot_list`、`baton_bot_save` 和 `baton_bot_bind`；绑定时传 `sessionId` 和可选的 `botId`。`baton_bot_list` 只返回启用的机器人，带派生的 `summary`（提示词第一行）、`scope`/`workspaceTitle`、能力和当前占用——派活前用它看能力和当前占用。`baton_bot_save` 接受可选的 `disabled`；`botSave`/`roleSave` RPC 另有 `disabled`、`scope`、`workspace` 三个参数（旧宿主会拒绝新参数：只要用户没真的选项目归属或禁用状态就自动退回旧调用，否则提示重启 DSH）。
 
-新装会种下两个机器人：`steward`（大总管，负责接单与派活，自动认领取第一个机器人）和 `verifier`（审查员，独立核对验收标准，必要时重跑命令）。它们的提示词第一行是一句话能力摘要，后续行才是完整指令。
 
 ## 设置
 
@@ -236,13 +239,13 @@ agent 用工具，人用面板（headless 下也可以用工具）。
 1. agent 建 issue：`baton_issue_create`，给标题和正文。
 2. 人在面板里评论。评论就是一条 `issue.commented` 事件。消费者判断：issue 绑了主会话就唤醒它（但会话自己调 `baton_issue_comment` / `baton_issue_review` 写的评论或验收只记录、不唤醒自己，总线按 `bySessionId` 认出调用方并抑制自触发）；没绑就记一条 unrouted 决策，谁都不唤醒。
 3. 被唤醒的 agent 读评论（`baton_issue_get`）、派活（`baton_task_dispatch`）、回报（`baton_task_complete`）。
-4. 每次唤醒、每次拦截、每个死信都留在决策日志里可见。
+4. 每次唤醒、每次拦截都留在决策日志里可见。死信会出现在**事件**页，列出事件类型、序号、订阅、尝试次数和最后的错误；点**从这条事件重试**会从该事件起回退对应订阅的游标重新处理（其后的事件可能也会重放；已投递的 wake intent 保持幂等）。
 
 ### 定时唤醒
 
 总线刻意不带自己的调度器：DSH 已经有 schedule，再加一层只会互相抢跑。两种定时唤醒都有现成路径。
 
-1. **DSH 内**——schedule 任务把 prompt 投递到某个会话，那一轮调用 `baton_bus_emit`（可带 `payload.wake` 指定去向），事件就跟其他事件一样进总线。任务自己的会话也可以充当判定者：让它决定这条事件值不值得唤醒。
+1. **DSH 内**——schedule 任务把 prompt 投递到某个会话，那一轮调用 `baton_bus_emit` 发一条 `external.received` 或自定义事件，事件就跟其他事件一样进总线。由匹配的规则决定是否唤醒、唤醒到哪里；任务自己的会话也可以充当判定者。
 2. **DSH 外**——`launchd`/`cron` 直接 `POST /workbench/ingress/generic`。入口只做归一化和 append，决策仍然发生在总线里。
 
 ### MCP（Claude Code 等外部客户端）
@@ -267,7 +270,7 @@ MCP 面工具名不带前缀（`issue_create`、`issue_comment`…），与 DSH 
 
 ### 配置
 
-本机状态（总线日志、游标、机器人、全局设置）存放在宿主的 `baton` 存储域；项目业务数据存放在 `<项目>/.baton/`。`config.strictStoragePath` 是可选的、未完成的替代后端。
+本机状态（总线日志、游标、机器人、全局设置）存放在宿主的 `baton` 存储域；项目业务数据存放在 `<项目>/.baton/`。默认后端在打开存储前会在 `$DSH_HOME/storages/baton.lock`（或 `config.domainLockPath`）取得跨进程 owner 锁；同一域上的第二个存活实例会以 `domain already owned` 启动失败。`config.strictStoragePath` 是可选的实验性后端，使用自己初始化的目录与 `owner.lock`，日常使用不需要它。
 
 ```yaml
 workbench:
@@ -317,6 +320,8 @@ rules:
     wake: { mode: reuse, sessionId: session-abc }
 ```
 
+`rules` 与旧名 `rulesSeed` 都接受（非空的 `rulesSeed` 优先）。`config.rules` 只在存储里的 `rules` 表为空时于启动阶段播种；之后以已存储的规则为准。`when` 支持 `source`、`type`、`typePrefix`、`partition`、`partitionPrefix` 和 `label`；`partition` 默认精确匹配，末尾带 `*` 时按前缀匹配。`wake` 是 `then` 的别名，动作字段相同：`{ mode, sessionId?, preset? }`。
+
 ## 开发
 
 ```sh
@@ -324,17 +329,19 @@ npm test          # node --test，离线、无需安装
 npm pack --dry-run
 ```
 
-结构：`index.js`（宿主插件：装配、boot/dispose 与对外 api），其组成部分拆在 `dispatch-loop.js`（总线推进与 dispatch：wake 启动按序、settle 后台并发）、`emit-event.js`（单事件写入路径）、`projects.js`（`.baton/` 快照）、`settings-api.js`、`roles.js`、`queue.js`、`liveness.js`、`agent-sessions.js`、`wake.js` / `wake-message.js`、`queries.js`、`commands-api.js`、`ingress-http.js`、`plugin-config.js`、`restart.js`；`workspace-sync.js`（把会话挂回 cwd 所属工作区）、`bus.js`（信封、claim/lease、连续游标、死信）、`policy.js`（决策链与闸门）、`issue.js`（issue/task 状态机辅助函数）、`flows.js`（状态与事件模型定义：状态、事件、触发器、消费方、设计迁移）、`store.js`（storage-domain 表 + 同步影子）、`tools.js` + `tools-progress.js` + `tools-ci.js`（十八个工具）、`ci-link.js`（CI / PR 关联与 CI 门禁）、`mr-link.js`（MR 评论与新提交审查联动）、`mr-watch.js`（用本机 gh/glab/gt CLI 自动发现 MR）、`progress.js`（需求进度记录）、`commands.js`（工具与面板共用的载荷构造）、`service.js` + `wire.js` + `typert.js`（Remote 面）、`client.js`（浏览器 bundle）。
+结构：`index.js`（宿主插件：装配、boot/dispose 与对外 api），其组成部分拆在 `dispatch-loop.js`（总线推进与 dispatch：wake 启动按序、settle 后台并发）、`emit-event.js`（单事件写入路径）、`projects.js`（`.baton/` 快照）、`settings-api.js`、`roles.js`、`queue.js`、`liveness.js`、`agent-sessions.js`、`wake.js` / `wake-message.js`、`queries.js`、`commands-api.js`、`ingress-http.js`、`plugin-config.js`、`restart.js`；`workspace-sync.js`（把会话挂回 cwd 所属工作区）、`bus.js`（信封、claim/lease、连续游标、死信与重试）、`raw-events.js`（阻止原始入口注入生命周期事件）、`policy.js`（决策链与闸门）、`issue.js`（issue/task 状态机辅助函数）、`flows.js`（状态与事件模型定义：状态、事件、触发器、消费方、设计迁移）、`store.js`（storage-domain 表 + 同步影子）、`tools.js` + `tools-progress.js` + `tools-ci.js`（十九个工具）、`ci-link.js`（CI / PR 关联与 CI 门禁）、`mr-link.js`（MR 评论与新提交审查联动）、`mr-watch.js`（用本机 gh/glab/gt CLI 自动发现 MR）、`progress.js`（需求进度记录）、`commands.js`（工具与面板共用的载荷构造）、`service.js` + `wire.js` + `typert.js`（Remote 面）、`client.js`（浏览器 bundle），以及纯数据 chunk `client.spec.js`、`client.dicts.js`、`client.styles.js` 和离线迁移脚本 `migrate-lean.mjs`。
 
 架构分三层：**内核**（`bus/policy/issue/flows/stages/progress/settings/project-files/...`，只 import `node:*` 与内核）→ **端口**（[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) §2 的 6 类能力：agentRuntime、toolPolicy、workspaces+sessions、models、http、storage；`port-contract.test.js` 用共享契约钉语义）→ **适配器**（`host-dsh.js` 是唯一的 DSH 适配器，`index.js` 是组合根；`client*.js` 是 DSH 客户端接入壳）。宿主调用只能出现在 `arch-boundary.test.js` 的 `ALLOWED` 清单里，内核出现 `ctx`/DSH 服务名直接单测失败；`ALLOWED` 是棘轮，只许减不许增。目标是换 harness 或做独立应用时只换适配器与组合根，不动内核。
 
 `WB_DEBUG=1` 会把启动轨迹写到 `/tmp/wb-workbench-debug.log`。
 
+客户端 chunk 是纯数据，在 `client.js` 之后通过 `require.async` 加载。宿主只对主文件做 rev 哈希，所以改 chunk 后必须让主文件 mtime 变化才生效：开发时运行 `npm run watch:client`，或改完后执行 `touch client.js`；然后刷新浏览器页面即可，不需要重启宿主。`npm run watch:client` 会监听 `client.*.js` chunk，防抖后 touch `client.js`。
+
 改 host 半（`wire.js`、`index.js`）不重启就不生效，而终端起的 `dsh web` 没有守护进程，所以面板可以自己重启宿主：在面板的**设置 → 开发模式**里勾选，「刷新」旁边就会出现 **重启 DSH** 按钮——不用改文件，也不用先把宿主停掉（这是全局设置项）。同样的开关也可以写成工作台 entry 的 `config.devMode: true`；建议优先使用设置页，避免手动修改 profile。插件卸载时会等待进行中的操作并关闭存储域，以便重新加载时释放域名；这不保证其他插件或宿主配置的重载一定成功。点按钮后它会先起一个独立进程等旧进程释放端口，再用同一条命令行拉起新进程，页面轮询到新进程后自动刷新。默认关闭——这是开发开关，不是「本地安装就该有」。两个边界：新进程不再写原来的终端输出；垫片失败不会回滚，只能手动重启。
 
 ## 状态
 
-项目存储与机器人术语集成仍在进行；迁移、恢复、并发编辑及端到端行为需要在发布前验证。此前宿主和浏览器实验针对旧实现，不能证明新存储的保证。历史证据与缺口见 `AGENTS.md`。
+默认项目存储路径、恢复、并发编辑保护、迁移脚本与 RPC 契约都有自动化测试覆盖（`npm test` 包含架构边界与 port-contract 全套）。真实宿主冒烟依赖环境：此前在 DSH 0.3.0-rc.4 上停在宿主侧 `client module /plugins/events` 404；真实 LLM/webhook 会话、Windows 严格存储和旧草稿迁移本轮未重验。证据与剩余缺口见 `AGENTS.md` 与 `docs/VALIDATION.md`。
 
 ## 卸载
 

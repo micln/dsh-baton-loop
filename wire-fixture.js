@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { chunk } from './client-chunks.mjs'
 
 /** Load `client.js` in this process with the host's module loader stubbed. */
 export function loadClientBundle() {
@@ -20,7 +21,7 @@ export function loadClientBundle() {
   // eslint-disable-next-line no-new-func -- the bundle is a script, not a module
   new Function('window', source)(globalThis.window)
   assert.ok(captured !== undefined, 'client bundle must call __ModuleLoader__.load')
-  return captured.factory(require)
+  return captured.factory(require, { SPEC: chunk('client.spec.js').SPEC })
 }
 
 export const client = loadClientBundle()
@@ -135,4 +136,3 @@ export function sidebarLayout(shell) {
   }
   return layout
 }
-

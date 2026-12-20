@@ -203,11 +203,20 @@ export function createMemoryHost(options = {}) {
     register(definition) { definitions.set(definition.name, definition) },
     names: () => [...definitions.keys()].sort(),
     mcpServers: () => mcpServerNames(options.mcpManager, { getAll: () => [...definitions.values()] }),
-    async catalogNames() { return [...definitions.keys()].sort() },
-    async skillCatalog() {
+    async catalogNames(preset) {
+      const names = new Set([...definitions.keys()])
+      if (typeof preset === 'string' && preset !== '' && Array.isArray(options.presetTools)) {
+        for (const name of options.presetTools) if (typeof name === 'string' && name !== '') names.add(name)
+      }
+      return [...names].sort()
+    },
+    async skillCatalog(cwds, preset) {
       if (!Array.isArray(options.skills)) return []
-      return [...options.skills].map(skill => ({ name: skill.name, description: skill.description ?? '' }))
-        .sort((left, right) => left.name.localeCompare(right.name))
+      const skills = [...options.skills]
+      if (typeof preset === 'string' && preset !== '' && Array.isArray(options.presetSkills)) skills.push(...options.presetSkills)
+      const byName = new Map()
+      for (const skill of skills) if (typeof skill?.name === 'string' && skill.name !== '') byName.set(skill.name, { name: skill.name, description: skill.description ?? '' })
+      return [...byName.values()].sort((left, right) => left.name.localeCompare(right.name))
     },
   }
 

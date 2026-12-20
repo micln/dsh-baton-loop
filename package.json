@@ -21,9 +21,8 @@
     "store.js",
     "project-files.js",
     "domain-owner.js",
-    "migration.js",
     "strict-storage.js",
-    "strict-import.js",
+    "raw-events.js",
     "tools.js",
     "tools-progress.js",
     "tools-issue.js",
@@ -69,14 +68,18 @@
     "client.js",
     "client.dicts.js",
     "client.styles.js",
+    "client.spec.js",
+    "migrate-lean.mjs",
     "cordis.patch.yml",
     "locale/*.json",
     "README.md",
     "README.zh.md",
-    "AGENTS.md"
+    "AGENTS.md",
+    "scripts/watch-client-chunks.mjs"
   ],
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "watch:client": "node scripts/watch-client-chunks.mjs"
   },
   "keywords": [
     "dsh",

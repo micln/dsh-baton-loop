@@ -97,6 +97,12 @@ export function ruleMatches(rule, event) {
   if (when.typePrefix !== undefined && !event.type.startsWith(when.typePrefix)) return false
   if (when.source !== undefined && when.source !== event.source) return false
   if (when.partitionPrefix !== undefined && !event.partition.startsWith(when.partitionPrefix)) return false
+  if (when.partition !== undefined) {
+    if (typeof when.partition !== 'string' || when.partition === '') return false
+    if (when.partition.endsWith('*')) {
+      if (!event.partition.startsWith(when.partition.slice(0, -1))) return false
+    } else if (event.partition !== when.partition) return false
+  }
   if (when.subjectKind !== undefined && event.subject?.kind !== when.subjectKind) return false
   if (when.label !== undefined) {
     const labels = event.payload?.labels ?? event.payload?.label
@@ -187,7 +193,8 @@ export function decide(event, context) {
   for (const rule of rules) {
     if (rule.disabled === true) continue
     if (!ruleMatches(rule, event)) continue
-    const action = rule.then ?? {}
+    // `then` is the stored form; `wake` is the documented config alias.
+    const action = rule.then ?? rule.wake ?? {}
     if (action.mode === 'fresh') {
       return {
         level: 'L3',

@@ -54,6 +54,23 @@ export const WORKBENCH_SPEC = Object.freeze([
     },
   },
   {
+    method: 'deadLetters',
+    description: 'Dead letters with event type, error, attempts and the affected subscription.',
+    params: [],
+    result: {
+      type: 'object',
+      properties: { items: { type: 'array', items: RECORD }, total: NUMBER },
+      required: ['items', 'total'],
+      additionalProperties: false,
+    },
+  },
+  {
+    method: 'retryDeadLetter',
+    description: 'Requeue one dead-lettered event and run the pump again.',
+    params: [arg('key', STRING, 'Dead letter key from deadLetters.')],
+    result: RECORD,
+  },
+  {
     method: 'teamTasks',
     description: 'Team board of one lead session: enabled flag plus its tasks.',
     params: [arg('sessionId', STRING, 'Lead session id.')],

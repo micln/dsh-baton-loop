@@ -10,12 +10,13 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { acceptanceGaps, parseCriteria, parseEvidence } from './issue.js'
+import { acceptanceGaps, parseCriteria, parseEvidence, ISSUE_STATES, LEGACY_ISSUE_STATES } from './issue.js'
 import { progressTool } from './tools-progress.js'
 import { stageSubmitGaps, stageTool } from './tools-stages.js'
 import { issueGetTool } from './tools-issue.js'
 import { linkTool } from './tools-ci.js'
 import { roleSummary } from './roles.js'
+import { assertRawEventType } from './raw-events.js'
 
 /** Permissive output schema: the tool runtime validates values as lossless JSON. */
 const ANY_OBJECT = Object.freeze({ type: 'object', additionalProperties: true })
@@ -269,6 +270,9 @@ export function buildTools(api) {
           by: actor.by,
           bySessionId: actor.bySessionId,
           summary: args.summary,
+          ...(typeof issue.reviewRequest?.sessionId === 'string' && issue.reviewRequest.sessionId !== ''
+            ? { previousReviewerSessionId: issue.reviewRequest.sessionId }
+            : {}),
           ...(args.evidence === undefined ? {} : { evidence }),
         },
       })
@@ -346,13 +350,14 @@ export function buildTools(api) {
       additionalProperties: false,
       properties: {
         issueId: { type: 'string', description: 'Requirement id.' },
-        note: { type: 'string', description: 'What changed, for the comment stream.' },
+        note: { type: 'string', description: 'What changed, for the event record.' },
       },
       required: ['issueId'],
     },
     async (args, exec) => {
       const actor = actorOf(exec)
       const issueId = requireString(args, 'issueId')
+      await api.resetWakeBudget(issueId)
       const event = await api.emit({
         source: 'tool',
         type: 'issue.unblocked',
@@ -377,7 +382,7 @@ export function buildTools(api) {
       properties: {
         issueId: { type: 'string', description: 'Target issue id.' },
         body: { type: 'string', description: 'Comment text.' },
-        state: { type: 'string', enum: ['open', 'in_progress', 'blocked', 'done', 'closed'], description: 'New state when the comment changes it.' },
+        state: { type: 'string', enum: [...ISSUE_STATES, ...Object.keys(LEGACY_ISSUE_STATES)], description: 'New state when the comment changes it.' },
         labels: { type: 'array', items: { type: 'string' }, description: 'Replacement label set when present.' },
         assignee: { type: 'string', description: 'New assignee when present.' },
         phase: { type: 'string', enum: ['dev', 'test'], description: 'Set the working stage while the requirement is in progress.' },
@@ -415,7 +420,7 @@ export function buildTools(api) {
       type: 'object',
       additionalProperties: false,
       properties: {
-        state: { type: 'string', enum: ['open', 'in_progress', 'blocked', 'done', 'closed'] },
+        state: { type: 'string', enum: [...ISSUE_STATES, ...Object.keys(LEGACY_ISSUE_STATES)] },
         label: { type: 'string' },
         workspace: { type: 'string', description: 'Project (workspace id) to list; omit for every project.' },
         limit: { type: 'integer', description: 'Page size, default 20, max 100.' },
@@ -522,7 +527,7 @@ export function buildTools(api) {
       type: 'object',
       additionalProperties: false,
       properties: {
-        type: { type: 'string', description: 'Event type, e.g. external.received or issue.commented.' },
+        type: { type: 'string', description: 'Event type: external.received or a custom (non-built-in) type. Built-in lifecycle types are refused; use the matching workbench tool.' },
         partition: { type: 'string', description: 'Ordering key; events in one partition stay in order.' },
         source: { type: 'string', description: 'Producer label; defaults to tool.' },
         payload: { type: 'object', additionalProperties: true, description: 'Event body.' },
@@ -542,9 +547,11 @@ export function buildTools(api) {
     },
     async (args, exec) => {
       const actor = actorOf(exec)
+      const type = requireString(args, 'type')
+      assertRawEventType(type)
       const event = await api.emit({
         source: args.source ?? 'tool',
-        type: requireString(args, 'type'),
+        type,
         partition: requireString(args, 'partition'),
         subject: args.subject,
         payload: { ...(args.payload ?? {}), bySessionId: actor.bySessionId },

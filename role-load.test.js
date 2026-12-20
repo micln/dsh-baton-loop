@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { test, boot, callTool, fixture, fakeAgent } from './plugin-fixture.js'
+import { test, boot, callTool, fixture, fakeAgent, memoryStorageDomain } from './plugin-fixture.js'
 
 test('a new bot without a load takes the settings default', async () => {
   const five = await boot({ config: { cwd: fixture().root, agentLoadDefault: 5 } })
@@ -41,4 +41,27 @@ test('the saved bot load, not the settings default, bounds the queue', async () 
     assert.equal(plugin.api.getIssue(issue.issueId).state, 'in_progress')
   }
   assert.equal(created.length, 3, 'the bot load of 3, not the settings default of 1, decides')
+})
+
+
+test('plugin reload releases and reapplies role policies on live bound sessions', async () => {
+  const storage = memoryStorageDomain()
+  const restrictions = []
+  const released = []
+  const agent = fakeAgent('live', filter => {
+    restrictions.push(filter)
+    return () => released.push(filter)
+  })
+  const agents = new Map([['live', agent]])
+  const first = await boot({ storage, agents, config: { cwd: fixture().root } })
+  first.api.saveRole({ id: 'dev', name: 'Dev', prompt: 'x', allow: ['bash'] })
+  first.api.bindRole('live', 'dev')
+  assert.equal(restrictions.length, 1)
+  await first.dispose()
+  assert.equal(first.api.runtime.roleApplies.size, 0)
+  assert.equal(released.length, 1, 'the old policy disposer ran on unload')
+
+  const second = await boot({ storage, agents, config: { cwd: fixture().root } })
+  assert.equal(second.api.roleOf('live'), 'dev')
+  assert.equal(restrictions.length, 2, 'boot re-applies the persisted binding to the live session')
 })

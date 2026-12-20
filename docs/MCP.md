@@ -67,6 +67,8 @@ claude mcp add --transport http baton http://127.0.0.1:<port>/mcp \
 | `baton_task_dispatch` / `baton_task_complete` / `baton_bus_emit` / `baton_bus_tail` | `task_dispatch` / `task_complete` / `bus_emit` / `bus_tail` |
 | `baton_bot_list` / `baton_bot_save` / `baton_bot_bind` | `bot_list` / `bot_save` / `bot_bind` |
 
+`bus_emit`（以及 HTTP 通用入口）只接受 `external.received` 或自定义（非内置）事件类型；用它们注入 `issue.created`、`issue.started`、`issue.submitted`、`issue.reviewed` 等内置生命周期事件会被拒绝。生命周期事件必须用对应工具，由业务路径校验证据、来源与验收闸门。`issue_list` / `issue_comment` 的 `state` 接受现行状态并可兼容旧别名 `open`（→`pool`）和 `done`（→`accepted`）；`bus_emit` 不能把 `payload.bySessionId` 伪造成 `human` 来绕过唤醒预算，调用者身份由工具运行时决定。
+
 - `inputSchema` 就是 ToolDefinition 的 `parameters`；`tools/call` 会先按 JSON-Schema 子集校验
   参数（`type`、`required`、`properties`、`additionalProperties`、`items`、`enum`），非法参数返回
   JSON-RPC `-32602`。

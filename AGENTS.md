@@ -1,7 +1,7 @@
 # dsh-baton-loop（Baton）— agent notes
 
 包名 `dsh-baton-loop`，显示名 **Baton**；侧栏行与面板标题都是 `Baton`（英文同），不再加「工作台」/`Workbench` 后缀。改标签要同时改 `client.dicts.js` 的 `title` **与** `entry`（侧栏行读 `entry`）以及两份 `locale/*.json` 的 `meta.title`。
-Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench`，工具前缀是 `baton_*`，本地存储域为 `baton`。项目存储和机器人术语集成仍在进行；不得把旧实现的验证或迁移结果当成新实现已验证。
+Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench`，工具前缀是 `baton_*`，本地存储域为 `baton`。项目存储和机器人术语集成已有自动化覆盖；不得把旧实现的验证或迁移结果当成新实现已验证，边界见最新交接与 VALIDATION。
 
 面向后续维护者（人和 agent）。用户文档在 `README.md` / `README.zh.md`，本文件只写结构、命令、硬约束、已验证/未验证的边界。
 
@@ -11,6 +11,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 
 | 文件 | 内容 |
 |---|---|
+| [`docs/HANDOFF-2026-12-20-audit-fixes.md`](docs/HANDOFF-2026-12-20-audit-fixes.md) | 2026-12-20 16 项审计修复：raw 入口/人工预算、旧审查员、seq 崩溃修复、项目事件预检、规则与模型接线、schema/设置、role 生命周期与 ErrorBoundary、死信 UI/重试、Service/端口契约、默认域锁、client.spec chunk 与 watcher、打包白名单 |
 | [`docs/HANDOFF-2026-12-19-ui-refresh.md`](docs/HANDOFF-2026-12-19-ui-refresh.md) | 全页面视觉刷新：`client.styles.js` 末尾的覆盖层（pill tab、品牌块、ink 派生 wash/line、圆角卡片、focus ring、禁用开关、reduced-motion）、`roleHint` 文案缩短、机器人页首次自动选中第一个启用 bot、`ui-refresh.test.js` |
 | [`docs/HANDOFF-2026-12-19-issue-worktree-toggle.md`](docs/HANDOFF-2026-12-19-issue-worktree-toggle.md) | 新建需求抽屉「创建 worktree」复选框：逐需求 `useWorktree` 覆盖 `worktreeMode` 默认，不勾选留在当前分支；`createIssue` 第 7 参 / `baton_issue_create({worktree})`、`workspaceOptions.worktreeMode`、旧宿主降级 |
 | [`docs/HANDOFF-2026-12-19-project-bots.md`](docs/HANDOFF-2026-12-19-project-bots.md) | 项目级机器人（`.baton/bots.json` + `bot-store.js`）、每机器人 `disabled`、首次安装 6 人研发小队 seed、新建按钮移到列表底部与紧凑 ID、归属选择/列表标识、`botSave`/`roleSave` 13 参及旧宿主降级 |
@@ -110,7 +111,7 @@ Cordis entry id、Typert 服务/Remote 面和 `main` panel key 仍是 `workbench
 | `wire.js` | Remote 契约（invocation 描述符） | 是（`wire-*.test.js` 与 client 镜像对比，夹具 `wire-fixture.js`） |
 | `typert.js` | 宿主 Typert manifest | 是 |
 | `service.js` | `WorkbenchService extends TypertRemoteService`，动态 import 宿主包 | 否（需要宿主 typert） |
-| `client.js` | 浏览器 bundle：`main` 整页（`sidebar.panellist` 行选中它）；纯数据 chunk `client.dicts.js`（en/zh 文案）、`client.styles.js`（CSS + 图标路径 `GLYPHS`） | 是（`wire-*.test.js` 用 `new Function` 加载；`loop-panel.test.js` 钉阶段/进度/CI/机器初审/阻塞分级与设置控件） |
+| `client.js` | 浏览器 bundle：`main` 整页（`sidebar.panellist` 行选中它）；纯数据 chunk `client.spec.js`（wire 描述符镜像）、`client.dicts.js`（en/zh 文案）、`client.styles.js`（CSS + 图标路径 `GLYPHS`）；`npm run watch:client` 监听 chunk 并 touch 主文件 | 是（`wire-*.test.js` 用 `new Function` 加载；`loop-panel.test.js` 钉阶段/进度/CI/机器初审/阻塞分级与设置控件） |
 | `scripts/host-smoke.mjs` | 真实宿主冒烟：隔离 `DSH_HOME` + 临时 web profile，装插件、启动、验装配/入口/项目落盘/热重载/禁用恢复，自清理（**不进发布包**，`files` 不含 `scripts/`） | 它自己就是验证器：`node scripts/host-smoke.mjs` |
 
 ## 命令
@@ -129,6 +130,7 @@ WB_DEBUG=1 dsh --profile <p> ...  # 启动轨迹写 /tmp/wb-workbench-debug.log
 
 完整记录（最新一条在最上面，含真实宿主冒烟、真实模型端到端、三态建需求、重启按钮）见 [`docs/VALIDATION.md`](docs/VALIDATION.md)。
 
+- **最新：2026-12-20 审计 16 项修复（master）**：raw 事件入口只许 `external.received`/自定义并拒绝内置生命周期注入，human 预算豁免只看 source 白名单 + `bySessionId`；auto-review tombstone 与 current reviewRequest 双重校验拦住迟到裁决，终态拒绝最终裁决；`Bus.repair()` 修 lagging seq/孤儿 dedupe；`emit-event` 写项目前 `validateRecord` 预检、clean refresh 清 intent/partialError；`config.rules`/`when.partition`/`wake` 接通、bot.model 应用到 worker、unblock 重置预算、issue schema 新状态+旧别名、roleSave 空并发跟随默认、全局设置清空即时回默认；finish 释放 role disposer、boot 补挂活会话、ErrorBoundary 替换吞错 try/catch；死信明细+重试（Bus/Service/wire/client/Events 页）；默认存储跨进程 `domain-owner` 锁（`$DSH_HOME/storages/baton.lock`，Bus owner 每实例唯一）；Service↔wire 全量契约 + port-contract resume/skills/preset/http 成功路径；`WORKBENCH_SPEC` 搬到纯数据 `client.spec.js` chunk（client.js 6959，LEGACY 下调），`npm run watch:client` 自动 touch；files 加 raw-events/client.spec/migrate-lean/watch 脚本，移除 migration/strict-import。`npm test` **975 / 975 pass**，`npm pack --dry-run` **68 files**；真实宿主、真实 LLM/webhook、浏览器重试点击未重验（host-smoke 已知 404 基线）。细节与 16 条映射见 [`docs/HANDOFF-2026-12-20-audit-fixes.md`](docs/HANDOFF-2026-12-20-audit-fixes.md)。
 - **最新：2026-12-19 全页面视觉刷新（分支 `feat/ui-refresh`）**：`client.styles.js` 604→780 行，末尾追加覆盖层（旧规则保留，测试按字面量钉住）：头部品牌块 + pill 标签轨道、34px 圆角搜索框 + 分段筛选 + 统一 focus ring、选中行 accent 左条、详情 19px 标题与 76ch 正文 + 白卡验收/评论、事件圆角 ledger、设置 900px 居中卡片、机器人卡片 + CSS 禁用开关、560px 抽屉 + blur 遮罩 + 顶部提示块、150ms 过渡 + reduced-motion；wash/line 必须由 `TEXT` ink `color-mix` 派生（浅色宿主 `RAISED` 近乎白，第一版提示框因此不可见）；`roleHint` 双语压成两句；机器人页首次打开自动选中第一个启用 bot（`roleDraftOf`，不覆盖已输入草稿），`client.js` 7336（LEGACY +8）。新增 `ui-refresh.test.js` 3 条；master 全量 `npm test` **944 / 944 pass / 0 skipped / 0 fail**（worktree 缺 node_modules 时 `service.test.js` 8 条 Typert 用例 skip；合并后在主仓重跑又修了一条上一轮遗留的旧 8 参 `botSave` 断言），`npm pack --dry-run` 66 files。真实宿主 + headless Chrome 截图核对了 1512×873 各 tab/抽屉、1100/820/660 宽无横向溢出、暗色 token override sanity；检查时桌面会话被锁（ego 截图超时，改用 headless Chrome），未在解锁的真实浏览器里点 hover/focus/保存/动画，真实暗色主题与 `host-smoke` 未跑。详见 [`docs/HANDOFF-2026-12-19-ui-refresh.md`](docs/HANDOFF-2026-12-19-ui-refresh.md)。
 - **上一条：2026-12-19 新建需求可选 worktree（逐需求覆盖）**：`ComposeCard` 在工作区选择下增加「创建 worktree」复选框，默认跟随所选工作区的有效 `worktreeMode`（`workspaceOptions` 每项带 `worktreeMode`）；勾选/取消写 `issue.created.useWorktree`（boolean），缺省仍按 `knob(issue,'worktreeMode')`。`worktree.prepare` 优先用 `issue.useWorktree`：`false` 零 git 调用、留在当前分支，`true` 即使设置 off 也建。`createIssue` RPC 第 7 参 `useWorktree`（wire/client 双写）；旧宿主无此参数时仅当选择等于工作区默认才退回 6 参，显式偏离则 `composeHeldNeedsRestart`；旧 `workspaceOptions` 无 `worktreeMode` 时不显示复选框（不展示死选项）。`baton_issue_create` 加可选布尔 `worktree`，MCP 共用；`baton_issue_get` 回显 `useWorktree`；草稿存 `COMPOSE_KEY.worktree`。全量 `npm test` **941 tests / 933 pass / 8 skipped / 0 fail**，`client.js` 额度 7328，`npm pack --dry-run` 66 files；未做真实宿主浏览器点击验证，详见 [`docs/HANDOFF-2026-12-19-issue-worktree-toggle.md`](docs/HANDOFF-2026-12-19-issue-worktree-toggle.md)。
 - **上一条：2026-12-19 Bot 新建入口与自动 ID**：`RoleBody` 底部加「新建机器人」按钮（`.wb-role-new`）；id 改为 `newRoleId` 生成（`bot-`+8 位 base36，按名单去重）且输入框 `readOnly`，初始/删除后/空态草稿都走 `newRoleDraft`（旧空 id 草稿启动时补 id）；`persistRoleDraft` 闸门改为「name/prompt 空且 originalPolicy.id 空才跳过」；`baton_bot_save`/`roleSave` 签名不变仍要显式 id。全量 `npm test` **924 tests / 916 pass / 8 skipped / 0 fail**，`client.js` 额度 7138；详见 [`docs/HANDOFF-2026-12-19-bot-new.md`](docs/HANDOFF-2026-12-19-bot-new.md)。

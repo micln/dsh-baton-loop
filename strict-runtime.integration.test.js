@@ -28,7 +28,7 @@ function fixture(t) {
   }
   t.after(async () => { for (const dispose of disposers.reverse()) await dispose?.(); rmSync(root, { recursive: true, force: true }) })
   const start = config => {
-    const app = apply(ctx, { cwd: project, autoAssignRole: null, reliveSweepMs: 0, workspaceReconcileDelayMs: 60000, ...config })
+    const app = apply(ctx, { cwd: project, autoAssignRole: null, reliveSweepMs: 0, workspaceReconcileDelayMs: 60000, domainLockPath: join(root, 'domain.lock'), ...config })
     app.dispose = disposers.at(-1)
     return app
   }

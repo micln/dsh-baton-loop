@@ -25,7 +25,7 @@ DSH 插件（现在）        独立应用（将来）          其他 harness �
 
 | 层 | 文件 | 说明 |
 |---|---|---|
-| 适配器（允许宿主 API） | `host-dsh.js`、`index.js`、`service.js`、`client.js`、`client.dicts.js`、`client.styles.js` | 只有这些文件可以出现 `ctx.`、`@deepseek-ai/*`、`__ModuleLoader__`、`window.`、DSH 服务名/事件名（`arch-boundary.test.js` 的 `ALLOWED`） |
+| 适配器（允许宿主 API） | `host-dsh.js`、`index.js`、`service.js`、`client.js`、`client.spec.js`、`client.dicts.js`、`client.styles.js` | 只有这些文件可以出现 `ctx.`、`@deepseek-ai/*`、`__ModuleLoader__`、`window.`、DSH 服务名/事件名（`arch-boundary.test.js` 的 `ALLOWED`） |
 | 纯辅助 | `tool-catalog.js` 等 | 不碰宿主；host-dsh 与内核都可 import |
 | 内核 | 其余运行时 `.js` | 不收 `ctx`；只收端口对象或显式回调 |
 

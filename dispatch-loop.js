@@ -73,10 +73,11 @@ export function createDispatchLoop({
 
   function humanWakeOf(event) {
     if (!HUMAN_WAKE_SOURCES.has(event.source)) return false
-    const externalWake = typeof event.payload?.bySessionId === 'string' && event.payload.bySessionId.startsWith('external:')
-    return !externalWake && (event.payload?.by === 'human'
-      || event.payload?.bySessionId === 'human'
-      || event.payload?.comment?.actor === 'human')
+    // `by` and `comment.actor` are free-form payload fields a raw emitter can
+    // set. Only the command paths that actually spoke for a local human stamp
+    // `bySessionId: 'human'`; the raw tool overwrites any caller-supplied value
+    // with the calling session/external actor.
+    return event.payload?.bySessionId === 'human'
   }
 
   function reserveSlot() {
