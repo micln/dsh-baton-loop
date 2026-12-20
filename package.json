@@ -42,6 +42,7 @@
     "type": "git",
     "url": "git+https://github.com/micln/dsh-baton-loop.git"
   },
+  "homepage": "https://github.com/micln/dsh-baton-loop",
   "license": "MIT",
   "dsh": {
     "bundle": {

@@ -10,6 +10,6 @@
 
 ## 发布注意事项
 
-- `repository.url` 里的 owner 仍是占位（`micln`），发版前要确认。
+- GitHub 仓库是 `micln/dsh-baton-loop`，`package.json` 的 `repository.url` 与 `homepage` 都指向它。
 - 不本地 `npm publish`（token 被 2FA 策略禁用），走 CI 的 Trusted Publishing。
 - `@deepseek-ai/dsh-typert-protocol` 是 optional peer：本仓库为本地开发用 `npm i --no-save` 装过一份，不要提交 `node_modules`。

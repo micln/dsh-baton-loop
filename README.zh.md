@@ -12,7 +12,7 @@ DSH 已经能在会话里运行 agent。Baton 补的是中间这一层：什么�
 - **由消费方决定。** 需求绑定的会话、规则或机器人决定唤醒谁；每次唤醒与拦截都会记录。
 - **需求的生命周期比会话长。** 评论、证据和决策都留在需求上。
 
-> **状态：0.1.0，尚未发布到 npm；项目存储与迁移集成仍在复核。** 当前 checkout 有自动化测试覆盖；真实宿主与真实模型的验证边界见 [VALIDATION.md](docs/contributing/VALIDATION.md)。要求 DSH `>=0.2 <0.4`；面板、HTTP 入口和 MCP 需要 web 或 desktop profile，工具和存储也可在 headless 下使用。
+> **状态：0.1.0——项目存储与迁移集成仍在复核。** 当前 checkout 有自动化测试覆盖；真实宿主与真实模型的验证边界见 [VALIDATION.md](docs/contributing/VALIDATION.md)。要求 DSH `>=0.2 <0.4`；面板、HTTP 入口和 MCP 需要 web 或 desktop profile，工具和存储也可在 headless 下使用。
 
 ## 快速开始
 
@@ -21,11 +21,11 @@ DSH 已经能在会话里运行 agent。Baton 补的是中间这一层：什么�
 1. 把本插件加入 profile，然后重启这个 DSH 实例：
 
    ```sh
-   dsh plugin --profile <profile> add /absolute/path/to/dsh-baton-loop
+   dsh plugin --profile <profile> add dsh-baton-loop
    dsh --profile <profile> --dump-config | grep workbench
    ```
 
-   host 半在重启后加载；client 半在之后的编辑中热更新。
+   从本地 checkout 安装时，把包名换成目录的绝对路径。host 半在重启后加载；client 半在之后的编辑中热更新。
 
 2. 在 DSH 侧栏打开 **Baton**，点 **＋ 新建需求**（标题、正文、工作区）。选择跟进的机器人，或者把需求留在需求池里。
 3. 机器人会在自己的会话里开工，并用证据提交验收（`baton_issue_submit`）；你在面板里通过或打回。通过验收不会唤醒任何人，打回会唤醒跟进会话。
@@ -33,7 +33,7 @@ DSH 已经能在会话里运行 agent。Baton 补的是中间这一层：什么�
 不碰真实 profile，也可以先开一个 scratch profile 试：
 
 ```sh
-dsh plugin --profile scratch add /absolute/path/to/dsh-baton-loop
+dsh plugin --profile scratch add dsh-baton-loop
 dsh --profile scratch --dump-config | grep workbench
 ```
 

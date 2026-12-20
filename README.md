@@ -12,7 +12,7 @@ DSH already runs agents in sessions. Baton adds the middle layer: what should wa
 - **A consumer decides.** An issue's bound session, a rule, or a bot picks the target; every wake and suppression is logged.
 - **Issues outlive sessions.** Comments, evidence, and decisions stay on the issue.
 
-> **Status: 0.1.0, not yet published on npm; project-storage and migration integration are still under review.** Automated tests cover the current checkout; real-host and real-LLM boundaries are listed in [VALIDATION.md](docs/contributing/VALIDATION.md). Requires DSH `>=0.2 <0.4`; the panel, HTTP ingress, and MCP need a web or desktop profile, while tools and storage also work headless.
+> **Status: 0.1.0 — project-storage and migration integration are still under review.** Automated tests cover the current checkout; real-host and real-LLM boundaries are listed in [VALIDATION.md](docs/contributing/VALIDATION.md). Requires DSH `>=0.2 <0.4`; the panel, HTTP ingress, and MCP need a web or desktop profile, while tools and storage also work headless.
 
 ## Quickstart
 
@@ -21,11 +21,11 @@ Requires Node `^22.19.0 || >=24.0.0` and a DSH profile.
 1. Add this plugin to a profile and restart that DSH instance:
 
    ```sh
-   dsh plugin --profile <profile> add /absolute/path/to/dsh-baton-loop
+   dsh plugin --profile <profile> add dsh-baton-loop
    dsh --profile <profile> --dump-config | grep workbench
    ```
 
-   The host half loads on restart; the client half hot-reloads on later edits.
+   From a local checkout, pass its absolute path instead of the package name. The host half loads on restart; the client half hot-reloads on later edits.
 
 2. Open **Baton** in the DSH sidebar and choose **＋ New requirement** (title, body, workspace). Pick a bot to follow up, or leave the requirement in the pool.
 3. The bot works in its session and submits for acceptance with evidence (`baton_issue_submit`); accept or reject in the panel. Acceptance wakes nobody; a rejection wakes the follower.
@@ -33,7 +33,7 @@ Requires Node `^22.19.0 || >=24.0.0` and a DSH profile.
 Try it in a scratch profile without touching a real one:
 
 ```sh
-dsh plugin --profile scratch add /absolute/path/to/dsh-baton-loop
+dsh plugin --profile scratch add dsh-baton-loop
 dsh --profile scratch --dump-config | grep workbench
 ```
 
