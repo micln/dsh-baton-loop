@@ -27,7 +27,9 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org
+          # Do not set registry-url: setup-node then writes an _authToken
+          # entry to .npmrc, which makes npm try token auth instead of OIDC
+          # and surfaces as an E404 on publish.
 
       # Trusted Publishing 需要 npm >= 11.5.1
       - run: npm install -g npm@latest
