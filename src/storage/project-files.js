@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { constants, copyFileSync, lstatSync, linkSync, mkdirSync, openSync, closeSync, readFileSync, readdirSync, realpathSync, renameSync, fstatSync, fsyncSync, unlinkSync, writeFileSync, fchmodSync } from 'node:fs'
+import { constants, copyFileSync, lstatSync, linkSync, mkdirSync, openSync, closeSync, readFileSync, readdirSync, realpathSync, fstatSync, fsyncSync, unlinkSync, writeFileSync, fchmodSync } from 'node:fs'
 import { hostname } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { ISSUE_STATES, LEGACY_ISSUE_STATES, TASK_STATES } from '../domain/issue.js'
+import { replaceFileSync, syncDirectory } from './fsync-directory.js'
 
 const KINDS = new Set(['issues', 'tasks', 'events'])
 const ID = /^[A-Za-z0-9_-]{1,200}$/
@@ -82,11 +83,6 @@ function parse(text, kind, id) {
   const value = JSON.parse(text)
   if (!object(value) || value.version !== 1) throw problem('INVALID_RECORD', `invalid version for ${kind}/${id}`)
   return validateRecord(kind, id, value.record)
-}
-
-function syncDirectory(path) {
-  const fd = openSync(path, 'r')
-  try { fsyncSync(fd) } finally { closeSync(fd) }
 }
 
 function directory(path, create) {
@@ -480,7 +476,9 @@ export class ProjectFiles {
       if (current) {
         const backup = `${file}.backup-${randomUUID()}`
         copyFileSync(file, backup, constants.COPYFILE_EXCL)
-        const backupFd = openSync(backup, 'r')
+        // Windows rejects FlushFileBuffers on read-only handles; keep the
+        // backup writable long enough to fsync its bytes on every platform.
+        const backupFd = openSync(backup, 'r+')
         try { fsyncSync(backupFd) } finally { closeSync(backupFd) }
         syncDirectory(dirname(file))
       }
@@ -490,7 +488,7 @@ export class ProjectFiles {
       try { fchmodSync(out, current?.mode ?? 0o644); writeFileSync(out, text); fsyncSync(out) } finally { closeSync(out) }
       if (contents(file)?.text !== current?.text) throw problem('CONFLICT', `file changed while writing: ${key}`)
       if (current) {
-        renameSync(temp, file)
+        replaceFileSync(temp, file)
         installed = true
         temp = undefined
       } else {

@@ -10,7 +10,7 @@ A web-enabled profile can expose a stateless Streamable HTTP MCP endpoint at `PO
 
 ## Profile configuration
 
-Machine-local state (bus log, cursors, bots, global settings) lives in the host's `baton` storage domain; project business data lives in `<project>/.baton/`. The default backend takes a cross-process owner lock at `$DSH_HOME/storages/baton.lock` (or `config.domainLockPath`) before opening; a second live instance against the same domain fails its boot with `domain already owned`. `config.strictStoragePath` is an optional experimental backend with its own initialized directory and `owner.lock`; it is not needed for normal use.
+Machine-local state (bus log, cursors, bots, global settings) lives in the host's `baton` storage domain; project business data lives in `<project>/.baton/`. The default backend takes a cross-process owner lock at `$DSH_HOME/storages/baton.lock` (or `config.domainLockPath`) before opening; a second live instance against the same domain fails its boot with `domain already owned`. The lock records the pid and hostname; when a local owner process has exited, the next start reclaims its lock (including Windows 0.1.0 leftovers without a hostname), while live, foreign-host, or corrupt locks still fail closed. Windows does not support directory fsync, so the directory-entry durability barrier runs only on POSIX; file contents are still fsynced. `config.strictStoragePath` is an optional experimental backend with its own initialized directory and `owner.lock`; it is POSIX-only and not needed for normal use.
 
 ```yaml
 workbench:

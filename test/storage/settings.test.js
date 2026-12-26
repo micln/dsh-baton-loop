@@ -41,8 +41,10 @@ test('only project fields override globals and clearing retains an empty setting
   const original = readFileSync(saved.path, 'utf8')
   const backup = removeProjectSettings(root, read.revision)
   assert.equal(readFileSync(backup, 'utf8'), original)
-  assert.equal(statSync(saved.path).mode & 0o777, 0o640)
-  assert.equal(statSync(backup).mode & 0o777, 0o640)
+  if (process.platform !== 'win32') {
+    assert.equal(statSync(saved.path).mode & 0o777, 0o640)
+    assert.equal(statSync(backup).mode & 0o777, 0o640)
+  }
   assert.deepEqual(JSON.parse(readFileSync(saved.path, 'utf8')), { version: 1, settings: {} })
   assert.deepEqual(mergeSettings({ agentLoadDefault: 2 }, readProjectSettings(root).values), { agentLoadDefault: 2 })
 })
@@ -76,19 +78,23 @@ test('refuses unsafe paths and occupied lock without touching user files', () =>
   const outside = mkdtempSync(join(tmpdir(), 'baton-outside-'))
   const secret = join(outside, 'settings.json')
   writeFileSync(secret, 'outside')
-  symlinkSync(outside, join(root, '.baton'))
-  assert.match(readProjectSettings(root).error, /unsafe/)
-  assert.throws(() => writeProjectSettings(root, {}, 'missing'), /unsafe/)
-  assert.equal(readFileSync(secret, 'utf8'), 'outside')
+  if (process.platform !== 'win32') {
+    symlinkSync(outside, join(root, '.baton'))
+    assert.match(readProjectSettings(root).error, /unsafe/)
+    assert.throws(() => writeProjectSettings(root, {}, 'missing'), /unsafe/)
+    assert.equal(readFileSync(secret, 'utf8'), 'outside')
+  }
 
   const root2 = mkdtempSync(join(tmpdir(), 'baton-settings-'))
   mkdirSync(join(root2, '.baton'))
   const path = join(root2, '.baton', 'settings.json')
-  symlinkSync(secret, path)
-  assert.ok(readProjectSettings(root2).error)
-  assert.throws(() => writeProjectSettings(root2, {}, 'missing'))
-  assert.ok(lstatSync(path).isSymbolicLink())
-  assert.equal(readFileSync(secret, 'utf8'), 'outside')
+  if (process.platform !== 'win32') {
+    symlinkSync(secret, path)
+    assert.ok(readProjectSettings(root2).error)
+    assert.throws(() => writeProjectSettings(root2, {}, 'missing'))
+    assert.ok(lstatSync(path).isSymbolicLink())
+    assert.equal(readFileSync(secret, 'utf8'), 'outside')
+  }
 
   const root3 = mkdtempSync(join(tmpdir(), 'baton-settings-'))
   const read = readProjectSettings(root3)
@@ -194,7 +200,9 @@ test('first install refuses an external file created at the installation boundar
 })
 
 test('durable writes sync data and directories, and report injected failures', () => {
-  for (const fault of ['none', 'root', 'backup', 'backup-dir', 'temp', 'commit-dir', 'cleanup-dir']) {
+  // Windows has no directory fsync; only data/backup file barriers remain.
+  const dirPhases = process.platform === 'win32' ? [] : ['backup-dir', 'commit-dir', 'cleanup-dir']
+  for (const fault of [...(process.platform === 'win32' ? ['none', 'backup', 'temp'] : ['none', 'root', 'backup', 'temp']), ...dirPhases]) {
     const root = mkdtempSync(join(tmpdir(), 'baton-settings-'))
     const script = `
       import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module'; import { join } from 'node:path';
@@ -222,10 +230,14 @@ test('durable writes sync data and directories, and report injected failures', (
     const { trace, error, value, backups } = JSON.parse(child.stdout)
     if (fault === 'none') {
       assert.equal(error, '')
-      for (const phase of ['backup', 'backup-dir', 'temp', 'install', 'commit-dir', 'unlock', 'cleanup-dir']) assert.ok(trace.includes(phase), `${phase}: ${trace}`)
-      assert.ok(trace.indexOf('backup') < trace.indexOf('backup-dir') && trace.indexOf('backup-dir') < trace.indexOf('install'))
-      assert.ok(trace.indexOf('temp') < trace.indexOf('install') && trace.indexOf('install') < trace.indexOf('commit-dir'))
-      assert.ok(trace.indexOf('unlock') < trace.indexOf('cleanup-dir'))
+      for (const phase of ['backup', ...dirPhases, 'temp', 'install', 'unlock']) assert.ok(trace.includes(phase), `${phase}: ${trace}`)
+      if (process.platform !== 'win32') {
+        assert.ok(trace.indexOf('backup') < trace.indexOf('backup-dir') && trace.indexOf('backup-dir') < trace.indexOf('install'))
+        assert.ok(trace.indexOf('temp') < trace.indexOf('install') && trace.indexOf('install') < trace.indexOf('commit-dir'))
+        assert.ok(trace.indexOf('unlock') < trace.indexOf('cleanup-dir'))
+      } else {
+        assert.ok(trace.indexOf('backup') < trace.indexOf('install') && trace.indexOf('temp') < trace.indexOf('install') && trace.indexOf('install') < trace.indexOf('unlock'))
+      }
     } else {
       assert.match(error, new RegExp('injected ' + fault))
       if (fault === 'commit-dir' || fault === 'cleanup-dir') {

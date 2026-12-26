@@ -1,4 +1,4 @@
-import test from 'node:test'
+import nodeTest from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -9,6 +9,12 @@ import { join } from 'node:path'
 import { createStrictStorageDomain } from '../../src/storage/strict-storage.js'
 import { Bus } from '../../src/domain/bus.js'
 import { openStore, TABLES, WORKBENCH_DOMAIN } from '../../src/storage/store.js'
+
+// Strict storage explicitly requires POSIX directory fsync; exercise its suite
+// on supported platforms instead of treating the expected Windows refusal as a failure.
+const test = process.platform === 'win32'
+  ? (name, fn) => nodeTest(name, { skip: 'strict storage is POSIX-only' }, fn)
+  : nodeTest
 
 function fixture(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'baton-strict-')))

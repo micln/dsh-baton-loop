@@ -6,6 +6,7 @@
 
 | 文件 | 内容 |
 |---|---|
+| [`HANDOFF-2026-12-26-windows-workbench-service.md`](HANDOFF-2026-12-26-windows-workbench-service.md) | 2026-12-26 Windows 首次启动 `active Service "workbench" is unavailable`：目录 fsync `EPERM` 根因、跨平台目录屏障、只读备份句柄、domain 锁死进程回收、测试与真实宿主 RPC 验证 |
 | [`HANDOFF-2026-12-20-audit-fixes.md`](HANDOFF-2026-12-20-audit-fixes.md) | 2026-12-20 16 项审计修复：raw 入口/人工预算、旧审查员、seq 崩溃修复、项目事件预检、规则与模型接线、schema/设置、role 生命周期与 ErrorBoundary、死信 UI/重试、Service/端口契约、默认域锁、client.spec chunk 与 watcher、打包白名单 |
 | [`HANDOFF-2026-12-19-ui-refresh.md`](HANDOFF-2026-12-19-ui-refresh.md) | 全页面视觉刷新：`client.styles.js` 末尾的覆盖层（pill tab、品牌块、ink 派生 wash/line、圆角卡片、focus ring、禁用开关、reduced-motion）、`roleHint` 文案缩短、机器人页首次自动选中第一个启用 bot、`ui-refresh.test.js` |
 | [`HANDOFF-2026-12-19-issue-worktree-toggle.md`](HANDOFF-2026-12-19-issue-worktree-toggle.md) | 新建需求抽屉「创建 worktree」复选框：逐需求 `useWorktree` 覆盖 `worktreeMode` 默认，不勾选留在当前分支；`createIssue` 第 7 参 / `baton_issue_create({worktree})`、`workspaceOptions.worktreeMode`、旧宿主降级 |

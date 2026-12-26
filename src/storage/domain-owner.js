@@ -1,19 +1,68 @@
 import { randomBytes } from 'node:crypto'
 import { constants, openSync, closeSync, fstatSync, fsyncSync, lstatSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from 'node:fs'
+import { hostname } from 'node:os'
 import { dirname, isAbsolute, resolve } from 'node:path'
+import { syncDirectory } from './fsync-directory.js'
 
 function failure(code, message, cause) {
   return Object.assign(new Error(message, cause ? { cause } : undefined), { code })
 }
 
-function syncDirectory(path) {
-  const fd = openSync(path, 'r')
-  try { fsyncSync(fd) } finally { closeSync(fd) }
+/**
+ * Reclaim only a well-formed v1 lock whose local owner pid is dead. The `.reclaim`
+ * guard serializes reclaimers so two starters cannot unlink each other's new lock.
+ * Locks from 0.1.0 (no `host` field, including its failed Windows init leftovers)
+ * are treated as local-only candidates and still require a dead pid.
+ */
+function reclaim(lock) {
+  const guard = `${lock}.reclaim`
+  let fd
+  try { fd = openSync(guard, 'wx', 0o600) } catch (error) {
+    if (error.code === 'EEXIST') return false
+    throw error
+  }
+  try {
+    let before
+    try { before = lstatSync(lock) } catch (error) {
+      if (error.code === 'ENOENT') return true
+      throw error
+    }
+    if (!before.isFile() || before.isSymbolicLink() || before.size > 4096) return false
+    let owner
+    try { owner = JSON.parse(readFileSync(lock, 'utf8')) } catch (error) {
+      if (error.code === 'ENOENT') return true
+      return false
+    }
+    if (owner?.version !== 1 || typeof owner.token !== 'string' || owner.token === '' ||
+        !Number.isSafeInteger(owner.pid) || owner.pid <= 0) return false
+    if (owner.host === undefined) {
+      // Only Windows 0.1.0 is known to have left these on failed init.
+      if (process.platform !== 'win32') return false
+    } else if (typeof owner.host !== 'string' || owner.host !== hostname()) return false
+    try { process.kill(owner.pid, 0); return false } catch (error) {
+      if (error.code !== 'ESRCH') return false
+    }
+    let after, current
+    try {
+      after = lstatSync(lock)
+      current = JSON.parse(readFileSync(lock, 'utf8'))
+    } catch (error) {
+      if (error.code === 'ENOENT') return true
+      return false
+    }
+    if (after.dev !== before.dev || after.ino !== before.ino || current?.token !== owner.token) return false
+    try { unlinkSync(lock) } catch (error) {
+      if (error.code === 'ENOENT') return true
+      throw error
+    }
+    return true
+  } finally {
+    closeSync(fd)
+    unlinkSync(guard)
+  }
 }
 
-/** The existing canonical parent must be trusted: no external concurrent lock replacement.
- * Windows is unverified and may fail closed (including directory fsync and path checks).
- */
+/** The existing canonical parent must be trusted; live, foreign and corrupt locks fail closed. */
 export function acquireDomainOwner(absoluteLockPath) {
   if (typeof absoluteLockPath !== 'string' || !isAbsolute(absoluteLockPath) || resolve(absoluteLockPath) !== absoluteLockPath) {
     throw failure('INVALID_LOCK_PATH', 'domain lock path must be a normalized absolute path')
@@ -74,12 +123,16 @@ export function acquireDomainOwner(absoluteLockPath) {
 
   try {
     try { fd = openSync(file, 'wx', 0o600) } catch (cause) {
-      if (cause.code === 'EEXIST') throw failure('OWNER_EXISTS', `domain already owned: ${file}`, cause)
-      throw cause
+      if (cause.code !== 'EEXIST') throw cause
+      if (!reclaim(file)) throw failure('OWNER_EXISTS', `domain already owned: ${file}`, cause)
+      try { fd = openSync(file, 'wx', 0o600) } catch (retry) {
+        if (retry.code === 'EEXIST') throw failure('OWNER_EXISTS', `domain already owned: ${file}`, retry)
+        throw retry
+      }
     }
     created = true
     identity = fstatSync(fd, { bigint: true })
-    writeFileSync(fd, `${JSON.stringify({ version: 1, token, pid: process.pid })}\n`)
+    writeFileSync(fd, `${JSON.stringify({ version: 1, token, pid: process.pid, host: hostname() })}\n`)
     fsyncSync(fd)
     closeSync(fd)
     fd = undefined

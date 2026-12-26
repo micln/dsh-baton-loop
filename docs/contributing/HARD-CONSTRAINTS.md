@@ -2,6 +2,13 @@
 
 从 `AGENTS.md` 拆出（2026-11-27，AGENTS.md 顶到宿主 65536 字节注入预算）。内容与拆分前逐字一致；`AGENTS.md` 只留速查表，**改代码前必读本文**。
 
+## 2026-12-26 Windows 默认存储修复（实际踩到）
+
+- **Windows 不支持目录 `fsyncSync`，不能让它中断插件启动。** `domain-owner.js` 曾在写完 `baton.lock` 后 fsync 父目录；Windows 实测 `EPERM`，`acquireDomainOwner` 抛 `OWNER_ACQUIRE_FAILED` 并留下锁文件，后续启动变成 `domain already owned`，启动在挂载 Remote 服务前中止，前端只看到 `active Service "workbench" is unavailable`。现在统一走 `src/storage/fsync-directory.js`：POSIX 保留目录屏障，Windows 跳过目录项 fsync；文件数据仍 fsync。`project-files.js` 的备份改为 `openSync(backup, 'r+')`，因为 Windows 对只读句柄 `fsync` 也返回 `EPERM`。
+- **Windows 文件替换要容忍短暂占用。** `replaceFileSync` 对 `renameSync` 的 `EPERM` / `EACCES` / `EBUSY` 做有界退避重试（最多 24 次、约 2 秒），随后仍抛出原错误，保留 `commitUncertain` 语义；不要把所有 rename 错误吞掉或无限重试。`npm test` 用 `--test-concurrency=4` 降低并发文件写入争用（Windows 实时扫描下 12 路并发曾出现随机 rename `EPERM`）。
+- **domain owner 锁要能回收死进程，但不能抢活锁。** 新锁记录 `pid` 与 `hostname`；本机 pid 已退出才经 `.reclaim` 守卫删除并重建。Windows 0.1.0 的无 `hostname` 残留锁也按本机死进程回收；存活 pid、外部主机、损坏/超长/非普通文件一律拒绝，不能为了“自动恢复”放宽到无条件删除。
+- **Windows 测试边界。** `strict-storage.js` 明确要求 POSIX 目录 fsync，相关 `strict-*`、`migration*` 测试在 Windows 标记 skip（不是产品失败）；默认存储、锁、项目文件与设置测试在 Windows 实跑。`scripts/host-smoke.mjs` 用系统临时目录、经 `cmd.exe` 调 `dsh.cmd`、用 `taskkill /t /f` 清理进程树；真实宿主仍可能停在已知的 `/plugins/events` 404 基线。
+
 ## 硬约束（踩过就知道）
 
 0. **单文件行数限制**：>600 行警告，>800 行失败（`size-limit.test.js`，随 `npm test` 运行）。历史超标文件（目前只剩 `client.js`）登记在该测试的 `LEGACY` 里。`LEGACY` 是**一次性的额度**而不是永久的宽容：它只在**当次改动的负责人收尾时**、按工作区的最终行数上调一次，并在 `size-limit.test.js` 的注释里写清这次增长买到了什么；不许为了「以后可能要用」预留，也不要替别的会话上调（并行会话各自的增量由各自负责）。文件降到 800 以内必须从 `LEGACY` 删除。**多人并行同一文件时**，`LEGACY` 与实际行数的差额会被后一个人再冲破，所以收尾前先 `wc -l client.js` 对齐、只由最后一个改动者定值。新逻辑放新模块，不要往大文件里堆。**纯数据块可放包内 chunk（2026-11-22 起）**：`client.dicts.js`（en/zh 字典）与 `client.styles.js`（CSS）已用 `require.async('./client.<名>.js')` 移出主 bundle，`client.js` 从 5418 降到 4792 行。热更新代价不变：宿主只按主文件 `{mtimeMs,ctimeMs,size}` 算 rev，**只改 chunk 不触发 rebuilt、同 rev 的 chunk 字节还会被服务端冻结**，必须 `touch client.js` 才生效（代价 = 该插件前端状态重置）。因此 chunk 只放纯数据（无 React、无状态、不进 `core`）；`core` 必须保持同步可构造，chunk 导出不得挂到 `core` 上，测试直接读 chunk（`client-chunks.mjs`）。chunk 加载失败只 `ctx.logger?.warn` 并降级（空字典 / 无样式），不许抛穿 `apply`；每个 chunk 都要进 `files`——路由按主文件同目录读盘，不需要 `exports` 条目。证据见 `docs/handoffs/HANDOFF-2026-11-21-file-size-split.md` 的「跟进记录」3 与「跟进记录」6。

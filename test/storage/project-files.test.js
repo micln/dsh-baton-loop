@@ -81,7 +81,8 @@ test('a dead owner left by a crash is reclaimed; live and foreign owners are not
 })
 
 test('owner creation and release failures preserve uncertainty and never steal', () => {
-  for (const point of ['creation', 'release']) {
+  // Windows skips only the post-unlink directory fsync; there is no release fsync to inject.
+  for (const point of process.platform === 'win32' ? ['creation'] : ['creation', 'release']) {
     const root = mkdtempSync(join(tmpdir(), 'baton-files-'))
     try {
       const a = new ProjectFiles(root), b = new ProjectFiles(root)
@@ -172,7 +173,8 @@ test('intent guard blocks a concurrent end and begin without deleting the marker
 })
 
 test('intent install, removal, and guard cleanup errors report uncertain state', () => {
-  for (const point of ['install-sync', 'remove-sync', 'guard-cleanup']) {
+  // install/remove sync are directory barriers; Windows has none to inject.
+  for (const point of process.platform === 'win32' ? ['guard-cleanup'] : ['install-sync', 'remove-sync', 'guard-cleanup']) {
     const root = mkdtempSync(join(tmpdir(), 'baton-files-'))
     try {
       const files = new ProjectFiles(root)
@@ -214,9 +216,11 @@ test('malformed or unsafe intent is never silently cleared', () => {
     assert.throws(() => files.beginIntent(info), { code: 'INTENT_EXISTS' })
     assert.equal(readFileSync(path, 'utf8'), '{')
     unlinkSync(path)
-    symlinkSync(join(root, 'elsewhere'), path)
-    assert.throws(() => files.readIntent(), { code: 'UNSAFE_PATH' })
-    assert.throws(() => files.endIntent(token), { code: 'UNSAFE_PATH' })
+    if (process.platform !== 'win32') {
+      symlinkSync(join(root, 'elsewhere'), path)
+      assert.throws(() => files.readIntent(), { code: 'UNSAFE_PATH' })
+      assert.throws(() => files.endIntent(token), { code: 'UNSAFE_PATH' })
+    }
   } finally { rmSync(root, { recursive: true, force: true }) }
 })
 
@@ -301,7 +305,8 @@ test('directory disappearing during scan preserves its previous snapshot', () =>
 })
 
 test('record fsync failures before and after install are reported truthfully', () => {
-  for (const point of ['before', 'after']) {
+  // On Windows only file fsyncs exist; after-install fsync is the directory barrier.
+  for (const point of process.platform === 'win32' ? ['before'] : ['before', 'after']) {
     const root = mkdtempSync(join(tmpdir(), 'baton-files-'))
     try {
       const files = new ProjectFiles(root)
@@ -540,8 +545,10 @@ test('refuses unsafe IDs and symlink targets', () => {
     for (const id of ['../escape', '.', '', 'a/b', 'a\\b']) assert.throws(() => files.read('issues', id), { code: 'INVALID_ID' })
     assert.throws(() => files.scan('../issues'), { code: 'INVALID_KIND' })
     mkdirSync(join(root, '.baton'))
-    symlinkSync(outside, join(root, '.baton/issues'))
-    assert.equal(files.scan('issues').errors[0].code, 'UNSAFE_PATH')
+    if (process.platform !== 'win32') {
+      symlinkSync(outside, join(root, '.baton/issues'))
+      assert.equal(files.scan('issues').errors[0].code, 'UNSAFE_PATH')
+    }
   } finally { rmSync(root, { recursive: true, force: true }); rmSync(outside, { recursive: true, force: true }) }
 })
 

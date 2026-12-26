@@ -12,11 +12,11 @@ DSH 已经能在会话里运行 agent。Baton 补的是中间这一层：什么�
 - **由消费方决定。** 需求绑定的会话、规则或机器人决定唤醒谁；每次唤醒与拦截都会记录。
 - **需求的生命周期比会话长。** 评论、证据和决策都留在需求上。
 
-> **状态：0.1.0——项目存储与迁移集成仍在复核。** 当前 checkout 有自动化测试覆盖；真实宿主与真实模型的验证边界见 [VALIDATION.md](docs/contributing/VALIDATION.md)。要求 DSH `>=0.2 <0.4`；面板、HTTP 入口和 MCP 需要 web 或 desktop profile，工具和存储也可在 headless 下使用。
+> **状态：0.1.1——项目存储与迁移集成仍在复核。** 当前 checkout 有自动化测试覆盖；真实宿主与真实模型的验证边界见 [VALIDATION.md](docs/contributing/VALIDATION.md)。要求 DSH `>=0.2 <0.4`；面板、HTTP 入口和 MCP 需要 web 或 desktop profile，工具和存储也可在 headless 下使用。
 
 ## 快速开始
 
-需要 Node `^22.19.0 || >=24.0.0` 和一个 DSH profile。
+需要 Node `^22.19.0 || >=24.0.0` 和一个 DSH profile。Windows 也支持默认存储；启动时会回收本机已退出进程留下的锁。`strictStoragePath` 仍仅支持 POSIX。
 
 1. 把本插件加入 profile，然后重启这个 DSH 实例：
 
@@ -58,7 +58,7 @@ dsh --profile scratch --dump-config | grep workbench
 ## 开发
 
 ```sh
-npm test                     # node --test "test/**/*.test.js"，离线
+npm test                     # node --test --test-concurrency=4 "test/**/*.test.js"，离线
 npm run watch:client         # 纯数据 chunk 变化时 touch src/web/client.js
 npm pack --dry-run           # 核对发布文件白名单
 node scripts/host-smoke.mjs  # 隔离 DSH_HOME 的真实宿主冒烟

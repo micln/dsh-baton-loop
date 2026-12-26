@@ -7,6 +7,7 @@ import { acquireDomainOwner } from './domain-owner.js'
 import { planMigration } from './migration.js'
 import { ProjectFiles } from './project-files.js'
 import { TABLES } from './store.js'
+import { syncDirectory } from './fsync-directory.js'
 
 const names = Object.values(TABLES).sort()
 const keyPattern = /^[a-zA-Z0-9_-]+$/
@@ -187,10 +188,6 @@ export function planStrictImport(options) {
   return withInventory(options)
 }
 
-function syncDirectory(path) {
-  const fd = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW)
-  try { if (!fstatSync(fd).isDirectory()) throw new Error(`not a directory: ${path}`); fsyncSync(fd) } finally { closeSync(fd) }
-}
 function createDirectory(path) {
   mkdirSync(path, { mode: 0o700 })
   canonicalDirectory(path)

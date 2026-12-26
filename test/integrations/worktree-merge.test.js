@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -126,7 +126,7 @@ test('dirty worktree, dirty main and the wrong checked-out branch are separate d
   assert.equal((await inspectLocalMerge({ exec: execGit, ...issue })).state, 'dirty-main')
   rmSync(join(root, 'scratch.txt'))
   // Untracked Baton project data is not dirty user work.
-  execFileSync('mkdir', ['-p', join(root, '.baton', 'issues')])
+  mkdirSync(join(root, '.baton', 'issues'), { recursive: true })
   writeFileSync(join(root, '.baton', 'issues', 'x.json'), '{}\n')
   assert.equal((await inspectLocalMerge({ exec: execGit, ...issue })).state, 'ready')
   git(root, 'checkout', '-q', '-b', 'feature')

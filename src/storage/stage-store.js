@@ -15,9 +15,10 @@
  * @module dsh-baton-loop/stage-store
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { parseStagesFile, STAGES_RELATIVE } from '../domain/stage-model.js'
+import { replaceFileSync, syncDirectory } from './fsync-directory.js'
 
 /** Revision value for a project with no stages file yet. */
 export const MISSING_REVISION = 'missing'
@@ -35,14 +36,6 @@ function assertWorkspacePath(workspacePath) {
   const absolute = realpathSync(resolve(workspacePath))
   if (!statSync(absolute).isDirectory()) throw new Error(`workspace is not a directory: ${absolute}`)
   return absolute
-}
-
-function syncDirectory(path) {
-  const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
-  try {
-    if (!fstatSync(fd).isDirectory()) throw new Error(`unsafe stages directory: ${path}`)
-    fsyncSync(fd)
-  } finally { closeSync(fd) }
 }
 
 function checkDirectory(path, create = false) {
@@ -158,7 +151,7 @@ export function writeStagesFile(workspacePath, text, expectedRevision) {
     try { if (current) fchmodSync(tempFd, current.mode); writeFileSync(tempFd, body); fsyncSync(tempFd) } finally { closeSync(tempFd) }
     if (revisionOf(contents(path)?.body) !== expected) throw new Error('stages file changed while writing; reload')
     if (current) {
-      renameSync(temp, path)
+      replaceFileSync(temp, path)
       committed = true
       temp = undefined
     } else {

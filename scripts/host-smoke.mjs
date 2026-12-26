@@ -2,7 +2,7 @@
 /**
  * Real-host smoke test for the workbench plugin (dsh-baton-loop).
  *
- * It creates a throw-away DSH_HOME under /tmp, a fresh `web` profile, installs
+ * It creates a throw-away DSH_HOME under the OS temp directory, a fresh `web` profile, installs
  * this checkout with `dsh plugin add`, writes a profile entry override, boots
  * `dsh web` on an isolated port and checks, in order:
  *
@@ -29,6 +29,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { createHmac, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import net from 'node:net'
@@ -38,7 +39,8 @@ const PROFILE = 'smoke'
 const SECRET = 'smoke-secret'
 const INGRESS_PATH = '/workbench/ingress/generic'
 const CLIENT_ID = 'dsh-baton-loop'
-const DSH_BIN = process.env.DSH_BIN || 'dsh'
+const DSH_BIN = process.env.DSH_BIN || (process.platform === 'win32' ? 'dsh.cmd' : 'dsh')
+const WINDOWS_SHIM = process.platform === 'win32' && /\.(cmd|bat)$/i.test(DSH_BIN)
 
 const { values: options } = parseArgs({
   options: {
@@ -60,7 +62,7 @@ if (!Number.isInteger(requestedPort) || requestedPort < 0 || requestedPort > 655
   process.exit(2)
 }
 
-const TEMP_ROOT = mkdtempSync(join('/tmp', 'dsh-host-smoke-'))
+const TEMP_ROOT = mkdtempSync(join(tmpdir(), 'dsh-host-smoke-'))
 const DSH_HOME = join(TEMP_ROOT, 'home')
 const WORKSPACE = join(TEMP_ROOT, 'workspace')
 const PROFILE_DIR = join(DSH_HOME, 'profiles', PROFILE)
@@ -124,18 +126,26 @@ function redact(text) {
 }
 
 function runDsh(args, { timeout = 180_000, cwd = REPO_ROOT } = {}) {
-  const result = spawnSync(DSH_BIN, args, {
+  const result = spawnDsh(args, {
     encoding: 'utf8',
     env: DSH_ENV,
     cwd,
     timeout,
     maxBuffer: 64 * 1024 * 1024,
-  })
+  }, true)
   if (result.error) throw new Error(`${DSH_BIN} ${args.join(' ')}: ${result.error.message}`)
   if (result.status !== 0) {
     throw new Error(`${DSH_BIN} ${args.join(' ')} exited ${result.status}\n${redact(result.stdout ?? '')}\n${redact(result.stderr ?? '')}`)
   }
   return { stdout: result.stdout ?? '', stderr: result.stderr ?? '' }
+}
+
+function spawnDsh(args, options, sync = false) {
+  const launch = sync ? spawnSync : spawn
+  if (!WINDOWS_SHIM) return launch(DSH_BIN, args, options)
+  // Node cannot spawn a .cmd shim directly on Windows; invoke it through cmd.
+  // Without /s, cmd accepts the individually quoted executable and arguments.
+  return launch(process.env.ComSpec || 'cmd.exe', ['/d', '/c', DSH_BIN, ...args], options)
 }
 
 async function assertPortFree(port) {
@@ -423,17 +433,27 @@ async function waitForHttp(port, timeoutMs = 30_000) {
 async function stopHost() {
   if (host === undefined) return
   if (host.exitCode === null && host.signalCode === null) {
-    host.kill('SIGTERM')
-    const exited = await Promise.race([
-      new Promise(resolvePromise => host.once('exit', () => resolvePromise(true))),
-      sleep(10_000).then(() => false),
-    ])
-    if (!exited) {
-      host.kill('SIGKILL')
+    if (process.platform === 'win32') {
+      // The smoke host is launched through cmd.exe on Windows; stop the whole
+      // tree so the Electron CLI child cannot keep the port open.
+      spawnSync('taskkill', ['/pid', String(host.pid), '/t', '/f'], { stdio: 'ignore', timeout: 15_000 })
       await Promise.race([
         new Promise(resolvePromise => host.once('exit', () => resolvePromise(true))),
-        sleep(5_000),
+        sleep(10_000),
       ])
+    } else {
+      host.kill('SIGTERM')
+      const exited = await Promise.race([
+        new Promise(resolvePromise => host.once('exit', () => resolvePromise(true))),
+        sleep(10_000).then(() => false),
+      ])
+      if (!exited) {
+        host.kill('SIGKILL')
+        await Promise.race([
+          new Promise(resolvePromise => host.once('exit', () => resolvePromise(true))),
+          sleep(5_000),
+        ])
+      }
     }
   }
   if (actualPort !== undefined) {
@@ -510,7 +530,7 @@ try {
   await check('host start', async () => {
     await assertPortFree(requestedPort)
     const args = ['--profile', PROFILE, '--no-open', '--port', String(requestedPort)]
-    host = spawn(DSH_BIN, args, {
+    host = spawnDsh(args, {
       cwd: WORKSPACE,
       env: DSH_ENV,
       stdio: ['ignore', 'pipe', 'pipe'],

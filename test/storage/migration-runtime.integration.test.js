@@ -1,4 +1,4 @@
-import test from 'node:test'
+import nodeTest from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -8,6 +8,11 @@ import { normalizeEvent } from '../../src/domain/bus.js'
 import { emptyIssue, foldTask } from '../../src/domain/issue.js'
 import { applyMigration, planMigration } from '../../src/storage/migration.js'
 import { ProjectFiles } from '../../src/storage/project-files.js'
+
+// Offline migration is a POSIX-only, unpublished path (strict storage refuses Windows).
+const test = process.platform === 'win32'
+  ? (name, fn) => nodeTest(name, { skip: 'offline migration is POSIX-only' }, fn)
+  : nodeTest
 
 function put(file, value) {
   mkdirSync(dirname(file), { recursive: true })

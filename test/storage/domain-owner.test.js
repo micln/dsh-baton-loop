@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
@@ -18,7 +18,7 @@ function child(code, ...args) {
   return spawnSync(process.execPath, ['--input-type=module', '-e', code, moduleUrl, ...args], { encoding: 'utf8' })
 }
 
-test('exclusive across processes; existing stale or corrupt files are never reclaimed', t => {
+test('exclusive across processes; corrupt lock files are never reclaimed', t => {
   const { lock } = fixture(t)
   const owner = acquireDomainOwner(lock)
   assert.equal(owner.verify(), true)
@@ -31,20 +31,52 @@ test('exclusive across processes; existing stale or corrupt files are never recl
   assert.equal(readFileSync(lock, 'utf8'), 'corrupt stale lock')
 })
 
+test('dead local and 0.1.0 legacy locks are reclaimed; live and foreign locks are not', t => {
+  const { lock } = fixture(t)
+  const first = acquireDomainOwner(lock)
+  first.release()
+  const dead = spawnSync(process.execPath, ['-e', 'process.exit(0)']).pid
+
+  // 0.1.0 wrote no host field, and failed Windows init left exactly this shape.
+  writeFileSync(lock, JSON.stringify({ version: 1, token: 'legacy-dead', pid: dead }) + '\n')
+  if (process.platform === 'win32') {
+    const second = acquireDomainOwner(lock)
+    assert.equal(second.verify(), true)
+    assert.equal(JSON.parse(readFileSync(lock, 'utf8')).host, hostname())
+    second.release()
+  } else {
+    assert.throws(() => acquireDomainOwner(lock), { code: 'OWNER_EXISTS' })
+  }
+
+  writeFileSync(lock, JSON.stringify({ version: 1, token: 'dead-local', pid: dead, host: hostname() }) + '\n')
+  const third = acquireDomainOwner(lock)
+  assert.equal(third.verify(), true)
+  third.release()
+
+  writeFileSync(lock, JSON.stringify({ version: 1, token: 'live', pid: process.pid, host: hostname() }) + '\n')
+  assert.throws(() => acquireDomainOwner(lock), { code: 'OWNER_EXISTS' })
+
+  writeFileSync(lock, JSON.stringify({ version: 1, token: 'foreign', pid: dead, host: 'another-host' }) + '\n')
+  assert.throws(() => acquireDomainOwner(lock), { code: 'OWNER_EXISTS' })
+  assert.equal(JSON.parse(readFileSync(lock, 'utf8')).token, 'foreign')
+})
+
 test('requires a normalized absolute path and existing canonical parent', t => {
   const { dir, lock } = fixture(t)
   assert.throws(() => acquireDomainOwner('owner.lock'), { code: 'INVALID_LOCK_PATH' })
   assert.throws(() => acquireDomainOwner(`${dir}/../${dir.split('/').at(-1)}/owner.lock`), { code: 'INVALID_LOCK_PATH' })
   assert.throws(() => acquireDomainOwner(join(dir, 'missing', 'owner.lock')), { code: 'ENOENT' })
   const link = join(dir, 'link')
-  symlinkSync(dir, link)
-  assert.throws(() => acquireDomainOwner(join(link, 'owner.lock')), { code: 'UNSAFE_LOCK_PATH' })
+  if (process.platform !== 'win32') {
+    symlinkSync(dir, link)
+    assert.throws(() => acquireDomainOwner(join(link, 'owner.lock')), { code: 'UNSAFE_LOCK_PATH' })
+  }
   mkdirSync(lock)
   assert.throws(() => acquireDomainOwner(lock), { code: 'OWNER_EXISTS' })
 })
 
 test('corruption, replacement, and parent replacement fail closed without deleting other locks', t => {
-  for (const kind of ['corrupt', 'replace', 'clone', 'symlink', 'parent']) {
+  for (const kind of process.platform === 'win32' ? ['corrupt', 'replace', 'clone', 'parent'] : ['corrupt', 'replace', 'clone', 'symlink', 'parent']) {
     const { dir, lock } = fixture(t)
     const parent = join(dir, 'data')
     mkdirSync(parent)
@@ -108,8 +140,13 @@ test('initialization and release faults report uncertain state and preserve lock
   const code = `
     import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
     const [url, path, stage] = process.argv.slice(1);
-    const original = fs.fsyncSync; let calls = 0;
-    fs.fsyncSync = function(fd) { calls++; if ((stage === 'init' && calls === 1) || (stage === 'release' && calls === 3)) throw Object.assign(new Error('injected'), { code: 'EIO' }); return original(fd) };
+    const original = fs.fsyncSync;
+    fs.fsyncSync = function(fd) {
+      if ((stage === 'init' && !fs.fstatSync(fd).isDirectory()) || (stage === 'release' && fs.fstatSync(fd).isDirectory())) {
+        throw Object.assign(new Error('injected'), { code: 'EIO' });
+      }
+      return original(fd);
+    };
     syncBuiltinESMExports(); const { acquireDomainOwner } = await import(url);
     try { const owner = acquireDomainOwner(path); owner.release(); process.exitCode = 2 }
     catch (e) { console.log(JSON.stringify({ code: e.code, lockMayRemain: e.lockMayRemain, commitUncertain: e.commitUncertain, released: e.released, exists: fs.existsSync(path) })) }
@@ -117,9 +154,13 @@ test('initialization and release faults report uncertain state and preserve lock
   const init = child(code, lock, 'init')
   assert.equal(init.status, 0, init.stderr)
   assert.deepEqual(JSON.parse(init.stdout), { code: 'OWNER_ACQUIRE_FAILED', lockMayRemain: true, commitUncertain: true, exists: true })
-  assert.throws(() => acquireDomainOwner(lock), { code: 'OWNER_EXISTS' })
+  // The failed child is gone, so its uncertain local lock is reclaimed on the next start.
+  const recovered = acquireDomainOwner(lock)
+  recovered.release()
   const second = join(realpathSync(join(lock, '..')), 'second.lock')
-  const released = child(code, second, 'release')
-  assert.equal(released.status, 0, released.stderr)
-  assert.deepEqual(JSON.parse(released.stdout), { code: 'OWNER_RELEASE_FAILED', lockMayRemain: false, commitUncertain: true, released: true, exists: false })
+  if (process.platform !== 'win32') {
+    const released = child(code, second, 'release')
+    assert.equal(released.status, 0, released.stderr)
+    assert.deepEqual(JSON.parse(released.stdout), { code: 'OWNER_RELEASE_FAILED', lockMayRemain: false, commitUncertain: true, released: true, exists: false })
+  }
 })

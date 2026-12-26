@@ -10,7 +10,7 @@ profile 级配置与种子规则。面板里可改的旋钮及其全局/项目�
 
 ## Profile 配置
 
-本机状态（总线日志、游标、机器人、全局设置）存放在宿主的 `baton` 存储域；项目业务数据存放在 `<项目>/.baton/`。默认后端在打开存储前会在 `$DSH_HOME/storages/baton.lock`（或 `config.domainLockPath`）取得跨进程 owner 锁；同一域上的第二个存活实例会以 `domain already owned` 启动失败。`config.strictStoragePath` 是可选的实验性后端，使用自己初始化的目录与 `owner.lock`，日常使用不需要它。
+本机状态（总线日志、游标、机器人、全局设置）存放在宿主的 `baton` 存储域；项目业务数据存放在 `<项目>/.baton/`。默认后端在打开存储前会在 `$DSH_HOME/storages/baton.lock`（或 `config.domainLockPath`）取得跨进程 owner 锁；同一域上的第二个存活实例会以 `domain already owned` 启动失败。锁记录 pid 与主机名；本机 owner 进程已退出时，下次启动会回收该锁（包括 Windows 0.1.0 留下的无主机名残留锁），存活进程、外部主机或损坏的锁仍拒绝。Windows 不支持目录 fsync，因此目录项的持久化屏障只在 POSIX 执行，文件内容仍会 fsync。`config.strictStoragePath` 是可选的实验性后端，使用自己初始化的目录与 `owner.lock`，仅支持 POSIX，日常使用不需要它。
 
 ```yaml
 workbench:

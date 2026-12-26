@@ -1,4 +1,4 @@
-import test from 'node:test'
+import nodeTest from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, realpathSync, unlinkSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -9,6 +9,11 @@ import { normalizeEvent } from '../../src/domain/bus.js'
 import { planMigration, applyMigration } from '../../src/storage/migration.js'
 import { ProjectFiles } from '../../src/storage/project-files.js'
 import { acquireDomainOwner } from '../../src/storage/domain-owner.js'
+
+// Offline migration is a POSIX-only, unpublished path (strict storage refuses Windows).
+const test = process.platform === 'win32'
+  ? (name, fn) => nodeTest(name, { skip: 'offline migration is POSIX-only' }, fn)
+  : nodeTest
 
 function planMigrationForTest({ source, workspaces = [], domainLock = join(dirname(source), 'domain.lock'), quarantine = false }) {
   return planMigration({ source, workspaces, domainLock, offline: true, quarantine })

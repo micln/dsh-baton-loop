@@ -21,8 +21,9 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto'
-import { constants, closeSync, fchmodSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { constants, closeSync, fchmodSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { replaceFileSync, syncDirectory } from './fsync-directory.js'
 
 /** File the project layer is stored in, relative to the workspace root. */
 export const PROJECT_SETTINGS_RELATIVE = join('.baton', 'settings.json')
@@ -293,14 +294,6 @@ function revision(content) {
   return content === undefined ? missingRevision : createHash('sha256').update(content).digest('hex')
 }
 
-function syncDirectory(path) {
-  const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
-  try {
-    if (!fstatSync(fd).isDirectory()) throw new Error(`unsafe settings directory: ${path}`)
-    fsyncSync(fd)
-  } finally { closeSync(fd) }
-}
-
 function checkDirectory(path, create = false) {
   try {
     const stat = lstatSync(path)
@@ -426,7 +419,7 @@ export function writeProjectSettings(workspacePath, values, expectedRevision) {
     try { if (current) fchmodSync(tempFd, current.mode); writeFileSync(tempFd, body); fsyncSync(tempFd) } finally { closeSync(tempFd) }
     if (revision(contents(path)?.body) !== expected) throw new Error('settings file changed while writing')
     if (current) {
-      renameSync(temp, path)
+      replaceFileSync(temp, path)
       committed = true
       temp = undefined
     } else {

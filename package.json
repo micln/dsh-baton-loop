@@ -1,6 +1,6 @@
 {
   "name": "dsh-baton-loop",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Baton Loop: a durable event bus that hands requirements to agents, then takes them back for acceptance.",
   "type": "module",
   "exports": {
@@ -23,7 +23,7 @@
     "AGENTS.md"
   ],
   "scripts": {
-    "test": "node --test \"test/**/*.test.js\"",
+    "test": "node --test --test-concurrency=4 \"test/**/*.test.js\"",
     "watch:client": "node scripts/watch-client-chunks.mjs"
   },
   "keywords": [

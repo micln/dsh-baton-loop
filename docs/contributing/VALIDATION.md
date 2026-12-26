@@ -5,6 +5,17 @@
 从 `AGENTS.md` 拆出（2026-11-22，AGENTS.md 已顶到宿主 65536 字节注入预算）。内容与拆分前逐字一致；
 结论的时效性以小节标题里的日期为准，最新一条在最上面。**未验证项不要当成已完成。**
 
+**最新一条（优先看）：2026-12-26 Windows 首次启动 workbench 服务不可用修复**
+
+| 项目 | 结果 |
+|---|---|
+| 根因复现 | 当前 Windows 主机上 `acquireDomainOwner` 必现 `OWNER_ACQUIRE_FAILED`，cause 为目录 `fsync` 的 `EPERM`，并留下 `$DSH_HOME/storages/baton.lock`；当前 desktop profile 的锁内容为 2026-12-20 的残留（pid 已退出），与安装日志时间吻合。修复前宿主 `Config` 中 `include:workbench` 为 `active` 但 `Service "workbench"` 不在目录，符合 `active Service "workbench" is unavailable`。 |
+| 单测（Windows） | 全量 `npm test`（`--test-concurrency=4`）：**972 tests / 908 pass / 0 fail / 64 skipped**；其中 54 条为 POSIX-only 的 strict storage / offline migration 测试（`strict-storage.js` 明确拒绝 Windows），其余 10 条为原有跳过。新增/调整：domain-owner 死锁回收与 host 字段、Windows 目录/文件 fsync 降级、项目备份可写句柄、Windows rename 短暂占用有界重试、settings/project-files 故障注入按平台限定、worktree-merge 测试用 `mkdirSync` 替代 POSIX `mkdir -p`。 |
+| 静态/打包 | `node --check` 通过（`scripts/host-smoke.mjs`、`src/storage/domain-owner.js`、`src/storage/fsync-directory.js`）；`git diff --check` 无输出；`npm pack --dry-run` **70 files**，包含新文件 `src/storage/fsync-directory.js`，不包含 `migration.js` / `strict-import.js`。 |
+| 真实宿主冒烟 | `node scripts/host-smoke.mjs --port 0`：`profile`、`plugin add`、`dump-config`、`host start`、`startup log`、`cleanup` 通过；随后停在已知基线 `client module /plugins/events returned HTTP 404`（DSH 0.3.0-rc.5，非本次回归）。脚本现已兼容 Windows 临时目录、`dsh.cmd` 调用与进程树清理。 |
+| 隔离真实宿主 RPC | 自建隔离 `DSH_HOME` + 临时 web profile，先写入 0.1.0 形状的残留 `baton.lock`（无 host、pid 已退出），再启动真实宿主：启动成功并回收锁（新锁含 hostname、token 已变），`workbench/status` 返回 `ready:true`、`workbench/listIssues` 返回 `{total:0, items:[]}`，无 `startup-*.log`。 |
+| 未验证 / 边界 | 没有在真实浏览器里点击面板；没有修改用户当前 desktop profile 的旧 0.1.0 安装（需安装包含本修复的版本并重启，旧残留锁会由新代码自动回收；仅手动删除锁不能让 0.1.0 恢复）。POSIX 上的全量测试未在本机重跑，本次改动对 POSIX 新增死锁回收（live/foreign/corrupt 仍拒绝）、备份句柄 `r+` 与 rename 兼容封装（POSIX 不重试）。 |
+
 **最新一条（优先看）：2026-12-20 16 项审计修复（master）**
 
 | 项目 | 结果 |

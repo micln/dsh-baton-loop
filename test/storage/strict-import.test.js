@@ -1,4 +1,4 @@
-import test from 'node:test'
+import nodeTest from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
@@ -10,6 +10,11 @@ import { planMigration } from '../../src/storage/migration.js'
 import { createStrictStorageDomain } from '../../src/storage/strict-storage.js'
 import { WORKBENCH_DOMAIN } from '../../src/storage/store.js'
 import { emptyIssue } from '../../src/domain/issue.js'
+
+// Offline strict import targets the POSIX-only strict storage backend.
+const test = process.platform === 'win32'
+  ? (name, fn) => nodeTest(name, { skip: 'strict import is POSIX-only' }, fn)
+  : nodeTest
 
 function fixture() {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'baton-strict-import-')))

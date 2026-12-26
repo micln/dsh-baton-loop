@@ -5,7 +5,7 @@
 ## 命令
 
 ```sh
-npm test                            # node --test "test/**/*.test.js"，离线；全过才算完成
+npm test                            # node --test --test-concurrency=4 "test/**/*.test.js"，离线；全过才算完成
 node --test test/domain/bus.test.js # 只跑一个文件（测试在 test/<group>/）
 npm run watch:client                # 改 src/web/client.*.js chunk 时自动 touch src/web/client.js
 npm pack --dry-run                  # 核对发布白名单；tests/docs 不进包

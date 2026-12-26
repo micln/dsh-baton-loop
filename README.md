@@ -12,11 +12,11 @@ DSH already runs agents in sessions. Baton adds the middle layer: what should wa
 - **A consumer decides.** An issue's bound session, a rule, or a bot picks the target; every wake and suppression is logged.
 - **Issues outlive sessions.** Comments, evidence, and decisions stay on the issue.
 
-> **Status: 0.1.0 — project-storage and migration integration are still under review.** Automated tests cover the current checkout; real-host and real-LLM boundaries are listed in [VALIDATION.md](docs/contributing/VALIDATION.md). Requires DSH `>=0.2 <0.4`; the panel, HTTP ingress, and MCP need a web or desktop profile, while tools and storage also work headless.
+> **Status: 0.1.1 — project-storage and migration integration are still under review.** Automated tests cover the current checkout; real-host and real-LLM boundaries are listed in [VALIDATION.md](docs/contributing/VALIDATION.md). Requires DSH `>=0.2 <0.4`; the panel, HTTP ingress, and MCP need a web or desktop profile, while tools and storage also work headless.
 
 ## Quickstart
 
-Requires Node `^22.19.0 || >=24.0.0` and a DSH profile.
+Requires Node `^22.19.0 || >=24.0.0` and a DSH profile. Windows is supported for the default storage; startup reclaims locks left by dead local processes. `strictStoragePath` remains POSIX-only.
 
 1. Add this plugin to a profile and restart that DSH instance:
 
@@ -58,7 +58,7 @@ dsh --profile scratch --dump-config | grep workbench
 ## Development
 
 ```sh
-npm test                     # node --test "test/**/*.test.js", offline
+npm test                     # node --test --test-concurrency=4 "test/**/*.test.js", offline
 npm run watch:client         # touch src/web/client.js when a pure-data chunk changes
 npm pack --dry-run           # check the published file list
 node scripts/host-smoke.mjs  # real-host smoke test in an isolated DSH_HOME

@@ -1,4 +1,4 @@
-import test from 'node:test'
+import nodeTest from 'node:test'
 import assert from 'node:assert/strict'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs'
 import os, { hostname, tmpdir, userInfo } from 'node:os'
@@ -8,6 +8,11 @@ import { join } from 'node:path'
 import { apply } from '../../src/index.js'
 import { openStore, TABLES } from '../../src/storage/store.js'
 import { createStrictStorageDomain } from '../../src/storage/strict-storage.js'
+
+// Strict runtime explicitly requires POSIX directory fsync.
+const test = process.platform === 'win32'
+  ? (name, fn) => nodeTest(name, { skip: 'strict runtime is POSIX-only' }, fn)
+  : nodeTest
 
 function fixture(t) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'baton-strict-runtime-')))

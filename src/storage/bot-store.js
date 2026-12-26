@@ -16,8 +16,9 @@
  * @module dsh-baton-loop/bot-store
  */
 import { createHash, randomUUID } from 'node:crypto'
-import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { closeSync, constants, fchmodSync, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
+import { replaceFileSync, syncDirectory } from './fsync-directory.js'
 
 export const PROJECT_BOTS_RELATIVE = join('.baton', 'bots.json')
 /** The panel refuses to send more than this; project bots stay small by design. */
@@ -36,14 +37,6 @@ export function assertWorkspacePath(workspacePath) {
   const absolute = realpathSync(resolve(workspacePath))
   if (!statSync(absolute).isDirectory()) throw new Error(`workspace is not a directory: ${absolute}`)
   return absolute
-}
-
-function syncDirectory(path) {
-  const fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0))
-  try {
-    if (!fstatSync(fd).isDirectory()) throw new Error(`unsafe bots directory: ${path}`)
-    fsyncSync(fd)
-  } finally { closeSync(fd) }
 }
 
 function checkDirectory(path, create = false) {
@@ -190,7 +183,7 @@ export function writeProjectBots(workspacePath, bots, expectedRevision) {
     try { if (current) fchmodSync(tempFd, current.mode); writeFileSync(tempFd, body); fsyncSync(tempFd) } finally { closeSync(tempFd) }
     if (revisionOf(contents(path)?.body) !== expected) throw new Error('bots file changed while writing')
     if (current) {
-      renameSync(temp, path)
+      replaceFileSync(temp, path)
       committed = true
       temp = undefined
     } else {
