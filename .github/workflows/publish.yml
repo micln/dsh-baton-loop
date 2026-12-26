@@ -62,7 +62,7 @@ jobs:
 
       - name: Publish
         if: steps.published.outputs.yes == 'false'
-        run: npm publish --provenance
+        run: npm publish --provenance --loglevel verbose
 
       - name: Create GitHub Release
         if: github.ref_type == 'tag'
