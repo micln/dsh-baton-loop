@@ -140,9 +140,11 @@ test('initialization and release faults report uncertain state and preserve lock
   const code = `
     import fs from 'node:fs'; import { syncBuiltinESMExports } from 'node:module';
     const [url, path, stage] = process.argv.slice(1);
-    const original = fs.fsyncSync;
+    const original = fs.fsyncSync; let directorySyncs = 0;
     fs.fsyncSync = function(fd) {
-      if ((stage === 'init' && !fs.fstatSync(fd).isDirectory()) || (stage === 'release' && fs.fstatSync(fd).isDirectory())) {
+      const directory = fs.fstatSync(fd).isDirectory();
+      if (directory) directorySyncs += 1;
+      if ((stage === 'init' && !directory) || (stage === 'release' && directory && directorySyncs === 2)) {
         throw Object.assign(new Error('injected'), { code: 'EIO' });
       }
       return original(fd);

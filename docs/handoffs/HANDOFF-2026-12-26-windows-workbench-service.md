@@ -26,6 +26,7 @@ gateway/service-unavailable: typert gateway: workbench/listIssues: active Servic
 ## 验证
 
 - Windows 全量 `npm test`：**972 tests / 908 pass / 0 fail / 64 skipped**（54 条 POSIX-only strict/migration skip + 原有 10 条 skip）。
+- Linux/WSL 复核（Debian + Node v24.11.1，clone `v0.1.1`）：**976 tests / 966 pass / 0 fail / 10 skipped**。
 - `npm pack --dry-run`：**70 files**，含 `src/storage/fsync-directory.js`，不含 `migration.js` / `strict-import.js`。
 - `node scripts/host-smoke.mjs --port 0`：profile / plugin add / dump-config / host start / startup log / cleanup 通过，停在已知 `/plugins/events` 404 基线。
 - 隔离真实宿主（含预先写入的 0.1.0 残留锁）：`workbench/status` 返回 `ready:true`，`workbench/listIssues` 正常返回，锁被回收并写入 hostname，无 `startup-*.log`。
