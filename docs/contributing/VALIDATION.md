@@ -15,7 +15,9 @@
 | 静态/打包 | `node --check` 通过（`scripts/host-smoke.mjs`、`src/storage/domain-owner.js`、`src/storage/fsync-directory.js`）；`git diff --check` 无输出；`npm pack --dry-run` **70 files**，包含新文件 `src/storage/fsync-directory.js`，不包含 `migration.js` / `strict-import.js`。 |
 | 真实宿主冒烟 | `node scripts/host-smoke.mjs --port 0`：`profile`、`plugin add`、`dump-config`、`host start`、`startup log`、`cleanup` 通过；随后停在已知基线 `client module /plugins/events returned HTTP 404`（DSH 0.3.0-rc.5，非本次回归）。脚本现已兼容 Windows 临时目录、`dsh.cmd` 调用与进程树清理。 |
 | 隔离真实宿主 RPC | 自建隔离 `DSH_HOME` + 临时 web profile，先写入 0.1.0 形状的残留 `baton.lock`（无 host、pid 已退出），再启动真实宿主：启动成功并回收锁（新锁含 hostname、token 已变），`workbench/status` 返回 `ready:true`、`workbench/listIssues` 返回 `{total:0, items:[]}`，无 `startup-*.log`。 |
-| 未验证 / 边界 | 没有在真实浏览器里点击面板；没有修改用户当前 desktop profile 的旧 0.1.0 安装（需安装包含本修复的版本并重启，旧残留锁会由新代码自动回收；仅手动删除锁不能让 0.1.0 恢复）。POSIX 上的全量测试未在本机重跑，本次改动对 POSIX 新增死锁回收（live/foreign/corrupt 仍拒绝）、备份句柄 `r+` 与 rename 兼容封装（POSIX 不重试）。 |
+| 发布 v0.1.1 | GitHub Actions [run 52037842168](https://github.com/micln/dsh-baton-loop/actions/runs/52037842168) 在 tag `v0.1.1`（commit `16c3779`）上成功完成测试、Publish 与 GitHub Release。官方 registry 上 `dsh-baton-loop@0.1.1` 与 `latest=0.1.1` 已确认；下载的 tarball 含 `src/storage/fsync-directory.js`；provenance 已签名。发布认证因 GitHub immutable OIDC subject claim 暂改为 package-scoped granular token（仓库 secret `NPM_TOKEN`，2027-03-27 到期），细节见 [RELEASE.md](RELEASE.md)。 |
+| 本机更新 | 在 desktop profile 执行 `dsh plugin --profile desktop add dsh-baton-loop@0.1.1`：依赖与 `node_modules/dsh-baton-loop/package.json` 均为 `0.1.1`，新 helper 存在；`plugin_manager list_bundles` 显示 `dsh-baton-loop` version/source 为 `0.1.1`、`enabled:true`、workbench row 存在。当前正在运行的 DSH desktop 进程仍加载着旧代码，需完全退出并重新打开再在真实面板验证。 |
+| 未验证 / 边界 | 没有在真实浏览器里点击面板复测；本机 desktop 进程尚未重启加载 0.1.1。POSIX 全量测试已在 Debian WSL + Node v24.11.1 复核通过（976/966/0/10），Windows 全量通过（972/908/0/64）；对 POSIX 新增死锁回收（live/foreign/corrupt 仍拒绝）、备份句柄 `r+` 与 rename 兼容封装（POSIX 不重试）。 |
 
 **最新一条（优先看）：2026-12-20 16 项审计修复（master）**
 

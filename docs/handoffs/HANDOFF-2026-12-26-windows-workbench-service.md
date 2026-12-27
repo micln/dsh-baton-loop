@@ -33,5 +33,6 @@ gateway/service-unavailable: typert gateway: workbench/listIssues: active Servic
 
 ## 未验证与用户恢复
 
-- 未改用户当前 desktop profile 的旧 0.1.0 安装；必须先安装包含本修复的新版本并重启 DSH，新代码会自动回收旧残留锁。仅手动删除 `$DSH_HOME/storages/baton.lock` 不能恢复 0.1.0：旧代码会在同一次启动再次因目录 fsync 失败并留下锁。
-- 未在真实浏览器中点击面板；POSIX 全量测试未在本机重跑（本机为 Windows）。
+- 2026-12-27：`0.1.1` 已通过 tag 触发的 [Publish workflow](https://github.com/micln/dsh-baton-loop/actions/runs/52037842168) 发布到 npm（`latest`）并创建 GitHub Release。发布认证因 GitHub immutable OIDC subject claim / npm/cli#9969 暂用 package-scoped `NPM_TOKEN` secret，细节见 [RELEASE.md](../contributing/RELEASE.md)。
+- 2026-12-27：本机 desktop profile 已执行 `dsh plugin --profile desktop add dsh-baton-loop@0.1.1`，磁盘依赖与 `list_bundles` 均为 `0.1.1`、enabled true；正在运行的 DSH desktop 进程需完全重启才会加载新代码。仅手动删除 `$DSH_HOME/storages/baton.lock` 不能恢复 0.1.0：旧代码会在同一次启动再次因目录 fsync 失败并留下锁；新版本会自动回收旧残留锁。
+- 未在真实浏览器中点击面板复测；Windows 全量单测通过（972/908/0/64），Debian WSL + Node v24.11.1 的 Linux 全量复核通过（976/966/0/10）。

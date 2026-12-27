@@ -2,6 +2,10 @@
 
 从 `AGENTS.md` 拆出（2026-11-27，AGENTS.md 顶到宿主 65536 字节注入预算）。内容与拆分前逐字一致；`AGENTS.md` 只留速查表，**改代码前必读本文**。
 
+## 2026-12-27 npm 发布认证（实际踩到）
+
+- **本仓库的 npm Trusted Publishing 当前不可用，不要只看 workflow 绿灯。** 该仓库默认签发 immutable OIDC subject claim（`repo:micln@<id>/dsh-baton-loop@<id>`），npm token exchange `POST /-/npm/v1/oidc/token/exchange/package/dsh-baton-loop` 返回 `OIDC token exchange error - package not found`，即使 `npm trust list` 的 repo/file 配置完全正确（[npm/cli#9969](https://github.com/npm/cli/issues/9969)）；GitHub API 也改不掉 `use_immutable_subject`。0.1.0 的 workflow 成功只是版本已发布后跳过 Publish，并不能证明 Trusted Publishing 可用。0.1.1 起 Publish 步骤用 `NPM_TOKEN` secret（仅 `dsh-baton-loop` 发布权限的 granular token，90 天有效，2027-03-27 到期）。token 方案必须保留 `actions/setup-node` 的 `registry-url` 并传 `NODE_AUTH_TOKEN`；只删 `registry-url` 会得到 `ENEEDAUTH`。
+
 ## 2026-12-26 Windows 默认存储修复（实际踩到）
 
 - **Windows 不支持目录 `fsyncSync`，不能让它中断插件启动。** `domain-owner.js` 曾在写完 `baton.lock` 后 fsync 父目录；Windows 实测 `EPERM`，`acquireDomainOwner` 抛 `OWNER_ACQUIRE_FAILED` 并留下锁文件，后续启动变成 `domain already owned`，启动在挂载 Remote 服务前中止，前端只看到 `active Service "workbench" is unavailable`。现在统一走 `src/storage/fsync-directory.js`：POSIX 保留目录屏障，Windows 跳过目录项 fsync；文件数据仍 fsync。`project-files.js` 的备份改为 `openSync(backup, 'r+')`，因为 Windows 对只读句柄 `fsync` 也返回 `EPERM`。
